@@ -183,6 +183,9 @@ Cédulas · ADMIN, COORDINADOR y PRODUCTOR.
 
 ## Ajustes tras el primer pedido de prueba (30-nov-2026, migr. 230)
 
+✅ **TODO EN PRODUCCIÓN el 30-nov-2026** (commit `7cec381` en `main`): migración 230,
+`orbit-recorte`, backend y frontend. El enlace único listó 337 veterinarias activas.
+
 David probó en producción y pidió, literal: «son dos enlaces, uno de veterinaria y otro de
 particular; el enlace solo me pide foto de la cara, falta la foto del QR y de la huella o
 patica; si se pide combo debe permitirme generar o cargar otra foto para la mini; en ajustar
