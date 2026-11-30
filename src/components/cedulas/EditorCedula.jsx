@@ -17,12 +17,27 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useConfirm } from '@/contexts/ConfirmContext'
 import VistaCedula, { NOMBRE_CARA } from '@/components/cedulas/VistaCedula'
-import { ARTE, clavesDe, limpiarAjustes, TOPE_MOVER, ESCALA_MIN, ESCALA_MAX, TEXTO_MAX } from '@/lib/cedulaArte'
-import { datosCedula, guardarAjustesCedula, NOMBRE_CAMPO } from '@/lib/cedulasOrbit'
-import { descargarCedula, urlFirmada } from '@/lib/comprasRecordatorios'
+import {
+  ARTE, clavesDe, limpiarAjustes, TOPE_MOVER, ESCALA_MIN, ESCALA_MAX, TEXTO_MAX,
+  IMAGENES, ranuraDe, BRILLO_MIN, BRILLO_MAX, CORTE_MAX,
+} from '@/lib/cedulaArte'
+import { datosCedula, guardarAjustesCedula, guardarFotoCedula, recortarEnOrbit, NOMBRE_CAMPO } from '@/lib/cedulasOrbit'
+import { descargarCedula, urlFirmada, subirArchivoCompra } from '@/lib/comprasRecordatorios'
+import { compressImage } from '@/lib/imageUtils'
 import {
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Minus, Plus, RotateCcw, Save, FileDown, Loader2, AlertTriangle,
+  Upload, Scissors, Trash2,
 } from 'lucide-react'
+
+// Lo que se le puede cortar a una imagen, lado por lado (% de su recuadro).
+const LADOS = [['ct', 'Arriba'], ['cb', 'Abajo'], ['ci', 'Izquierda'], ['cd', 'Derecha']]
+// Qué foto es cada ranura, en palabras, y qué sale si no tiene una propia.
+const RANURA = {
+  cara:   { nombre: 'Foto de la mascota', sin: 'Esta cédula no tiene foto.' },
+  mini:   { nombre: 'Foto de la mini', sin: 'La mini usa la misma foto de la cédula grande.' },
+  huella: { nombre: 'Huella o patica', sin: 'Sale la huella del diseño (no mandaron la de la mascota).' },
+  qr:     { nombre: 'Foto del QR', sin: 'Sale el QR que arma Orbit con el número de contacto.' },
+}
 
 const LABEL = 'text-[11px] font-bold text-gray-500 uppercase tracking-wider block mb-1'
 const PASO_MM = 0.25           // lo que mueve un clic o una flecha
@@ -46,12 +61,20 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
   const [aj, setAj]     = useState({ textos: {}, mover: {} })
   const [cara, setCara] = useState(null)
   const [sel, setSel]   = useState(null)
-  const [fotos, setFotos] = useState({ foto: null, recorte: null })
+  const [urls, setUrls] = useState({})          // ruta o URL guardada → URL que el navegador puede abrir
   const [ocupado, setOcupado] = useState(false)
+  const [trabajo, setTrabajo] = useState('')     // qué se le está haciendo a una foto ('' = nada)
 
   function recibir(r) {
     setD(r); setAj(borrador(r.ajustes))
     setCara(c => (c && r.caras.includes(c) ? c : r.caras[0]))
+  }
+
+  /** Las fotos de `evidencias` son privadas: se firman para poder verlas. */
+  async function firmar(fotos) {
+    const rutas = [...new Set(Object.values(fotos || {}).flatMap(f => [f?.original, f?.recorte]).filter(Boolean))]
+    const pares = await Promise.all(rutas.map(async p => [p, await urlFirmada(p)]))
+    setUrls(u => ({ ...u, ...Object.fromEntries(pares.filter(([, v]) => v)) }))
   }
 
   useEffect(() => {
@@ -59,8 +82,7 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
     datosCedula(compraId, itemId).then(async r => {
       if (!vivo) return
       recibir(r)
-      const [foto, recorte] = await Promise.all([urlFirmada(r.fotos?.original), urlFirmada(r.fotos?.recorte)])
-      if (vivo) setFotos({ foto, recorte })
+      await firmar(r.fotos)
     }).catch(async e => {
       if (!vivo) return
       await showAlert(e.message, { title: 'No se pudo abrir la cédula' })
@@ -82,6 +104,7 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
     setAj(p => {
       const act = p.mover?.[cara]?.[clave] || { dx: 0, dy: 0, s: 1 }
       const nuevo = {
+        ...act,   // una imagen conserva su brillo y su corte al moverla
         dx: entre(act.dx + ddx, -TOPE_MOVER, TOPE_MOVER),
         dy: entre(act.dy + ddy, -TOPE_MOVER, TOPE_MOVER),
         s:  entre(act.s + ds, ESCALA_MIN, ESCALA_MAX),
@@ -91,6 +114,84 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
   }
   const pasoX = base ? (PASO_MM / base.mm[0]) * 100 : 0
   const pasoY = base ? (PASO_MM / base.mm[1]) * 100 : 0
+
+  /** Brillo (`b`) o corte (`ct`, `cb`, `ci`, `cd`) de una imagen de la cara abierta. */
+  function retocar(clave, cambio) {
+    if (bloqueada || !cara) return
+    setAj(p => {
+      const act = p.mover?.[cara]?.[clave] || { dx: 0, dy: 0, s: 1 }
+      return { ...p, mover: { ...p.mover, [cara]: { ...(p.mover?.[cara] || {}), [clave]: { ...act, ...cambio } } } }
+    })
+  }
+
+  // ── Las fotos ────────────────────────────────────────────────────────────
+  // Cada ranura ya lista para pintar: { url, recortada } o nada.
+  const imagen = r => {
+    const f = d?.fotos?.[r]
+    const ruta = f?.recorte || f?.original
+    return ruta && urls[ruta] ? { url: urls[ruta], recortada: !!f.recorte } : null
+  }
+  const imagenes = d ? { cara: imagen('cara'), mini: imagen('mini'), huella: imagen('huella'), qr: imagen('qr') } : null
+  const esImagen = IMAGENES.includes(sel)
+  const ranura = esImagen && cara ? ranuraDe(cara, sel) : null
+  const propia = ranura ? d?.fotos?.[ranura] : null
+  // De dónde sale la original para «recortar de nuevo»: la propia o, en la mini, la de la cara.
+  const originalDe = r => d?.fotos?.[r]?.original || (r === 'mini' ? d?.fotos?.cara?.original : null)
+
+  /** Una foto cambió: se refresca SOLO lo de las fotos (los ajustes sin guardar se quedan). */
+  async function trasFoto(r) {
+    setD(p => ({ ...p, fotos: r.fotos, qr: r.qr }))
+    await firmar(r.fotos)
+    onGuardado?.()
+  }
+  async function conFoto(que, fn) {
+    setTrabajo(que)
+    try { await trasFoto(await fn()) }
+    catch (e) { await showAlert(e.message, { title: 'No se pudo cambiar la foto' }) }
+    finally { setTrabajo('') }
+  }
+  const subir = blob => subirArchivoCompra(compraId, blob, 'fotos')
+  const comoPng = blob => new File([blob], 'recorte.png', { type: 'image/png' })
+
+  /** Otra foto para esta ranura. La cara y la mini salen ya recortadas; la huella, sin fondo. */
+  function subirOtra(file) {
+    if (!file || !ranura) return
+    conFoto('Subiendo la foto…', async () => {
+      const foto = await compressImage(file, 1600, 0.9)
+      const original = await subir(foto)
+      if (ranura === 'qr') return guardarFotoCedula(compraId, itemId, { ranura, original })
+      setTrabajo('Quitando el fondo…')
+      let recorte = null
+      // Si el recorte falla, la foto queda igual puesta: se recorta después o se sube una ya recortada.
+      try { recorte = await subir(comoPng(await recortarEnOrbit(foto, ranura === 'huella' ? 'completo' : ''))) } catch { /* sin recorte */ }
+      return guardarFotoCedula(compraId, itemId, { ranura, original, ...(recorte ? { recorte } : {}) })
+    })
+  }
+  /** Una imagen que ya viene recortada (PNG sin fondo hecho a mano): va tal cual. */
+  function subirRecortada(file) {
+    if (!file || !ranura) return
+    conFoto('Subiendo la foto…', async () => {
+      const ruta = await subir(file)
+      return guardarFotoCedula(compraId, itemId, { ranura, original: originalDe(ranura) || ruta, recorte: ruta })
+    })
+  }
+  /** Vuelve a quitar el fondo desde la foto original. `modo`: '' la carita · 'completo' el cuerpo entero. */
+  function recortarDeNuevo(modo) {
+    const ruta = ranura && originalDe(ranura)
+    if (!ruta) return
+    conFoto('Quitando el fondo…', async () => {
+      const url = urls[ruta] || await urlFirmada(ruta)
+      const res = await fetch(url)
+      if (!res.ok) throw new Error('No se pudo abrir la foto original.')
+      const recorte = await subir(comoPng(await recortarEnOrbit(await res.blob(), modo)))
+      // En la mini sin foto propia, esto le crea la suya a partir de la de la cara.
+      return guardarFotoCedula(compraId, itemId, { ranura, original: ruta, recorte })
+    })
+  }
+  async function quitarFoto() {
+    const ok = await confirm(RANURA[ranura].sin, { title: `¿Quitar esta foto?`, confirmLabel: 'Quitar' })
+    if (ok) conFoto('Quitando…', () => guardarFotoCedula(compraId, itemId, { ranura, quitar: true }))
+  }
 
   function volverASuSitio(clave) {
     setAj(p => {
@@ -135,7 +236,7 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
     // El PDF sale de lo GUARDADO: si hay cambios sin guardar, se guardan antes.
     if (sucio && !(await guardar())) return
     setOcupado(true)
-    try { await descargarCedula(compraId, itemId, d.fotos?.original || null) }
+    try { await descargarCedula(compraId, itemId, null) }
     catch (e) { await showAlert(e.message, { title: 'No se pudo generar la cédula' }) }
     finally { setOcupado(false) }
   }
@@ -165,7 +266,7 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
           </Button>
           <Button variant="secondary" onClick={pdf} disabled={ocupado || (bloqueada && sucio)}>
             {ocupado ? <Loader2 size={14} className="animate-spin" /> : <FileDown size={14} />}
-            {sucio ? 'Guardar y descargar PDF' : 'Descargar PDF'}
+            {sucio ? 'Guardar y descargar PDF' : 'Descargar PDF'}{d.hojas ? ` (${d.hojas} hojas)` : ''}
           </Button>
           <Button onClick={guardar} disabled={ocupado || bloqueada || !sucio}>
             <Save size={14} /> {sucio ? 'Guardar ajustes' : 'Guardado'}
@@ -192,8 +293,7 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
               className="rounded-2xl bg-gray-100 p-4 sm:p-6 outline-none focus-visible:ring-2 focus-visible:ring-[#1A5CD8]/40"
               aria-label="Vista de la cédula. Escoge un dato y muévelo con las flechas del teclado.">
               <div className="mx-auto" style={{ maxWidth: 560 }}>
-                <VistaCedula cara={cara} valores={d.valores} ajustes={aj} qr={d.qr}
-                  datos={{ foto: fotos.foto, recorte: fotos.recorte }}
+                <VistaCedula cara={cara} valores={d.valores} ajustes={aj} qr={d.qr} imagenes={imagenes}
                   editor={bloqueada ? null : { seleccion: sel, onElegir: setSel, onMover: mover }} />
               </div>
             </div>
@@ -201,15 +301,21 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
               Toca un dato, la foto o el QR para escogerlo y arrástralo. Con el teclado: flechas (con Mayús, más rápido).
               El fondo y los rótulos son el diseño: no se mueven.
             </p>
+            <p className="text-[11px] text-gray-500 mt-1">
+              <strong className="text-gray-700">El PDF trae {d.hojas} hoja{d.hojas !== 1 ? 's' : ''}, una por cara</strong> y en este orden:{' '}
+              {d.caras.map(c => NOMBRE_CARA[c]).join(' → ')}. Baja en el visor del PDF para ver las demás.
+            </p>
             {bloqueada && (
               <p className="mt-2 text-[12px] font-semibold text-red-700 flex items-center gap-1">
                 <AlertTriangle size={13} /> La compra está anulada: la cédula solo se puede mirar.
               </p>
             )}
-            {!d.fotos?.recorte && (
+            {!d.fotos?.cara?.recorte && (
               <p className="mt-2 text-[12px] text-amber-700 flex items-start gap-1">
                 <AlertTriangle size={13} className="mt-0.5 flex-shrink-0" />
-                {d.fotos?.original ? 'La foto está sin recortar: el PDF saldrá con el aviso «NO IMPRIMIR TODAVÍA».' : 'Esta cédula no tiene foto.'}
+                {d.fotos?.cara?.original
+                  ? 'La foto está sin recortar: el PDF saldrá con el aviso «NO IMPRIMIR TODAVÍA». Escoge la foto y usa «Recortar de nuevo» o sube una ya recortada.'
+                  : 'Esta cédula no tiene foto: escoge «Foto» y súbela.'}
               </p>
             )}
           </div>
@@ -266,6 +372,85 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
               <p className="text-[12px] text-gray-400 rounded-xl border border-dashed border-gray-200 p-3">
                 Escoge qué quieres mover: aquí arriba o tocándolo en la cédula.
               </p>
+            )}
+
+            {/* ── Solo para imágenes: brillo, corte y la foto misma ── */}
+            {sel && esImagen && (
+              <div className="rounded-xl border border-gray-200 p-3 space-y-3">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="ed-brillo" className={LABEL}>Brillo</label>
+                    <span className="text-[12px] font-bold text-gray-900 tabular-nums">{Math.round((movido.b || 1) * 100)} %</span>
+                  </div>
+                  <input id="ed-brillo" type="range" min={BRILLO_MIN * 100} max={BRILLO_MAX * 100} step={2} disabled={bloqueada}
+                    value={Math.round((movido.b || 1) * 100)} onChange={e => retocar(sel, { b: Number(e.target.value) / 100 })}
+                    className="w-full accent-[#1A5CD8]" />
+                </div>
+                <div>
+                  <div className={LABEL}>Cortar</div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+                    {LADOS.map(([k, nombre]) => (
+                      <label key={k} className="text-[11px] font-semibold text-gray-600">
+                        <span className="flex justify-between"><span>{nombre}</span><span className="tabular-nums text-gray-400">{Math.round(movido[k] || 0)} %</span></span>
+                        <input type="range" min={0} max={CORTE_MAX} step={1} disabled={bloqueada} aria-label={`Cortar ${nombre.toLowerCase()}`}
+                          value={movido[k] || 0} onChange={e => retocar(sel, { [k]: Number(e.target.value) })}
+                          className="w-full accent-[#1A5CD8]" />
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1">Para acercar o alejar usa «Tamaño»; para encuadrar, muévela.</p>
+                </div>
+
+                <div className="border-t border-gray-100 pt-3 space-y-2">
+                  <div className="text-[12px] font-bold text-gray-900">{RANURA[ranura].nombre}</div>
+                  <p className="text-[11px] text-gray-500 -mt-1">
+                    {propia
+                      ? (ranura === 'qr' ? 'Sale la foto del QR que se cargó.' : propia.recorte ? 'Recortada (sin fondo).' : 'Sin recortar todavía.')
+                      : RANURA[ranura].sin}
+                  </p>
+                  {trabajo ? (
+                    <p className="text-[12px] font-semibold text-[#1A5CD8] flex items-center gap-1.5"><Loader2 size={13} className="animate-spin" /> {trabajo}</p>
+                  ) : !bloqueada && (
+                    <div className="flex flex-wrap gap-1.5">
+                      <label className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border border-gray-200 bg-white text-gray-700 hover:border-[#1A5CD8] hover:text-[#1A5CD8] cursor-pointer flex items-center gap-1 focus-within:ring-2 focus-within:ring-[#1A5CD8]/40">
+                        <Upload size={12} /> {propia ? 'Subir otra foto' : 'Subir foto'}
+                        <input type="file" accept="image/*" className="sr-only" onChange={e => { subirOtra(e.target.files?.[0]); e.target.value = '' }} />
+                      </label>
+                      {ranura !== 'qr' && (
+                        <label title="Un PNG sin fondo que ya recortaste a mano. Se pone tal cual."
+                          className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border border-gray-200 bg-white text-gray-700 hover:border-[#1A5CD8] hover:text-[#1A5CD8] cursor-pointer flex items-center gap-1 focus-within:ring-2 focus-within:ring-[#1A5CD8]/40">
+                          <Upload size={12} /> Subir una ya recortada
+                          <input type="file" accept="image/png,image/webp" className="sr-only" onChange={e => { subirRecortada(e.target.files?.[0]); e.target.value = '' }} />
+                        </label>
+                      )}
+                      {ranura !== 'qr' && originalDe(ranura) && (ranura === 'huella' ? (
+                        <button type="button" onClick={() => recortarDeNuevo('completo')}
+                          className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border border-gray-200 bg-white text-gray-700 hover:border-[#1A5CD8] hover:text-[#1A5CD8] flex items-center gap-1">
+                          <Scissors size={12} /> Quitar el fondo de nuevo
+                        </button>
+                      ) : (
+                        <>
+                          <button type="button" onClick={() => recortarDeNuevo('')}
+                            className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border border-gray-200 bg-white text-gray-700 hover:border-[#1A5CD8] hover:text-[#1A5CD8] flex items-center gap-1">
+                            <Scissors size={12} /> Recortar: solo la carita
+                          </button>
+                          <button type="button" onClick={() => recortarDeNuevo('completo')}
+                            className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border border-gray-200 bg-white text-gray-700 hover:border-[#1A5CD8] hover:text-[#1A5CD8] flex items-center gap-1">
+                            <Scissors size={12} /> Recortar: cuerpo completo
+                          </button>
+                        </>
+                      ))}
+                      {propia && ranura !== 'cara' && (
+                        <button type="button" onClick={quitarFoto}
+                          className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border border-gray-200 bg-white text-red-600 hover:border-red-300 flex items-center gap-1">
+                          <Trash2 size={12} /> Quitar
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <p className="text-[11px] text-gray-500">Cambiar la foto queda guardado de una vez. El brillo, el corte y la posición, cuando guardes los ajustes.</p>
+                </div>
+              </div>
             )}
 
             {Object.keys(base.textos).length > 0 && (

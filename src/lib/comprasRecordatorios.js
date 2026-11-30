@@ -170,7 +170,16 @@ export function rotuloOrigen(origen, conCedula = false) {
  */
 export async function descargarCedula(compraId, itemId, fotoPath) {
   const foto = fotoPath ? await urlFirmada(fotoPath, 300) : null
-  const blob = await orbitApiBlob('/pdf/cedula-mascota', { method: 'POST', body: { compra_id: compraId, item_id: itemId, foto } })
+  // Las fotos que coordinación cargó desde Ajustar (migr. 230) viven en el
+  // bucket privado: se firman TODAS aquí y viajan como { ruta: URL firmada }.
+  // Si esa consulta falla (backend viejo), el PDF sale como antes.
+  const firmadas = {}
+  try {
+    const d = await orbitApi(`/cedulas/${compraId}/items/${itemId}`)
+    const rutas = Object.values(d.fotos || {}).flatMap(f => [f?.original, f?.recorte]).filter(p => p && !/^https?:\/\//i.test(p))
+    await Promise.all(rutas.map(async p => { const u = await urlFirmada(p, 300); if (u) firmadas[p] = u }))
+  } catch { /* sin fotos privadas */ }
+  const blob = await orbitApiBlob('/pdf/cedula-mascota', { method: 'POST', body: { compra_id: compraId, item_id: itemId, foto, firmadas } })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url; a.download = `Cedula_${compraId.slice(0, 6)}.pdf`

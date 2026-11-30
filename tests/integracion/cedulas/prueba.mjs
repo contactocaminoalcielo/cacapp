@@ -53,6 +53,8 @@ const [vieja] = await q(`SELECT id FROM recordatorios WHERE nombre = 'Cédula de
 const m229 = sql('migrations/229_modulo_cedulas.sql')
 await pg.exec(m229); ok('229 aplica')
 await pg.exec(m229); ok('229 es idempotente (aplicarla dos veces no falla)')
+const m230 = sql('migrations/230_cedula_fotos.sql')
+await pg.exec(m230); await pg.exec(m230); ok('230 aplica y es idempotente')
 
 const prods = await q(`SELECT id, cedula_tipo, nombre, precio_base::int AS precio, precio_publico, activo FROM recordatorios WHERE cedula_tipo IS NOT NULL ORDER BY precio_base`)
 assert.deepEqual(prods.map(p => [p.cedula_tipo, p.precio]), [['MINI', 21000], ['GRANDE', 32000], ['COMBO', 43000]])
@@ -349,7 +351,8 @@ paso('Bordes')
   let rr = resp(); await O.datosCedula(pedir(), rr)
   assert.equal(rr.codigo, 200, JSON.stringify(rr.cuerpo))
   assert.equal(rr.cuerpo.valores.nombre, 'LUNA'); assert.equal(rr.cuerpo.ajustes, null)
-  assert.deepEqual(rr.cuerpo.caras, ['grande-frente', 'grande-reverso']); assert.equal(rr.cuerpo.fotos.original, foto(bRec, 'luna'))
+  assert.deepEqual(rr.cuerpo.caras, ['grande-frente', 'grande-reverso']); assert.equal(rr.cuerpo.fotos.cara.original, foto(bRec, 'luna'))
+  assert.equal(rr.cuerpo.fotos.cara.recorte, foto(bRec, 'luna-carita')); assert.equal(rr.cuerpo.hojas, 2)
   ok('editor: abre la cédula con lo que lleva escrito, sus caras y su foto')
 
   rr = resp(); await O.guardarAjustes(pedir({
@@ -387,6 +390,84 @@ paso('Bordes')
   assert.equal((await listar({})).resumen.por_hacer, 5)
   await pg.query(`UPDATE compras_recordatorios SET anulada_en = NULL WHERE id = $1`, [bRec])
   ok('editor: una línea que no existe o una compra anulada no se ajusta; la anulada sale de las cifras')
+
+  // ── Las demás fotos: huella, QR y otra foto para la mini (migr. 230) ──
+  const [linKira] = await q(`SELECT i.id, i.compra_id, i.cedula_fotos FROM compra_recordatorio_items i JOIN compras_recordatorios c ON c.id = i.compra_id JOIN mascotas m ON m.id_mascota = c.mascota_id WHERE m.nombre = 'KIRA'`)
+  assert.deepEqual(Object.keys(linKira.cedula_fotos), ['cara'])
+  ok('fotos: un pedido sin huella ni QR guarda solo la foto de la mascota')
+
+  const bF = (await P.abrirBorradorCedulas({ token: '' })).body.borrador
+  const conFotos = extra => ({ ...base, borrador: bF, cedulas: [{ recordatorio_id: COMBO, cantidad: 1, tamano_mini: 'Raza grande',
+    foto_url: foto(bF, 'nala'), foto_recorte_url: foto(bF, 'nala-c'), mascota: mascota('nala'), ...extra }] })
+  assert.match((await P.crearPedidoCedulas({ payload: conFotos({ foto_huella_url: foto(b, 'ajena') }) })).body.error, /huella de NALA no es válida/)
+  assert.match((await P.crearPedidoCedulas({ payload: conFotos({ foto_qr_url: 'https://otro.sitio/qr.png' }) })).body.error, /QR de NALA no es válida/)
+  const rF = await P.crearPedidoCedulas({ payload: conFotos({
+    foto_huella_url: foto(bF, 'pata'), foto_huella_recorte_url: foto(bF, 'pata-c'), foto_qr_url: foto(bF, 'qr'),
+    foto_mini_url: foto(bF, 'nala2'), foto_mini_recorte_url: foto(bF, 'nala2-c') }) })
+  assert.equal(rF.status, 201, JSON.stringify(rF.body))
+  const [linF] = await q(`SELECT id, cedula_fotos, imagenes_urls FROM compra_recordatorio_items WHERE compra_id = $1`, [bF])
+  assert.deepEqual(linF.cedula_fotos, {
+    cara: { original: foto(bF, 'nala'), recorte: foto(bF, 'nala-c') }, mini: { original: foto(bF, 'nala2'), recorte: foto(bF, 'nala2-c') },
+    huella: { original: foto(bF, 'pata'), recorte: foto(bF, 'pata-c') }, qr: { original: foto(bF, 'qr') } })
+  assert.deepEqual(linF.imagenes_urls, [foto(bF, 'nala'), foto(bF, 'nala-c')])
+  ok('fotos: el combo guarda cara, otra para la mini, huella y QR; una foto de otra carpeta se rechaza')
+
+  const filaF = await C.cargarCedula(bF, linF.id)
+  const im = s => ({ src: `data:image/png;base64,${s}`, recortada: true })
+  const hojaF = C.htmlCedulaMascota({ r: filaF, foto: 'data:image/png;base64,CARA', recortada: true,
+    imagenes: { mini: im('MINI'), huella: im('PATA'), qr: im('QRFOTO') } })
+  const pag = n => hojaF.html.split('<div class="pag">')[n]
+  assert.ok(pag(1).includes('base64,CARA"') && !pag(1).includes('base64,MINI"'))
+  assert.ok(pag(2).includes('class="huella"') && pag(2).includes('base64,PATA"'))
+  assert.ok(pag(3).includes('base64,MINI"') && !pag(3).includes('base64,CARA"'))
+  assert.ok(pag(4).includes('base64,QRFOTO"') && !hojaF.html.includes('SIN QR'))
+  const sinExtras = C.htmlCedulaMascota({ r: filaF, foto: 'data:image/png;base64,CARA', recortada: true, qr: '<svg id="generado"></svg>' })
+  assert.ok(sinExtras.html.split('<div class="pag">')[3].includes('base64,CARA"'))
+  assert.ok(sinExtras.html.includes('class="huella"') && sinExtras.html.includes('id="generado"'))
+  ok('fotos en la hoja: la mini usa su propia foto, el reverso lleva la huella de la mascota y el QR de la foto; sin ellas, la cara, la huella del diseño y el QR de Orbit')
+
+  const pedirF = (cuerpo, ids = {}) => ({ params: { compraId: bF, itemId: linF.id, ...ids }, body: cuerpo, personal: { id: coord.id } })
+  const propia = `compras-recordatorios/${bF}/fotos/`
+  rr = resp(); await O.guardarFotos(pedirF({ ranura: 'huella', original: `${propia}pata-nueva.jpg` }), rr)
+  assert.equal(rr.codigo, 200, JSON.stringify(rr.cuerpo))
+  assert.deepEqual(rr.cuerpo.fotos.huella, { original: `${propia}pata-nueva.jpg` })
+  rr = resp(); await O.guardarFotos(pedirF({ ranura: 'huella', recorte: `${propia}pata-nueva.png` }), rr)
+  assert.deepEqual(rr.cuerpo.fotos.huella, { original: `${propia}pata-nueva.jpg`, recorte: `${propia}pata-nueva.png` })
+  ok('ajustar fotos: subir otra borra el recorte viejo; «recortar de nuevo» conserva la original')
+  rr = resp(); await O.guardarFotos(pedirF({ ranura: 'mini', quitar: true }), rr)
+  assert.equal(rr.cuerpo.fotos.mini, undefined); assert.ok(rr.cuerpo.fotos.cara.original)
+  rr = resp(); await O.guardarFotos(pedirF({ ranura: 'cara', quitar: true }), rr); assert.equal(rr.codigo, 400)
+  rr = resp(); await O.guardarFotos(pedirF({ ranura: 'qr', original: 'https://otro.sitio/x.png' }), rr); assert.equal(rr.codigo, 400)
+  rr = resp(); await O.guardarFotos(pedirF({ ranura: 'qr', original: `compras-recordatorios/${bRec}/fotos/x.png` }), rr); assert.equal(rr.codigo, 400)
+  rr = resp(); await O.guardarFotos(pedirF({ ranura: 'firma', original: `${propia}x.png` }), rr); assert.equal(rr.codigo, 400)
+  ok('ajustar fotos: quitar la de la mini la devuelve a la de la cara; la de la cara no se quita; una foto de otra compra o de otro sitio no entra')
+
+  // Una cédula de ANTES de la 230 (solo imagenes_urls): cambiarle la huella no le pierde la cara.
+  rr = resp(); await O.guardarFotos({ params: { compraId: bRec, itemId: lin.id }, body: { ranura: 'huella', original: `compras-recordatorios/${bRec}/fotos/p.jpg` }, personal: { id: coord.id } }, rr)
+  assert.equal(rr.cuerpo.fotos.cara.original, foto(bRec, 'luna'))
+  ok('ajustar fotos: una cédula anterior conserva su foto al agregarle la huella')
+
+  // ── Enlace único de veterinarias: se escoge la veterinaria de una lista ──
+  const fv = await P.verFormularioCedulas({ token: '', vet: true })
+  assert.equal(fv.body.de_veterinarias, true)
+  assert.deepEqual(fv.body.veterinarias.map(v => v.nombre), ['Clínica Patitas'])
+  assert.equal(fv.body.veterinarias[0].token_acceso, undefined)
+  assert.deepEqual(fv.body.productos.map(p => p.precio), [10500, 16000, 21500]); assert.equal(fv.body.valor_envio, 0)
+  assert.equal((await P.verFormularioCedulas({ token: '' })).body.veterinarias, undefined)
+  ok('enlace de veterinarias: lista solo las activas, con precio de aliado, y el enlace de familias no la trae')
+  const bV = (await P.abrirBorradorCedulas({ token: '' })).body.borrador
+  const deLista = aliado_id => ({ borrador: bV, token: null, aliado_id, autorizacion: AUT, confirmo_datos: true,
+    cedulas: [{ recordatorio_id: GRANDE, cantidad: 1, foto_url: foto(bV, 'rex'), mascota: mascota('rex'),
+      responsable: { nombre: 'pedro gil', whatsapp: '3154443322' } }] })
+  const [inactiva] = await q(`SELECT id_aliado FROM aliados WHERE nombre = 'Vet Inactiva'`)
+  assert.equal((await P.crearPedidoCedulas({ payload: deLista(inactiva.id_aliado) })).status, 404)
+  assert.equal((await P.crearPedidoCedulas({ payload: deLista('no-es-un-id') })).status, 404)
+  const rV = await P.crearPedidoCedulas({ payload: deLista(ali.id_aliado) })
+  assert.equal(rV.status, 201, JSON.stringify(rV.body)); assert.equal(rV.body.total, 16000)
+  const [cV] = await q(`SELECT origen, aliado_id, pago_cliente FROM compras_recordatorios WHERE id = $1`, [bV])
+  assert.deepEqual([cV.origen, cV.aliado_id, cV.pago_cliente.modo], ['CEDULA_ALIADO', ali.id_aliado, 'ALIADO'])
+  assert.equal((await q(`SELECT detalle FROM compra_recordatorio_eventos WHERE compra_id = $1 AND tipo = 'CREADA'`, [bV]))[0].detalle.via_lista, true)
+  ok('enlace de veterinarias: el pedido queda a nombre de la escogida, a mitad de precio y marcado «por lista»; una inactiva o inventada no pasa')
 
   await pg.exec(`UPDATE compra_web_borradores SET expira_en = now() - interval '1 minute' WHERE usado_en IS NULL`)
   const viejo = (await q(`INSERT INTO compra_web_borradores (expira_en) VALUES (now() - interval '1 minute') RETURNING id`))[0].id

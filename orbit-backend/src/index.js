@@ -111,9 +111,9 @@ import {
   programarEntrega, completarEntregaCompra,
 } from './compras-recordatorios.js'
 import { verCatalogo, abrirBorrador, crearCompraPublica } from './catalogo-publico.js'
-import { verFormularioCedulas, abrirBorradorCedulas, crearPedidoCedulas, recortarFotoCedula } from './cedulas-portal.js'
+import { verFormularioCedulas, abrirBorradorCedulas, crearPedidoCedulas, recortarFotoCedula, recortarInterno } from './cedulas-portal.js'
 // 🪤 `guardarAjustes` a secas ya es de evidencias (arriba): este entra con otro nombre.
-import { listarCedulas, datosCedula, guardarAjustes as guardarAjustesCedula } from './cedulas-orbit.js'
+import { listarCedulas, datosCedula, guardarAjustes as guardarAjustesCedula, guardarFotos as guardarFotosCedula } from './cedulas-orbit.js'
 
 const app = express()
 
@@ -260,6 +260,19 @@ app.post('/compras-recordatorios/entregas/:entregaId/completar', requireAuth,
 app.get('/cedulas',                                   requireAuth, rolComprasL, listarCedulas)
 app.get('/cedulas/:compraId/items/:itemId',           requireAuth, rolComprasL, datosCedula)
 app.post('/cedulas/:compraId/items/:itemId/ajustes',  requireAuth, rolComprasL, guardarAjustesCedula)
+// Fotos de la cédula desde Ajustar (migr. 230): cambiar una ranura y «recortar de
+// nuevo». El recorte recibe la foto en crudo y devuelve el PNG; lo sube el navegador.
+app.post('/cedulas/:compraId/items/:itemId/fotos',    requireAuth, rolComprasL, guardarFotosCedula)
+app.post('/cedulas/recorte', requireAuth, rolComprasL,
+  express.raw({ type: ['image/*', 'application/octet-stream'], limit: '6mb' }), async (req, res) => {
+    try {
+      const r = await recortarInterno({ imagen: req.body, modo: String(req.query.modo || '') })
+      if (r.status !== 200) return res.status(r.status).json(r.body)
+      res.set('Content-Type', 'image/png').set('Cache-Control', 'no-store').set('X-Recorte', r.tipo).send(r.png)
+    } catch (e) {
+      errorInterno(res, 'cedulas recorte', e)
+    }
+  })
 
 // ── Catálogo público de recordatorios (migración 200) ──
 // Público a propósito: el enlace /#/catalogo se le comparte a cualquier cliente
@@ -296,7 +309,8 @@ app.post('/portal/catalogo/compra', async (req, res) => {
 // El precio sale de la base y el aliado del token, nunca del navegador.
 app.get('/portal/cedulas', async (req, res) => {
   try {
-    const r = await verFormularioCedulas({ token: req.query.c })
+    // `?vet=1`: el enlace único de veterinarias (lista para escoger la suya).
+    const r = await verFormularioCedulas({ token: req.query.c, vet: req.query.vet === '1' })
     res.status(r.status).json(r.body)
   } catch (e) {
     errorInterno(res, 'portal/cedulas GET', e)
@@ -314,7 +328,7 @@ app.post('/portal/cedulas/borrador', async (req, res) => {
 // carita. `express.raw` solo en esta ruta: el express.json() global no toca imágenes.
 app.post('/portal/cedulas/recorte', express.raw({ type: ['image/*', 'application/octet-stream'], limit: '6mb' }), async (req, res) => {
   try {
-    const r = await recortarFotoCedula({ borrador: String(req.query.b || ''), imagen: req.body })
+    const r = await recortarFotoCedula({ borrador: String(req.query.b || ''), imagen: req.body, modo: String(req.query.modo || '') })
     if (r.status !== 200) return res.status(r.status).json(r.body)
     res.set('Content-Type', 'image/png').set('Cache-Control', 'no-store').send(r.png)
   } catch (e) {
@@ -1898,8 +1912,9 @@ app.post('/pdf/certificado-entrega', requireAuth, requireRol('TECNICO', 'MENSAJE
 // el backend no puede firmar solo. La pide quien produce la cédula.
 app.post('/pdf/cedula-mascota', requireAuth, requireRol('COORDINADOR', 'ADMIN', 'PRODUCTOR'), async (req, res) => {
   try {
-    const { compra_id, item_id, foto } = req.body || {}
-    const { pdf, archivo } = await cedulaMascotaPdf({ compraId: compra_id, itemId: item_id, foto })
+    // `firmadas`: { ruta: URL firmada } de las fotos que viven en el bucket privado.
+    const { compra_id, item_id, foto, firmadas } = req.body || {}
+    const { pdf, archivo } = await cedulaMascotaPdf({ compraId: compra_id, itemId: item_id, foto, firmadas })
     res.setHeader('Content-Type', 'application/pdf')
     res.setHeader('Content-Disposition', `inline; filename="${archivo}"`)
     res.setHeader('X-Archivo', archivo)

@@ -53,8 +53,12 @@ def sesion():
     return _sesion
 
 
-def carita(img: Image.Image):
+def carita(img: Image.Image, completo: bool = False):
     """De la mascota ya sin fondo (RGBA) a solo su carita.
+
+    `completo=True`: no corta el cuerpo — solo quita el fondo y ajusta al borde.
+    Es lo que sirve para la huella o patica, y para cuando coordinación pide
+    «recortar de nuevo» con el cuerpo entero (David, 30-nov-2026).
 
     Devuelve (imagen, tipo) con tipo 'carita' (se cortó el cuerpo) o 'completo'
     (la foto ya era de la cara). None si no hay una mascota clara que recortar.
@@ -78,7 +82,7 @@ def carita(img: Image.Image):
     cols = np.flatnonzero(arriba.any(axis=0))
     ancho_cabeza = int(cols[-1]) + 1 - int(cols[0])
     corte = min(alto, int(ancho_cabeza * PROPORCION_CARITA))
-    cortar = corte < alto * 0.92
+    cortar = (not completo) and corte < alto * 0.92
     if not cortar:
         corte = alto
     banda = m[y0:y0 + corte]
@@ -100,7 +104,7 @@ def carita(img: Image.Image):
     return rec, ('carita' if cortar else 'completo')
 
 
-def recortar(datos: bytes):
+def recortar(datos: bytes, completo: bool = False):
     """Bytes de una foto → (PNG con transparencia, tipo) o None."""
     from rembg import remove
     img = Image.open(io.BytesIO(datos))
@@ -108,7 +112,7 @@ def recortar(datos: bytes):
     img.thumbnail((LADO_ENTRADA, LADO_ENTRADA), Image.LANCZOS)
     with turno:
         sin_fondo = remove(img, session=sesion(), post_process_mask=True)
-    r = carita(sin_fondo.convert('RGBA'))
+    r = carita(sin_fondo.convert('RGBA'), completo)
     if r is None:
         return None
     rec, tipo = r
@@ -132,14 +136,18 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {'ok': False})
 
     def do_POST(self):
-        if self.path != '/recortar':
+        # /recortar            → la carita (corta el cuerpo si lo hay)
+        # /recortar?modo=completo → solo quita el fondo
+        ruta, _, consulta = self.path.partition('?')
+        if ruta != '/recortar':
             return self._json(404, {'ok': False})
+        completo = 'modo=completo' in consulta.split('&')
         n = int(self.headers.get('Content-Length') or 0)
         if n <= 0 or n > MAX_BYTES:
             return self._json(413, {'ok': False, 'error': 'tamano'})
         datos = self.rfile.read(n)
         try:
-            r = recortar(datos)
+            r = recortar(datos, completo)
         except Exception as e:  # una foto dañada no puede tumbar el servicio
             print(f'[recorte] fallo: {type(e).__name__}: {e}', flush=True)
             return self._json(422, {'ok': False, 'error': 'imagen'})
@@ -157,6 +165,23 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def calentar():
+    """Carga el modelo y hace un recorte de mentira al arrancar.
+
+    🪤 En el VPS el PRIMER recorte tardó 72 s (30-nov-2026) y los siguientes ~3 s:
+    sin esto, tras cada reinicio a la primera familia se le vencía el tiempo
+    (60 s) y su cédula entraba con la foto sin recortar.
+    """
+    try:
+        from rembg import remove
+        with turno:
+            remove(Image.new('RGB', (320, 320), (200, 200, 200)), session=sesion())
+        print('[recorte] modelo caliente', flush=True)
+    except Exception as e:  # sin red para bajar el modelo, etc.: se intenta de nuevo al primer uso
+        print(f'[recorte] no se pudo calentar: {type(e).__name__}: {e}', flush=True)
+
+
 if __name__ == '__main__':
-    print(f'[recorte] escuchando en {PUERTO} (modelo {MODELO}, se carga al primer uso)', flush=True)
+    print(f'[recorte] escuchando en {PUERTO} (modelo {MODELO}, calentando…)', flush=True)
+    threading.Thread(target=calentar, daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0', PUERTO), Handler).serve_forever()

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {
   numeroId, fechaCorta, encoger, enlaceWhatsApp, carasDe, ARTE,
   limpiarAjustes, arteAjustado, valoresAjustados, clavesDe,
+  limpiarFotos, fotoDe, ranuraDe, filtroDe, corteDe,
 } from '../src/lib/cedulaArte.js'
 
 test('Nº_ID: con chip es el chip; sin chip, fecha de nacimiento + iniciales', () => {
@@ -99,6 +100,37 @@ test('ajustes a mano: mueven solo lo tocado y no dañan el diseño', () => {
   assert.equal(JSON.stringify(ARTE), antes)
   assert.deepEqual(valoresAjustados({ nombre: 'TOBY', id: '1' }, { textos: { nombre: 'Toby Jr' } }), { nombre: 'Toby Jr', id: '1' })
   assert.deepEqual(valoresAjustados({ nombre: 'TOBY' }, null), { nombre: 'TOBY' })
+})
+
+test('imágenes: brillo y corte solo en fotos, huella y QR, con sus topes', () => {
+  assert.deepEqual(limpiarAjustes({ mover: {
+    'grande-frente': { foto: { b: 9, ct: 80, cb: -3, ci: 12.345 }, nombre: { b: 1.5, ct: 20 } },
+    'grande-reverso': { huella: { dx: 1, b: 1.2 } },
+  } }), { mover: {
+    // El nombre es texto: no lleva brillo ni corte, y sin mover no queda nada de él.
+    'grande-frente': { foto: { dx: 0, dy: 0, s: 1, b: 1.8, ct: 45, ci: 12.35 } },
+    'grande-reverso': { huella: { dx: 1, dy: 0, s: 1, b: 1.2 } },
+  } })
+  assert.deepEqual(clavesDe('grande-reverso'), ['nacimiento', 'expedicion', 'ciudad', 'color', 'huella'])
+  const a = arteAjustado('grande-frente', { mover: { 'grande-frente': { foto: { dx: 0, dy: 0, s: 1, b: 1.3, ct: 10, cd: 5 } } } })
+  assert.equal(filtroDe(a.foto), 'brightness(1.3)'); assert.equal(corteDe(a.foto), 'inset(10% 5% 0% 0%)')
+  assert.equal(filtroDe(ARTE['grande-frente'].foto), ''); assert.equal(corteDe(ARTE['grande-frente'].foto), '')
+  // La huella crece desde su centro.
+  const h = arteAjustado('grande-reverso', { mover: { 'grande-reverso': { huella: { dx: 0, dy: 0, s: 2 } } } }).huella, h0 = ARTE['grande-reverso'].huella
+  assert.ok(Math.abs(h.x + h.w / 2 - (h0.x + h0.w / 2)) < 1e-9 && Math.abs(h.y + h.h / 2 - (h0.y + h0.h / 2)) < 1e-9)
+})
+
+test('fotos por ranura: cuál sale en cada sitio y qué pasa si falta', () => {
+  assert.equal(ranuraDe('grande-frente', 'foto'), 'cara'); assert.equal(ranuraDe('mini-grande-frente', 'foto'), 'mini')
+  assert.equal(ranuraDe('grande-reverso', 'huella'), 'huella'); assert.equal(ranuraDe('mini-pequena-reverso', 'qr'), 'qr')
+  assert.equal(limpiarFotos(null), null); assert.equal(limpiarFotos({ firma: { original: 'x' }, cara: {} }), null)
+  const fotos = limpiarFotos({ cara: { original: ' a.jpg ', recorte: 'a.png', otro: 1 }, huella: { original: 'h.jpg' }, x: { original: 'no' } })
+  assert.deepEqual(fotos, { cara: { original: 'a.jpg', recorte: 'a.png' }, huella: { original: 'h.jpg' } })
+  assert.deepEqual(fotoDe(fotos, 'cara'), { url: 'a.png', recortada: true })
+  // La mini sin foto propia usa la de la cara; la huella sin recorte, la original.
+  assert.deepEqual(fotoDe(fotos, 'mini'), { url: 'a.png', recortada: true })
+  assert.deepEqual(fotoDe(fotos, 'huella'), { url: 'h.jpg', recortada: false })
+  assert.equal(fotoDe(fotos, 'qr'), null)
 })
 
 test('cada producto lleva sus caras y todas tienen arte', () => {

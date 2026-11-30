@@ -20,8 +20,10 @@ from PIL import Image
 # cara: (archivo .ai, recorte en pt, giro para que el texto quede derecho, quitar imágenes, ancho web)
 CARAS = {
     'grande-frente':  ('CEDULA_GRANDE_FRONTAL.ai',  (87.5, 25.0, 335.5, 190.0),   0, True,  1400),
-    # En el reverso grande la huella es parte del arte: las imágenes se quedan.
-    'grande-reverso': ('CEDULA_POSTERIOR copia.ai', (85.5, 26.5, 339.5, 191.0),   0, False, 1400),
+    # La huella del reverso se quita del fondo y se guarda aparte (`huella.png`,
+    # ver HUELLA): es la que sale por defecto, y encima puede ir la de cada
+    # mascota (David, 30-nov: «falta la foto … de la huella o patica»).
+    'grande-reverso': ('CEDULA_POSTERIOR copia.ai', (85.5, 26.5, 339.5, 191.0),   0, True, 1400),
     # 🪤 Las minis se identifican por su TAMAÑO, no por el nombre del archivo
     # (David, 30-nov): los dos juegos dicen «RPeq». La de 45 × 59 mm es la de
     # raza GRANDE; la de 34 × 48 mm, la de raza PEQUEÑA.
@@ -60,10 +62,29 @@ def limpiar(pagina, quitar_imagenes):
         for im in pagina.get_images(full=True):
             pagina.delete_image(im[0])
 
+# La huella genérica del diseño: la única imagen del reverso grande. Su sitio en
+# la tarjeta (x 12,2 % · y 24,56 % · ancho 33,45 % · alto 68,86 %) está en
+# `cedulaArte.js` (`ARTE['grande-reverso'].huella`).
+HUELLA = 'CEDULA_POSTERIOR copia.ai'
+
+def huella(origen, carpetas):
+    doc = pymupdf.open(os.path.join(origen, HUELLA), filetype='pdf')
+    xref, smask = doc[0].get_images(full=True)[0][:2]
+    pix = pymupdf.Pixmap(doc, xref)
+    if pix.colorspace and pix.colorspace.n != 3:
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    if smask:
+        pix = pymupdf.Pixmap(pix, pymupdf.Pixmap(doc, smask))
+    im = Image.open(io.BytesIO(pix.tobytes('png')))
+    for c in carpetas:
+        im.save(os.path.join(c, 'huella.png'), optimize=True)
+        print('huella', im.size, im.mode, os.path.getsize(os.path.join(c, 'huella.png')) // 1024, 'KB', '->', c)
+
 def main(origen, destino, imprenta=None, dpi=600):
     os.makedirs(destino, exist_ok=True)
     if imprenta:
         os.makedirs(imprenta, exist_ok=True)
+    huella(origen, [c for c in (destino, imprenta) if c])
     for cara, (archivo, recorte, giro, quitar, ancho) in CARAS.items():
         pagina = pymupdf.open(os.path.join(origen, archivo), filetype='pdf')[0]
         limpiar(pagina, quitar)

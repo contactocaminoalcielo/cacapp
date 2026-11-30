@@ -37,6 +37,8 @@ const CLARO = '#E4EFE7'
 
 const nuevaCedula = () => ({
   k: crypto.randomUUID(), recordatorio_id: '', tamano_mini: '', cantidad: 1, foto_url: '', foto_recorte_url: '', recortando: false, aviso_foto: '',
+  // Fotos opcionales (David, 30-nov): huella, QR y otra foto para la mini del combo.
+  foto_huella_url: '', foto_huella_recorte_url: '', foto_qr_url: '', foto_mini_url: '', foto_mini_recorte_url: '', pendientes: 0,
   mascota: { nombre: '', especie_id: '', sexo: '', raza: '', color: '', ciudad_nacimiento: '', fecha_nacimiento: '', chip: '' },
   responsable: { nombre: '', whatsapp: '', telefono2: '' },
 })
@@ -102,9 +104,34 @@ function Marco({ children }) {
   )
 }
 
-export default function SolicitudCedula({ token = '' }) {
+// Una foto opcional (huella, QR, otra para la mini): mismo botón que la principal, en pequeño.
+function FotoOpcional({ label, ayuda, url, subiendo, onArchivo, onQuitar }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-semibold" style={{ color: TINTA }}>{label} <span className="font-normal" style={{ color: APAGADO }}>(opcional)</span></span>
+        {url && !subiendo && (
+          <button type="button" onClick={onQuitar} className="cac-foco text-[11.5px] font-semibold underline" style={{ color: APAGADO }}>Quitar</button>
+        )}
+      </div>
+      <label className="cac-foco mt-1 flex items-center gap-2.5 px-3 py-2.5 rounded-xl border border-dashed cursor-pointer text-[12.5px]"
+        style={{ borderColor: url ? VERDE : BORDE, color: url ? VERDE : APAGADO, background: PAPEL }}>
+        {subiendo ? <Loader2 size={16} className="animate-spin" /> : url ? <Check size={16} /> : <Camera size={16} />}
+        <span className="font-semibold">{subiendo ? 'Subiendo…' : url ? 'Lista — toca para cambiarla' : 'Subir foto'}</span>
+        <input type="file" accept="image/*" className="sr-only" disabled={subiendo}
+          onChange={e => { onArchivo(e.target.files?.[0]); e.target.value = '' }} />
+      </label>
+      {!url && <p className="text-[11px] mt-1 leading-snug" style={{ color: APAGADO }}>{ayuda}</p>}
+    </div>
+  )
+}
+
+export default function SolicitudCedula({ token = '', vet = false }) {
   const [fase, setFase]       = useState('cargando')   // cargando | form | exito | cerrado | error | enlace
   const [cfg, setCfg]         = useState(null)
+  // Enlace único de veterinarias: la que escogió de la lista, y lo que va buscando.
+  const [vetElegida, setVetElegida] = useState(null)
+  const [buscaVet, setBuscaVet]     = useState('')
   const [paso, setPaso]       = useState(0)
   const [cedulas, setCedulas] = useState(() => [nuevaCedula()])
   const [abierta, setAbierta] = useState(0)
@@ -126,18 +153,20 @@ export default function SolicitudCedula({ token = '' }) {
   const hoy = useMemo(() => hoyISO(), [])
 
   useEffect(() => {
-    cedulasVer(token).then(r => {
+    cedulasVer(token, vet).then(r => {
       if (r.status === 404) { setFase('enlace'); return }
       if (r.status !== 200 || !r.ok) { setFase('error'); return }
       setCfg(r)
       setFase(r.activo ? 'form' : 'cerrado')
     }).catch(() => setFase('error'))
-  }, [token])
+  }, [token, vet])
 
   const productos = cfg?.productos || []
   const especies  = cfg?.especies || []
-  const aliado    = cfg?.aliado || null
-  const esAliado  = !!aliado
+  // La veterinaria: la del token de su enlace, o la que escogió de la lista.
+  const deLista   = !!cfg?.de_veterinarias
+  const aliado    = cfg?.aliado || (deLista && vetElegida ? { ...vetElegida, descuento_pct: cfg.descuento_pct } : null)
+  const esAliado  = !!cfg?.aliado || deLista
   const PASOS     = esAliado ? ['Mascotas', 'Confirmar'] : ['Mascotas', 'Tus datos', 'Confirmar']
   const nombrePaso = PASOS[paso]
   const maxCant   = cfg?.max_cantidad || 4
@@ -196,6 +225,27 @@ export default function SolicitudCedula({ token = '' }) {
     finally { setSubiendo(s => { const o = { ...s }; delete o[k]; return o }) }
   }
 
+  /**
+   * Una de las fotos opcionales. `ranura`: 'huella' | 'qr' | 'mini'.
+   * La huella se recorta sin cortar el cuerpo (solo se le quita el fondo); la de
+   * la mini, como la principal (la carita); el QR va tal cual. Sin bloquear.
+   */
+  async function subirExtra(k, ranura, file) {
+    if (!file) return
+    const llave = `${k}:${ranura}`, campo = `foto_${ranura}_url`, campoRec = `foto_${ranura}_recorte_url`
+    setSubiendo(s => ({ ...s, [llave]: true })); setError('')
+    try {
+      const b = await asegurarBorrador()
+      const url = await subirArchivoCompra(b, file)
+      if (ranura === 'qr') { cambiar(k, { [campo]: url }); return }
+      setCedulas(l => l.map(c => (c.k === k ? { ...c, [campo]: url, [campoRec]: '', pendientes: c.pendientes + 1 } : c)))
+      recortarFotoCedula(b, file, ranura === 'huella' ? 'completo' : '').then(rec => setCedulas(l => l.map(c => (
+        c.k !== k ? c : { ...c, pendientes: Math.max(0, c.pendientes - 1), ...(c[campo] === url ? { [campoRec]: rec || '' } : {}) }))))
+    } catch (e) { setError(e.message) }
+    finally { setSubiendo(s => { const o = { ...s }; delete o[llave]; return o }) }
+  }
+  const quitarExtra = (k, ranura) => cambiar(k, { [`foto_${ranura}_url`]: '', ...(ranura === 'qr' ? {} : { [`foto_${ranura}_recorte_url`]: '' }) })
+
   async function subirComprobante(file) {
     if (!file) return
     setSubiendo(s => ({ ...s, comprobante: true })); setError('')
@@ -246,7 +296,8 @@ export default function SolicitudCedula({ token = '' }) {
   }
 
   async function enviar() {
-    if (cedulas.some(c => c.recortando)) { setError('Danos unos segundos: estamos terminando de recortar la foto.'); return }
+    if (cedulas.some(c => c.recortando || c.pendientes > 0)) { setError('Danos unos segundos: estamos terminando de recortar la foto.'); return }
+    if (deLista && !vetElegida) { setError('Escoge tu veterinaria.'); return }
     if (!reviso) { setError('Revisa cada cédula y marca que los datos están bien: así quedarán impresos.'); return }
     if (!esAliado) {
       if (!pago.modo) { setError('Escoge cómo vas a pagar.'); return }
@@ -261,12 +312,18 @@ export default function SolicitudCedula({ token = '' }) {
       const b = await asegurarBorrador()
       const r = await cedulasEnviar({
         borrador: b, token: token || null,
+        // Enlace único de veterinarias: la que escogió de la lista.
+        aliado_id: deLista ? vetElegida.id : null,
         autorizacion: { aceptada: true, politica_version: POLITICA_VERSION },
         confirmo_datos: true,
         cedulas: cedulas.map(c => ({
           recordatorio_id: c.recordatorio_id, cantidad: c.cantidad,
           tamano_mini: producto(c.recordatorio_id)?.lleva_mini ? c.tamano_mini : null,
           foto_url: c.foto_url, foto_recorte_url: c.foto_recorte_url || null, mascota: c.mascota,
+          // Opcionales; el backend ignora las que no aplican al producto.
+          foto_huella_url: c.foto_huella_url || null, foto_huella_recorte_url: c.foto_huella_recorte_url || null,
+          foto_qr_url: c.foto_qr_url || null,
+          foto_mini_url: c.foto_mini_url || null, foto_mini_recorte_url: c.foto_mini_recorte_url || null,
           responsable: esAliado ? c.responsable : null,
         })),
         propietario: esAliado ? null : prop,
@@ -296,6 +353,15 @@ export default function SolicitudCedula({ token = '' }) {
       responsable: resp.nombre, contacto: digitos(resp.whatsapp), adicional: digitos(resp.telefono2),
       producto: p?.nombre || '', tamano: p?.lleva_mini ? c.tamano_mini : '',
       tipo: p?.tipo || 'GRANDE', nacimientoISO: c.mascota.fecha_nacimiento, hoyISO: hoy,
+    }
+  }
+  /** Las fotos opcionales de una cédula, como las espera `VistaCedula`. */
+  function imagenesDe(c) {
+    const una = (o, r) => (r ? { url: r, recortada: true } : o ? { url: o, recortada: false } : null)
+    return {
+      mini: una(c.foto_mini_url, c.foto_mini_recorte_url),
+      huella: una(c.foto_huella_url, c.foto_huella_recorte_url),
+      qr: una(c.foto_qr_url, ''),
     }
   }
 
@@ -363,6 +429,59 @@ export default function SolicitudCedula({ token = '' }) {
 
   // ── Formulario ───────────────────────────────────────────────────────────
   const esUltimo = paso === PASOS.length - 1
+  // ── Enlace único de veterinarias: primero, cuál es la suya ────────────────
+  // David (30-nov-2026): «uno solo para todas las veterinarias, lista
+  // desplegable; si no sale, le da la opción de registrarse».
+  if (deLista && !vetElegida) {
+    const sinTildes = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    const q = sinTildes(buscaVet).trim()
+    const lista = (cfg.veterinarias || []).filter(v => !q || sinTildes(`${v.nombre} ${v.barrio || ''} ${v.localidad || ''} ${v.ciudad || ''}`).includes(q))
+    return (
+      <Marco>
+        <div className="px-4 pt-8 pb-10 max-w-xl mx-auto w-full">
+          <div className="text-center">
+            <div className="text-[12px] font-bold tracking-[0.18em] uppercase" style={{ color: VERDE }}>Camino al Cielo · Veterinarias aliadas</div>
+            <h1 className="text-[23px] font-bold leading-tight mt-1" style={{ color: HONDO }}>Cédulas para tus pacientes</h1>
+            <p className="text-[13.5px] mt-1.5" style={{ color: APAGADO }}>
+              Escoge tu veterinaria. Tienes precio de aliado ({cfg.descuento_pct}% de descuento) y las cédulas se entregan en tu establecimiento.
+            </p>
+          </div>
+          <Tarjeta className="mt-5">
+            <label htmlFor="busca-vet" className={LABEL} style={{ color: TINTA }}>¿De qué veterinaria nos escribes?</label>
+            <input id="busca-vet" className={INPUT} style={{ borderColor: BORDE }} placeholder="Escribe el nombre o el barrio…" autoComplete="off"
+              value={buscaVet} onChange={e => setBuscaVet(e.target.value)} />
+            <div className="mt-2 max-h-[46vh] overflow-y-auto rounded-xl border" style={{ borderColor: BORDE }} role="listbox" aria-label="Veterinarias aliadas">
+              {lista.slice(0, 60).map(v => (
+                <button key={v.id} type="button" role="option" aria-selected="false"
+                  onClick={() => { setVetElegida(v); setBuscaVet(''); window.scrollTo({ top: 0 }) }}
+                  className="cac-foco w-full text-left px-3.5 py-3 border-b last:border-b-0 flex items-center gap-3 hover:bg-[#F3F7F4]" style={{ borderColor: BORDE }}>
+                  <Store size={16} className="shrink-0" style={{ color: VERDE }} />
+                  <span className="min-w-0">
+                    <span className="block text-[14px] font-semibold truncate" style={{ color: HONDO }}>{v.nombre}</span>
+                    <span className="block text-[12px] truncate" style={{ color: APAGADO }}>{[v.barrio || v.localidad, v.ciudad].filter(Boolean).join(' · ') || 'Aliada'}</span>
+                  </span>
+                  <ChevronRight size={15} className="ml-auto shrink-0" style={{ color: APAGADO }} />
+                </button>
+              ))}
+              {lista.length === 0 && (
+                <p className="px-3.5 py-5 text-[13px] text-center" style={{ color: APAGADO }}>
+                  {q ? 'No encontramos una veterinaria con ese nombre.' : 'Todavía no hay veterinarias en la lista.'}
+                </p>
+              )}
+              {lista.length > 60 && <p className="px-3.5 py-2 text-[11.5px] text-center" style={{ color: APAGADO }}>Hay más: escribe el nombre para encontrarla.</p>}
+            </div>
+            <div className="mt-4 rounded-xl px-3.5 py-3 text-[13px]" style={{ background: PAPEL2, color: TINTA }}>
+              ¿Tu veterinaria no aparece?{' '}
+              <a href="#/aliado" className="cac-foco font-bold underline" style={{ color: VERDE }}>Regístrala como aliada</a>
+              {' '}y te activamos el precio de aliado. Mientras tanto puedes pedir la cédula con el{' '}
+              <a href="#/cedula" className="cac-foco font-semibold underline" style={{ color: VERDE }}>formulario de familias</a>.
+            </div>
+          </Tarjeta>
+        </div>
+      </Marco>
+    )
+  }
+
   return (
     <Marco>
       <div ref={arriba} className="px-4 pt-7 pb-3 text-center">
@@ -373,7 +492,7 @@ export default function SolicitudCedula({ token = '' }) {
         </p>
       </div>
 
-      {esAliado && (
+      {esAliado && aliado && (
         <div className="px-4 max-w-3xl mx-auto w-full mb-4">
           <div className="rounded-2xl border px-4 py-3 flex items-start gap-3 text-[13px]" style={{ background: CLARO, borderColor: '#C9DDCF', color: HONDO }}>
             <Store size={18} className="shrink-0 mt-0.5" />
@@ -382,6 +501,9 @@ export default function SolicitudCedula({ token = '' }) {
               <div style={{ color: TINTA }}>
                 Precio de aliado ({aliado.descuento_pct}% de descuento). Las cédulas se entregan en el establecimiento
                 {aliado.direccion ? `: ${aliado.direccion}${aliado.barrio ? `, ${aliado.barrio}` : ''}` : ''}.
+                {deLista && (
+                  <button type="button" onClick={() => setVetElegida(null)} className="cac-foco ml-1 font-semibold underline">Cambiar veterinaria</button>
+                )}
               </div>
             </div>
           </div>
@@ -563,10 +685,27 @@ export default function SolicitudCedula({ token = '' }) {
                         {!c.foto_url && <p className="text-[11.5px] mt-1" style={{ color: APAGADO }}>De frente, con buena luz y que se le vea bien la carita.</p>}
                         {c.aviso_foto && <p className="text-[11.5px] mt-1" style={{ color: ORO }}>{c.aviso_foto}</p>}
                       </Campo>
+                      {/* Fotos opcionales, según el producto. Ninguna frena el pedido. */}
+                      {(() => {
+                        const tipo = producto(c.recordatorio_id)?.tipo
+                        if (!tipo) return null
+                        const extra = (ranura, label, ayuda) => (
+                          <FotoOpcional key={ranura} label={label} ayuda={ayuda} url={c[`foto_${ranura}_url`]}
+                            subiendo={!!subiendo[`${c.k}:${ranura}`]}
+                            onArchivo={f => subirExtra(c.k, ranura, f)} onQuitar={() => quitarExtra(c.k, ranura)} />
+                        )
+                        return (
+                          <div className="space-y-2.5">
+                            {tipo !== 'MINI' && extra('huella', 'Foto de su huella o patica', 'Va en el reverso de la cédula grande. Si no la tienes, ponemos una huella de nuestro diseño.')}
+                            {tipo !== 'GRANDE' && extra('qr', 'Foto del código QR de tu WhatsApp', 'Va en el reverso de la mini. Si no la subes, hacemos el QR con tu número de contacto.')}
+                            {tipo === 'COMBO' && extra('mini', 'Otra foto para la mini cédula', 'Si quieres una foto distinta en la mini. Si no, usamos la misma.')}
+                          </div>
+                        )
+                      })()}
                       <div>
                         <p className="text-[12px] font-semibold mb-1.5" style={{ color: TINTA }}>Así va quedando</p>
                         <div className="space-y-2.5">
-                          {carasDe(vista(c).tipo, c.tamano_mini).map(cara => <VistaCedula key={cara} datos={vista(c)} cara={cara} />)}
+                          {carasDe(vista(c).tipo, c.tamano_mini).map(cara => <VistaCedula key={cara} datos={vista(c)} cara={cara} imagenes={imagenesDe(c)} />)}
                         </div>
                         <p className="text-[11px] mt-1.5 leading-snug" style={{ color: APAGADO }}>
                           {c.recortando ? 'Estamos recortando su carita… puedes seguir llenando los datos.'

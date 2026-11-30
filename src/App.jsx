@@ -249,10 +249,13 @@ function InnerApp() {
   //                   precio de aliado y entrega en el establecimiento.
   //                   Reemplaza los dos Google Forms «Diseña tu cédula».
   if (location.pathname === '/cedula') {
-    const token = new URLSearchParams(location.search).get('c') || ''
+    const qs = new URLSearchParams(location.search)
+    const token = qs.get('c') || ''
+    // /cedula?vet=1 → el enlace ÚNICO de veterinarias: escogen la suya de una lista.
+    const vet = !token && qs.get('vet') === '1'
     return (
       <Suspense fallback={<FullScreenLoader />}>
-        <SolicitudCedula key={token} token={token} />
+        <SolicitudCedula key={`${token}|${vet}`} token={token} vet={vet} />
       </Suspense>
     )
   }

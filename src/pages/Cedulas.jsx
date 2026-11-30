@@ -165,16 +165,20 @@ export default function Cedulas() {
             <option value="ALIADO">Solo veterinarias</option>
           </Select>
           {hayFiltro && <Button variant="ghost" onClick={limpiar}><X size={14} /> Quitar filtros</Button>}
-          {esCoordinador && (
-            <Button variant="secondary" title="Copia el enlace del formulario de cédulas para enviarlo por WhatsApp. Las veterinarias usan el suyo: lo abren desde su enlace de aliado."
+          {/* Dos enlaces (David, 30-nov): uno para particulares y uno ÚNICO para veterinarias. */}
+          {esCoordinador && [
+            ['familias', '/#/cedula', '🪪 Enlace particulares', 'Para familias: precio completo, con envío y pago.'],
+            ['vets', '/#/cedula?vet=1', '🏥 Enlace veterinarias', 'Uno solo para todas las veterinarias: escogen la suya de una lista (o se registran) y tienen precio de aliado.'],
+          ].map(([cual, ruta, texto, ayuda]) => (
+            <Button key={cual} variant="secondary" title={`${ayuda} Copia el enlace para enviarlo por WhatsApp.`}
               onClick={async () => {
-                const enlace = `${window.location.origin}/#/cedula`
-                try { await navigator.clipboard.writeText(enlace); setEnlaceCopiado(true); setTimeout(() => setEnlaceCopiado(false), 2500) }
-                catch { await showAlert(enlace, { title: 'Enlace del formulario de cédulas' }) }
+                const enlace = `${window.location.origin}${ruta}`
+                try { await navigator.clipboard.writeText(enlace); setEnlaceCopiado(cual); setTimeout(() => setEnlaceCopiado(false), 2500) }
+                catch { await showAlert(enlace, { title: texto }) }
               }}>
-              {enlaceCopiado ? '✓ Enlace copiado' : '🪪 Enlace del formulario'}
+              {enlaceCopiado === cual ? '✓ Enlace copiado' : texto}
             </Button>
-          )}
+          ))}
         </div>
         {aliado && (
           <div className="text-[12px] text-gray-600 -mt-2">
@@ -200,7 +204,7 @@ export default function Cedulas() {
               {!loading && cedulas.length === 0 && (
                 <tr><Td colSpan={8} className="text-center text-gray-400 py-10">
                   {hayFiltro ? 'Ninguna cédula coincide con el filtro.'
-                    : 'Todavía no hay cédulas. Llegan solas cuando alguien llena el formulario («Enlace del formulario»).'}
+                    : 'Todavía no hay cédulas. Llegan solas cuando alguien llena el formulario (botones «Enlace particulares» y «Enlace veterinarias»).'}
                 </Td></tr>
               )}
               {cedulas.map(c => {

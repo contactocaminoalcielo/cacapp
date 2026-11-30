@@ -14,7 +14,10 @@ async function llamar(path, body) {
   return { status: res.status, ...json }
 }
 
-export const cedulasVer      = token   => llamar(`/portal/cedulas${token ? `?c=${encodeURIComponent(token)}` : ''}`)
+// `vet`: el enlace único de veterinarias (`/#/cedula?vet=1`): trae la lista para
+// escoger la veterinaria y los precios de aliado.
+export const cedulasVer      = (token, vet = false) =>
+  llamar(`/portal/cedulas${token ? `?c=${encodeURIComponent(token)}` : vet ? '?vet=1' : ''}`)
 export const cedulasBorrador = token   => llamar('/portal/cedulas/borrador', { token: token || null })
 export const cedulasEnviar   = payload => llamar('/portal/cedulas/pedido', payload)
 
@@ -27,10 +30,11 @@ export { subirArchivoCompra }
  * borrador. Devuelve la URL del PNG, o null si no se pudo — el formulario sigue
  * con la foto original y coordinación la recorta. NUNCA lanza.
  */
-export async function recortarFotoCedula(borrador, file) {
+export async function recortarFotoCedula(borrador, file, modo = '') {
   try {
     const foto = await compressImage(file, 1600, 0.9)
-    const res = await fetch(`${API_BASE}/portal/cedulas/recorte?b=${encodeURIComponent(borrador)}`, {
+    // `modo: 'completo'` = solo quitar el fondo (la huella); sin modo, la carita.
+    const res = await fetch(`${API_BASE}/portal/cedulas/recorte?b=${encodeURIComponent(borrador)}${modo ? `&modo=${modo}` : ''}`, {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: foto,
       signal: AbortSignal.timeout(75000),
     })

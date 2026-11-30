@@ -99,6 +99,27 @@ export function normalizarCedulas(lista, catalogo, prefijoFotos, { descuentoPct 
     const recorte = t(c.foto_recorte_url, 500) || null
     if (recorte && !recorte.startsWith(prefijoFotos)) throw new HttpError(400, `La foto de ${nombre} no es válida. Vuelve a subirla.`)
 
+    // Las demás fotos (David, 30-nov-2026), TODAS opcionales: otra foto para la
+    // mini del combo, la huella o patica (reverso de la grande) y la foto del
+    // QR (reverso de la mini). Sin huella sale la del diseño; sin foto del QR,
+    // Orbit lo genera con el número de contacto. Lo que no aplica al producto
+    // se ignora, venga o no.
+    const opcional = (v, que) => {
+      const u = t(v, 500) || null
+      if (u && !u.startsWith(prefijoFotos)) throw new HttpError(400, `${que} de ${nombre} no es válida. Vuelve a subirla.`)
+      return u
+    }
+    const par = (original, rec2) => (original ? { original, ...(rec2 ? { recorte: rec2 } : {}) } : null)
+    const fotos = { cara: par(foto, recorte) }
+    const mini = rec.cedula_tipo === 'COMBO'
+      ? par(opcional(c.foto_mini_url, 'La foto para la mini'), opcional(c.foto_mini_recorte_url, 'La foto para la mini')) : null
+    const huella = rec.cedula_tipo !== 'MINI'
+      ? par(opcional(c.foto_huella_url, 'La foto de la huella'), opcional(c.foto_huella_recorte_url, 'La foto de la huella')) : null
+    const qr = llevaMini ? par(opcional(c.foto_qr_url, 'La foto del QR'), null) : null
+    if (mini) fotos.mini = mini
+    if (huella) fotos.huella = huella
+    if (qr) fotos.qr = qr
+
     let responsable = null
     if (conResponsable) {
       const r = c.responsable || {}
@@ -123,6 +144,7 @@ export function normalizarCedulas(lista, catalogo, prefijoFotos, { descuentoPct 
       datos_cliente: datos,
       foto_url: foto,
       foto_recorte_url: recorte,
+      fotos,
       responsable,
     }
   })

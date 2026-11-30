@@ -28,7 +28,11 @@ import frenteMG from '@/assets/cedulas/mini-grande-frente.webp'
 import reversoMG from '@/assets/cedulas/mini-grande-reverso.webp'
 import frenteMP from '@/assets/cedulas/mini-pequena-frente.webp'
 import reversoMP from '@/assets/cedulas/mini-pequena-reverso.webp'
-import { ARTE, numeroId, fechaCorta, encoger, arteAjustado, valoresAjustados } from '@/lib/cedulaArte'
+import huellaDiseno from '@/assets/cedulas/huella.png'
+import { ARTE, numeroId, fechaCorta, encoger, arteAjustado, valoresAjustados, filtroDe, corteDe } from '@/lib/cedulaArte'
+
+// Brillo y corte de una imagen, tal como se dejaron en Ajustar (lo mismo que hace el PDF).
+const retoque = caja => ({ ...(filtroDe(caja) ? { filter: filtroDe(caja) } : {}), ...(corteDe(caja) ? { clipPath: corteDe(caja) } : {}) })
 
 const FONDO = {
   'grande-frente': frenteG, 'grande-reverso': reversoG,
@@ -71,9 +75,15 @@ function Texto({ pos, children, agarre }) {
  * `qr`: el SVG del código (del backend). Sin él se muestra el recuadro.
  * `editor`: { seleccion, onElegir(clave), onMover(clave, dx, dy) } — `dx`/`dy`
  *           en % de la tarjeta, lo que se arrastró desde el último aviso.
+ * `imagenes`: las fotos por ranura, cada una `{ url, recortada }` o nada:
+ *           `cara` (si falta, sale de `datos.recorte` / `datos.foto`), `mini`
+ *           (otra foto solo para la mini; si falta, usa la de la cara), `huella`
+ *           (si falta, la del diseño) y `qr` (la foto del QR; si falta, `qr`).
  */
-export default function VistaCedula({ datos = {}, cara = 'grande-frente', valores: dados = null, ajustes = null, qr = null, editor = null }) {
+export default function VistaCedula({ datos = {}, cara = 'grande-frente', valores: dados = null, ajustes = null, qr = null, editor = null, imagenes = null }) {
   const d = datos
+  const deCara = imagenes?.cara || (d.recorte ? { url: d.recorte, recortada: true } : d.foto ? { url: d.foto, recortada: false } : null)
+  const laFoto = (String(cara).startsWith('mini-') && imagenes?.mini) || deCara
   const a = arteAjustado(cara, ajustes) || ARTE['grande-frente'], t = a.textos
   const valores = valoresAjustados(dados || {
     nombre: MAY(d.nombre), raza: MAY(d.raza), especie: MAY(d.especie), sexo: MAY(d.sexo),
@@ -112,22 +122,30 @@ export default function VistaCedula({ datos = {}, cara = 'grande-frente', valore
   }
   const { style: estiloFoto, ...eventosFoto } = agarre('foto') || {}
   const { style: estiloQr, ...eventosQr } = agarre('qr') || {}
+  const { style: estiloHuella, ...eventosHuella } = agarre('huella') || {}
 
   return (
     <figure style={{ margin: 0 }}>
       <div ref={caja} role="img" aria-label={NOMBRE_CARA[cara]}
         style={{ position: 'relative', containerType: 'inline-size', width: '100%', filter: 'drop-shadow(0 4px 10px rgba(60,50,20,0.18))' }}>
         <img src={FONDO[cara]} alt="" draggable={false} style={{ display: 'block', width: '100%', height: 'auto' }} />
+        {a.huella && (
+          <div {...eventosHuella} style={{ position: 'absolute', left: `${a.huella.x}%`, top: `${a.huella.y}%`, width: `${a.huella.w}%`, height: `${a.huella.h}%`, ...estiloHuella }}>
+            <img src={imagenes?.huella?.url || huellaDiseno} alt="" draggable={false}
+              style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', ...retoque(a.huella) }} />
+          </div>
+        )}
         {a.foto && (
           <div {...eventosFoto} style={{ position: 'absolute', left: `${a.foto.x}%`, top: `${a.foto.y}%`, width: `${a.foto.w}%`, height: `${a.foto.h}%`, ...estiloFoto }}>
-            {d.recorte
-              ? <img src={d.recorte} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'contain', objectPosition: '50% 100%', display: 'block' }} />
-              : d.foto
-              ? <img src={d.foto} alt="" draggable={false} style={{
+            {laFoto?.recortada
+              ? <img src={laFoto.url} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'contain', objectPosition: '50% 100%', display: 'block', ...retoque(a.foto) }} />
+              : laFoto
+              ? <img src={laFoto.url} alt="" draggable={false} style={{
                   opacity: d.recortando ? 0.55 : 1,
                   width: '100%', height: '100%', objectFit: 'cover', display: 'block',
                   WebkitMaskImage: 'radial-gradient(ellipse 50% 50% at 50% 50%, #000 78%, transparent 100%)',
                   maskImage: 'radial-gradient(ellipse 50% 50% at 50% 50%, #000 78%, transparent 100%)',
+                  ...retoque(a.foto),
                 }} />
               : <div style={{
                   width: '100%', height: '100%', borderRadius: '50%', border: '0.5cqw dashed rgba(0,0,0,0.35)',
@@ -143,7 +161,9 @@ export default function VistaCedula({ datos = {}, cara = 'grande-frente', valore
             fontFamily: LETRA, fontSize: '3.2cqw', lineHeight: qr ? 0 : 1.15, color: 'rgba(0,0,0,0.6)', ...estiloQr,
           }}>
             {/* El SVG lo arma nuestro backend (librería qrcode), no viene de la gente. */}
-            {qr
+            {imagenes?.qr?.url
+              ? <img src={imagenes.qr.url} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', ...retoque(a.qr) }} />
+              : qr
               ? <div style={{ width: '100%', height: '100%', pointerEvents: 'none' }} dangerouslySetInnerHTML={{ __html: qr }} />
               : editor ? 'Sin QR: el número no es un celular' : 'Código QR a tu WhatsApp'}
           </div>

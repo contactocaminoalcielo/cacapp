@@ -74,6 +74,9 @@ export const ARTE = {
   },
   'grande-reverso': {
     mm: [89.6, 58.0],
+    // La huella o patica: por defecto la del diseño (`huella.png`); si la
+    // familia manda la de su mascota, va esa en el mismo sitio.
+    huella: { x: 12.2, y: 24.56, w: 33.45, h: 68.86 },
     textos: {
       nacimiento: { x: 6.9, y: 10.3, t: 3.31, cabe: 12, al: 'd' },
       expedicion: { x: 6.9, y: 21.9, t: 3.31, cabe: 12, al: 'd' },
@@ -135,7 +138,63 @@ const red = n => Math.round(n * 100) / 100
 export function clavesDe(cara) {
   const a = ARTE[cara]
   if (!a) return []
-  return [...Object.keys(a.textos), ...(a.foto ? ['foto'] : []), ...(a.qr ? ['qr'] : [])]
+  return [...Object.keys(a.textos), ...IMAGENES.filter(k => a[k])]
+}
+
+// ── Las imágenes de la cédula ───────────────────────────────────────────────
+// Además de moverse y cambiar de tamaño como los textos, a una imagen se le
+// puede subir o bajar el brillo (`b`, 1 = como viene) y cortar por cada lado
+// (`ct` arriba, `cb` abajo, `ci` izquierda, `cd` derecha; en % de su recuadro).
+export const IMAGENES = ['foto', 'huella', 'qr']
+export const BRILLO_MIN = 0.5
+export const BRILLO_MAX = 1.8
+export const CORTE_MAX = 45
+const CORTES = ['ct', 'cb', 'ci', 'cd']
+
+/**
+ * De qué «ranura» de fotos sale cada imagen (`compra_recordatorio_items.cedula_fotos`):
+ * `cara` (la foto de la mascota), `mini` (otra foto solo para la mini; si no
+ * hay, la mini usa `cara`), `huella` y `qr`.
+ */
+export function ranuraDe(cara, clave) {
+  if (clave === 'huella' || clave === 'qr') return clave
+  return String(cara).startsWith('mini-') ? 'mini' : 'cara'
+}
+
+/** `{ ranura: { original, recorte } }` con solo lo que se entiende. `null` si queda vacío. */
+export function limpiarFotos(crudo) {
+  if (!crudo || typeof crudo !== 'object') return null
+  const out = {}
+  for (const r of ['cara', 'mini', 'huella', 'qr']) {
+    const f = crudo[r]
+    if (!f || typeof f !== 'object') continue
+    const original = typeof f.original === 'string' ? f.original.trim().slice(0, 600) : ''
+    const recorte = typeof f.recorte === 'string' ? f.recorte.trim().slice(0, 600) : ''
+    if (original || recorte) out[r] = { ...(original ? { original } : {}), ...(recorte ? { recorte } : {}) }
+  }
+  return Object.keys(out).length ? out : null
+}
+
+/**
+ * La imagen que va en una ranura: `{ url, recortada }` o `null`. Manda el
+ * recorte (sin fondo); si no hay, la original. La mini cae a la foto de la cara.
+ */
+export function fotoDe(fotos, ranura) {
+  const f = fotos?.[ranura] || (ranura === 'mini' ? fotos?.cara : null)
+  if (!f) return null
+  if (f.recorte) return { url: f.recorte, recortada: true }
+  return f.original ? { url: f.original, recortada: false } : null
+}
+
+/** CSS del brillo de una imagen ya ajustada ('' si no cambia). */
+export function filtroDe(caja) {
+  return caja?.b && caja.b !== 1 ? `brightness(${caja.b})` : ''
+}
+
+/** CSS del corte de una imagen ya ajustada ('' si no se corta). */
+export function corteDe(caja) {
+  if (!caja || !CORTES.some(k => caja[k])) return ''
+  return `inset(${caja.ct || 0}% ${caja.cd || 0}% ${caja.cb || 0}% ${caja.ci || 0}%)`
 }
 
 /**
@@ -161,8 +220,18 @@ export function limpiarAjustes(crudo) {
       const dx = red(entre(Number(m.dx) || 0, -TOPE_MOVER, TOPE_MOVER))
       const dy = red(entre(Number(m.dy) || 0, -TOPE_MOVER, TOPE_MOVER))
       const s = red(entre(Number(m.s) || 1, ESCALA_MIN, ESCALA_MAX))
-      if (!dx && !dy && s === 1) continue
-      ;(mover[cara] ||= {})[clave] = { dx, dy, s }
+      // Solo las imágenes llevan brillo y corte; lo que no cambia no se guarda.
+      const extra = {}
+      if (IMAGENES.includes(clave)) {
+        const b = red(entre(Number(m.b) || 1, BRILLO_MIN, BRILLO_MAX))
+        if (b !== 1) extra.b = b
+        for (const k of CORTES) {
+          const c = red(entre(Number(m[k]) || 0, 0, CORTE_MAX))
+          if (c) extra[k] = c
+        }
+      }
+      if (!dx && !dy && s === 1 && !Object.keys(extra).length) continue
+      ;(mover[cara] ||= {})[clave] = { dx, dy, s, ...extra }
     }
   }
   const hayTextos = Object.keys(textos).length > 0, hayMover = Object.keys(mover).length > 0
@@ -185,15 +254,22 @@ export function arteAjustado(cara, ajustes) {
     textos[k] = j ? { ...p, x: p.al === 'd' ? p.x - j.dx : p.x + j.dx, y: p.y + j.dy, t: p.t * j.s } : p
   }
   const out = { ...a, textos }
+  // El brillo y los cortes viajan con el recuadro (`filtroDe`, `corteDe`).
+  const extras = j => Object.fromEntries(['b', ...CORTES].filter(k => j[k]).map(k => [k, j[k]]))
   if (a.foto && m.foto) {
     // Crece desde el centro de abajo: la carita se apoya en el borde de abajo.
     const { dx, dy, s } = m.foto, w = a.foto.w * s, h = a.foto.h * s
-    out.foto = { x: a.foto.x + dx - (w - a.foto.w) / 2, y: a.foto.y + dy - (h - a.foto.h), w, h }
+    out.foto = { x: a.foto.x + dx - (w - a.foto.w) / 2, y: a.foto.y + dy - (h - a.foto.h), w, h, ...extras(m.foto) }
+  }
+  if (a.huella && m.huella) {
+    // La huella crece desde su centro.
+    const { dx, dy, s } = m.huella, w = a.huella.w * s, h = a.huella.h * s
+    out.huella = { x: a.huella.x + dx - (w - a.huella.w) / 2, y: a.huella.y + dy - (h - a.huella.h) / 2, w, h, ...extras(m.huella) }
   }
   if (a.qr && m.qr) {
     // El QR es cuadrado y su lado va en % del ANCHO; `y` va en % del alto.
     const { dx, dy, s } = m.qr, w = a.qr.w * s, aAlto = a.mm[0] / a.mm[1]
-    out.qr = { x: a.qr.x + dx - (w - a.qr.w) / 2, y: a.qr.y + dy - ((w - a.qr.w) / 2) * aAlto, w }
+    out.qr = { x: a.qr.x + dx - (w - a.qr.w) / 2, y: a.qr.y + dy - ((w - a.qr.w) / 2) * aAlto, w, ...extras(m.qr) }
   }
   return out
 }

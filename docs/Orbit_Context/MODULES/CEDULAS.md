@@ -181,6 +181,48 @@ Cédulas · ADMIN, COORDINADOR y PRODUCTOR.
   mover, tamaño, arrastrar, texto, guardar y abrir la compra. **No probado contra producción**
   ni impreso un PDF con ajustes.
 
+## Ajustes tras el primer pedido de prueba (30-nov-2026, migr. 230)
+
+David probó en producción y pidió, literal: «son dos enlaces, uno de veterinaria y otro de
+particular; el enlace solo me pide foto de la cara, falta la foto del QR y de la huella o
+patica; si se pide combo debe permitirme generar o cargar otra foto para la mini; en ajustar
+que me permita también ajustar el brillo de la foto y el recorte; y en la plantilla solo me
+sale la cédula grande parte frontal».
+
+- **Dos enlaces** (botones en `/#/cedulas`): «Enlace particulares» = `/#/cedula` · «Enlace
+  veterinarias» = `/#/cedula?vet=1`, **uno solo para todas**: la veterinaria se escoge de una
+  lista (buscador) y, si no aparece, se le ofrece registrarse (`/#/aliado`). El de token
+  (`?c=TOKEN`) sigue funcionando.
+  - 🪤 Con el enlace único **cualquiera que lo tenga pide a nombre de una veterinaria y a mitad
+    de precio**. David lo escogió así sabiéndolo. El evento `CREADA` queda con `via_lista: true`.
+  - La lista pública trae nombre, barrio, ciudad, dirección y horario de las activas; nunca el token.
+- **Fotos por ranura** — `compra_recordatorio_items.cedula_fotos` (migr. 230):
+  `{ cara, mini, huella, qr }`, cada una `{ original, recorte }`. `imagenes_urls` sigue llevando
+  la de la mascota (lo lee Compras). Una cédula anterior a la 230 se lee de `imagenes_urls`.
+  - **Huella** (reverso grande): opcional. Sin foto sale `huella.png`, la del diseño, que ahora
+    es una imagen aparte (el fondo `grande-reverso.webp` ya no la trae). Sitio: `ARTE['grande-reverso'].huella`.
+  - **QR** (reverso mini): opcional. Con foto se imprime la foto; sin ella, el que genera Orbit.
+  - **Mini del combo**: opcional. Sin foto propia usa la de la cara.
+  - El formulario las pide según el producto y ninguna frena el pedido.
+- **Ajustar › imágenes**: brillo (50–180 %), cortar por cada lado (hasta 45 %), y la foto misma:
+  subir otra, subir una ya recortada (PNG), **recortar de nuevo** (solo la carita o cuerpo
+  completo; en la huella, quitar el fondo) y quitar. En la mini, «recortar de nuevo» le crea su
+  propia foto a partir de la de la cara.
+  - 🪤 Cambiar una foto se guarda **de una vez** (`POST /cedulas/:c/items/:i/fotos`); brillo,
+    corte y posición van con «Guardar ajustes».
+  - 🪤 Lo que sube coordinación va al bucket privado `evidencias`
+    (`compras-recordatorios/<compra>/fotos/`). El backend no puede leerlo: `descargarCedula`
+    firma esas rutas y las manda como `firmadas`. Una ruta de otra compra o de otro sitio se rechaza.
+  - 🪤 Una imagen con brillo sale en el PDF a ~300 dpi (Chromium la rasteriza); sin brillo, a su
+    resolución original. Medido en local el 30-nov.
+- **`orbit-recorte`**: `/recortar?modo=completo` (no corta el cuerpo) y **se calienta al arrancar**
+  (antes el primer recorte tras un reinicio tardaba ~70 s y se vencía).
+- **El PDF siempre trajo todas las hojas** (una por cara, en páginas seguidas); no se notaba.
+  Ahora el botón dice «Descargar PDF (4 hojas)» y Ajustar lista el orden.
+- Probado: reglas (24), integración (51), arnés en el navegador (lista de veterinarias, fotos
+  opcionales, recortar de nuevo, brillo, corte, guardar) y un PDF real con brillo y corte.
+  **No probado con fotos reales de huellas ni de QR.**
+
 ## Dónde cae
 
 En `/compras-recordatorios` con `origen` `CEDULA_WEB` o `CEDULA_ALIADO` (rótulo 🪪 y nombre

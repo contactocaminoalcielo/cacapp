@@ -20,7 +20,10 @@ import { HttpError, t } from './compras-recordatorios-reglas.js'
 import {
   cargarCedula, valoresCedula, qrDelPropietario, fotosDeLaLinea, contactoDelQr,
 } from './pdf-plantillas/cedula-mascota.js'
-import { carasDe, limpiarAjustes } from './cedula-arte.js'
+import { carasDe, limpiarAjustes, limpiarFotos } from './cedula-arte.js'
+
+const STORAGE_BASE = process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/'
+const RANURAS = ['cara', 'mini', 'huella', 'qr']
 
 const MOD = '[cedulas]'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -52,8 +55,9 @@ export async function listarCedulas(req, res) {
               i.id AS item_id, i.nombre AS producto, i.cantidad, i.estado AS estado_item,
               r.cedula_tipo,
               i.datos_cliente->'Tamaño de la mini cédula'->>0 AS tamano,
-              COALESCE(array_length(i.imagenes_urls, 1), 0) AS fotos,
-              COALESCE(i.imagenes_urls[2] ILIKE '%.png', false) AS recortada,
+              -- La foto de la mascota: en cedula_fotos.cara (migr. 230) o, antes, en imagenes_urls.
+              (CASE WHEN i.cedula_fotos->'cara' IS NOT NULL OR COALESCE(array_length(i.imagenes_urls, 1), 0) > 0 THEN 1 ELSE 0 END) AS fotos,
+              (i.cedula_fotos->'cara'->>'recorte' IS NOT NULL OR COALESCE(i.imagenes_urls[2] ILIKE '%.png', false)) AS recortada,
               (i.cedula_ajustes IS NOT NULL) AS ajustada,
               -- ¿La compra trae más líneas? Entonces el total no es solo de la cédula.
               (SELECT count(*)::int FROM public.compra_recordatorio_items x WHERE x.compra_id = c.id) AS lineas
@@ -149,9 +153,83 @@ export async function leerCedula(compraId, itemId) {
     // los dos (qué dice y qué decía) y puede devolver cada uno a su original.
     valores,
     ajustes: limpiarAjustes(r.ajustes),
+    // Por ranura: { cara, mini?, huella?, qr? }, cada una { original?, recorte? }.
     fotos: fotosDeLaLinea(r),
+    hojas: carasDe(tipo, valores.tamano).length * Math.ceil(Math.min(4, Math.max(1, Number(r.cantidad) || 1)) / 2),
     // El QR ya con el número corregido, si se corrigió. null = no es un celular válido.
     qr: await qrDelPropietario(contactoDelQr(r)),
+  }
+}
+
+/**
+ * POST /cedulas/:compraId/items/:itemId/fotos — { ranura, original?, recorte?, quitar? }
+ * Cambia UNA ranura de fotos (`cara`, `mini`, `huella`, `qr`): coordinación sube
+ * otra foto, vuelve a recortar o carga una ya recortada. `quitar: true` la vacía
+ * (la mini vuelve a usar la foto de la cara; la huella, la del diseño; el QR, el
+ * que genera Orbit). La de la `cara` no se puede quitar, solo cambiar.
+ *
+ * Lo que se guarda es una RUTA del bucket `evidencias` bajo la carpeta de esta
+ * compra (lo sube el navegador con la sesión de quien ajusta) o una URL de
+ * nuestro storage. Nada de otra parte.
+ */
+export async function guardarFotos(req, res) {
+  const { compraId, itemId } = req.params
+  if (!esUuid(compraId) || !esUuid(itemId)) return res.status(400).json({ error: 'Id inválido' })
+  const b = req.body || {}
+  const client = await pool.connect()
+  try {
+    if (!RANURAS.includes(b.ranura)) throw new HttpError(400, 'Esa foto no existe en la cédula.')
+    const propia = `compras-recordatorios/${compraId}/`
+    const valida = v => {
+      if (v === undefined || v === null || v === '') return null
+      const s = String(v).trim()
+      if (s.length > 600 || !(s.startsWith(propia) || s.startsWith(STORAGE_BASE))) throw new HttpError(400, 'La foto no es válida. Vuelve a subirla.')
+      return s
+    }
+    const original = valida(b.original), recorte = valida(b.recorte)
+    if (b.quitar !== true && !original && !recorte) throw new HttpError(400, 'Falta la foto.')
+    if (b.quitar === true && b.ranura === 'cara') throw new HttpError(400, 'La foto de la mascota no se puede quitar: súbele otra.')
+
+    await client.query('BEGIN')
+    const { rows: [c] } = await client.query(
+      `SELECT anulada_en, numero FROM public.compras_recordatorios WHERE id = $1 FOR UPDATE`, [compraId])
+    if (!c) throw new HttpError(404, 'Compra no encontrada')
+    if (c.anulada_en) throw new HttpError(400, 'La compra está anulada.')
+    const r = await cargarCedula(compraId, itemId)
+    if (!r) throw new HttpError(404, 'No existe esa cédula.')
+
+    // Se parte de lo que hay (incluida la foto de una cédula anterior a la 230).
+    const fotos = fotosDeLaLinea(r)
+    if (b.quitar === true) delete fotos[b.ranura]
+    else {
+      // Foto nueva sin recorte = el recorte viejo ya no corresponde: se va.
+      fotos[b.ranura] = original
+        ? { original, ...(recorte ? { recorte } : {}) }
+        : { ...(fotos[b.ranura] || {}), recorte }
+    }
+    const limpias = limpiarFotos(fotos)
+    const { rows: [it] } = await client.query(
+      `UPDATE public.compra_recordatorio_items SET cedula_fotos = $3
+        WHERE id = $1 AND compra_id = $2 RETURNING nombre`,
+      [itemId, compraId, limpias ? JSON.stringify(limpias) : null])
+    await client.query(
+      `INSERT INTO public.compra_recordatorio_eventos (compra_id, item_id, tipo, detalle, por)
+       VALUES ($1, $2, 'DATOS_ITEM', $3, $4)`,
+      [compraId, itemId, JSON.stringify({
+        item: it.nombre,
+        campos: [`foto de la cédula (${b.ranura}${b.quitar === true ? ', se quitó' : original ? ', se cambió' : ', se recortó de nuevo'})`],
+      }), req.personal.id])
+    await client.query('COMMIT')
+    log(MOD, `foto ${b.ranura} en CR-${c.numero}`)
+    res.json(await leerCedula(compraId, itemId))
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {})
+    if (e instanceof HttpError) return res.status(e.status).json({ error: e.message })
+    log(MOD, 'guardarFotos', e.message)
+    if (e.code === '42703') return res.status(503).json({ error: 'Falta aplicar la migración 230 (fotos de la cédula).' })
+    res.status(500).json({ error: 'No se pudo guardar la foto' })
+  } finally {
+    client.release()
   }
 }
 

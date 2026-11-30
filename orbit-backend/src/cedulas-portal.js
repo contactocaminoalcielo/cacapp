@@ -56,16 +56,35 @@ async function leerConfig(client) {
   }
 }
 
-/** La veterinaria del enlace. `undefined` = no vino token; `null` = token que no sirve. */
-async function aliadoDelToken(client, token) {
+const COLS_ALIADO = `id_aliado, nombre, ciudad, localidad, barrio, direccion, horario, whatsapp, telefono`
+
+/**
+ * La veterinaria del pedido. `undefined` = es una familia; `null` = no sirve.
+ * Llega de dos maneras:
+ *   · por el TOKEN de su enlace de aliado (`?c=`), como desde el 27-nov;
+ *   · escogida de la lista del enlace ÚNICO de veterinarias (`?vet=1`) — David,
+ *     30-nov-2026: «uno solo para todas las veterinarias, lista desplegable; si
+ *     no sale, le da la opción de registrarse».
+ * 🪤 Con el enlace único cualquiera que lo tenga puede pedir a nombre de una
+ * veterinaria y con su precio. David lo sabe y lo escogió así; por eso el pedido
+ * queda con `via_lista: true` en su evento y coordinación lo ve antes de producir.
+ */
+async function aliadoDelPedido(client, { token, aliadoId } = {}) {
   const tk = t(token, 60)
-  if (!tk) return undefined
+  if (tk) {
+    const { rows: [a] } = await client.query(
+      `SELECT ${COLS_ALIADO} FROM public.aliados
+        WHERE token_acceso = $1 AND estado = 'activo' AND activo = true`, [tk])
+    return a || null
+  }
+  if (aliadoId === undefined || aliadoId === null || aliadoId === '') return undefined
+  if (!esUuid(aliadoId)) return null
   const { rows: [a] } = await client.query(
-    `SELECT id_aliado, nombre, ciudad, localidad, barrio, direccion, horario, whatsapp, telefono
-       FROM public.aliados
-      WHERE token_acceso = $1 AND estado = 'activo' AND activo = true`, [tk])
-  return a || null
+    `SELECT ${COLS_ALIADO} FROM public.aliados
+      WHERE id_aliado = $1 AND estado = 'activo' AND activo = true`, [aliadoId])
+  return a ? { ...a, via_lista: true } : null
 }
+const aliadoDelToken = (client, token) => aliadoDelPedido(client, { token })
 
 const SQL_PRODUCTOS = `
   SELECT id, nombre, descripcion, foto_url, cedula_tipo, activo, precio_base, precio_publico,
@@ -75,15 +94,23 @@ const SQL_PRODUCTOS = `
    ORDER BY precio_base`
 
 // ── GET /portal/cedulas ─────────────────────────────────────────────────────
-export async function verFormularioCedulas({ token }) {
+export async function verFormularioCedulas({ token, vet = false }) {
   const cfg = await leerConfig(pool)
   const aliado = await aliadoDelToken(pool, token)
   if (aliado === null) return TOKEN_INVALIDO
-  const [{ rows: recs }, { rows: especies }] = await Promise.all([
+  // Enlace único de veterinarias: precios de aliado y la lista para escoger.
+  const deVets = !aliado && !!vet
+  const [{ rows: recs }, { rows: especies }, { rows: veterinarias }] = await Promise.all([
     pool.query(SQL_PRODUCTOS),
     pool.query(`SELECT id, nombre FROM public.especies ORDER BY nombre`),
+    deVets
+      ? pool.query(
+          `SELECT id_aliado AS id, nombre, ciudad, localidad, barrio, direccion, horario
+             FROM public.aliados WHERE estado = 'activo' AND activo = true
+            ORDER BY nombre LIMIT 2000`)
+      : Promise.resolve({ rows: [] }),
   ])
-  const pct = aliado ? cfg.descuentoPct : 0
+  const pct = aliado || deVets ? cfg.descuentoPct : 0
   const productos = recs.map(r => ({
     id: r.id, tipo: r.cedula_tipo, nombre: r.nombre, descripcion: r.descripcion || '',
     foto_url: r.foto_url || null, tiempo_dias: r.tiempo_produccion_dias ?? null,
@@ -97,9 +124,13 @@ export async function verFormularioCedulas({ token }) {
       ok: true, activo: cfg.activo && productos.length > 0, productos, especies,
       tamanos_mini: TAMANOS_MINI, max_cantidad: MAX_CANTIDAD, max_cedulas: MAX_CEDULAS_POR_PEDIDO,
       // La veterinaria no paga envío (se entrega en su sede) ni paga en el formulario.
-      valor_envio: aliado ? 0 : cfg.valorEnvio,
-      datos_pago: aliado ? '' : cfg.datosPago,
+      valor_envio: aliado || deVets ? 0 : cfg.valorEnvio,
+      datos_pago: aliado || deVets ? '' : cfg.datosPago,
       metodos_pago: METODOS_PAGO.filter(m => m !== 'EFECTIVO'),
+      // Solo con el enlace único: la veterinaria se escoge de aquí (va como `aliado_id`).
+      de_veterinarias: deVets,
+      veterinarias: deVets ? veterinarias : undefined,
+      descuento_pct: deVets ? cfg.descuentoPct : undefined,
       aliado: aliado ? {
         nombre: aliado.nombre, direccion: aliado.direccion, barrio: aliado.barrio,
         localidad: aliado.localidad, ciudad: aliado.ciudad, horario: aliado.horario,
@@ -145,8 +176,13 @@ function esImagen(buf) {
  * Devuelve `{ status: 200, png, tipo }` o `{ status, body }` con el motivo.
  * `traer` es `fetch` (se inyecta en las pruebas).
  */
-export async function recortarFotoCedula({ borrador, imagen, traer = fetch }) {
-  const no = (status, error) => ({ status, body: { ok: false, error } })
+const no = (status, error) => ({ status, body: { ok: false, error } })
+
+/**
+ * `modo`: 'completo' = solo quitar el fondo (la huella; o «recortar de nuevo»
+ * con el cuerpo entero). Cualquier otra cosa = la carita.
+ */
+export async function recortarFotoCedula({ borrador, imagen, modo = '', traer = fetch }) {
   if (!esUuid(borrador)) return no(400, 'borrador')
   if (!esImagen(imagen) || imagen.length > RECORTE_MAX_BYTES) return no(400, 'imagen')
   const { rows: [vivo] } = await pool.query(
@@ -154,12 +190,25 @@ export async function recortarFotoCedula({ borrador, imagen, traer = fetch }) {
   if (!vivo) return no(404, 'borrador')
   const lleva = recortesHechos.get(borrador) || 0
   if (lleva >= RECORTES_POR_BORRADOR) return no(429, 'tope')
-  if (recortando >= RECORTES_A_LA_VEZ) return no(503, 'ocupado')
   if (recortesHechos.size > 5000) recortesHechos.clear()
   recortesHechos.set(borrador, lleva + 1)
+  return pedirRecorte({ imagen, modo, traer })
+}
+
+/**
+ * El mismo recorte para coordinación (Ajustar › «Recortar de nuevo»): la ruta
+ * ya exige sesión y rol, así que no hay borrador ni tope por pedido.
+ */
+export async function recortarInterno({ imagen, modo = '', traer = fetch }) {
+  if (!esImagen(imagen) || imagen.length > RECORTE_MAX_BYTES) return no(400, 'imagen')
+  return pedirRecorte({ imagen, modo, traer })
+}
+
+async function pedirRecorte({ imagen, modo, traer }) {
+  if (recortando >= RECORTES_A_LA_VEZ) return no(503, 'ocupado')
   recortando++
   try {
-    const r = await traer(`${RECORTE_URL}/recortar`, {
+    const r = await traer(`${RECORTE_URL}/recortar${modo === 'completo' ? '?modo=completo' : ''}`, {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: imagen,
       signal: AbortSignal.timeout(60000),
     })
@@ -232,7 +281,7 @@ export async function crearPedidoCedulas({ payload = {}, contexto = {} }) {
     await client.query('BEGIN')
     const cfg = await leerConfig(client)
     if (!cfg.activo) { await client.query('ROLLBACK'); return CERRADO }
-    const aliado = await aliadoDelToken(client, payload.token)
+    const aliado = await aliadoDelPedido(client, { token: payload.token, aliadoId: payload.aliado_id })
     if (aliado === null) { await client.query('ROLLBACK'); return TOKEN_INVALIDO }
 
     // Reintento tras un corte de red: el pedido ya quedó con ese grupo.
@@ -306,9 +355,12 @@ export async function crearPedidoCedulas({ payload = {}, contexto = {} }) {
 
       await client.query(
         `INSERT INTO public.compra_recordatorio_items
-           (compra_id, recordatorio_id, nombre, cantidad, precio_unitario, datos_cliente, imagenes_urls)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [compra.id, c.recordatorio_id, c.nombre, c.cantidad, c.precio_unitario, JSON.stringify(datos), [c.foto_url, c.foto_recorte_url].filter(Boolean)])
+           (compra_id, recordatorio_id, nombre, cantidad, precio_unitario, datos_cliente, imagenes_urls, cedula_fotos)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        // `imagenes_urls` sigue llevando la foto de la mascota (lo lee Compras de
+        // recordatorios); `cedula_fotos` (migr. 230) lleva TODAS, por ranura.
+        [compra.id, c.recordatorio_id, c.nombre, c.cantidad, c.precio_unitario, JSON.stringify(datos),
+         [c.foto_url, c.foto_recorte_url].filter(Boolean), JSON.stringify(c.fotos)])
 
       await client.query(
         `INSERT INTO public.compra_recordatorio_eventos (compra_id, tipo, detalle, por)
@@ -317,6 +369,8 @@ export async function crearPedidoCedulas({ payload = {}, contexto = {} }) {
           origen, total: totalCompra, subtotal: c.cantidad * c.precio_unitario, envio: envioCompra, items: 1,
           pago: pagoCliente.modo, descuento_pct: descuentoPct || undefined, aliado: aliado?.nombre,
           pedido_de: cedulas.length, confirmo_datos: true,
+          // Escogió la veterinaria de la lista del enlace único (no trae su token).
+          via_lista: aliado?.via_lista || undefined,
         })])
 
       // Una constancia por titular: en el pedido de la veterinaria es ELLA quien

@@ -35,7 +35,7 @@ import { FUENTES_CSS, esc } from '../pdf-recursos.js'
 import { enlaceQrPropietario } from '../oferta-posterior-reglas.js'
 import {
   ARTE, carasDe, numeroId, fechaCorta, encoger, enlaceWhatsApp,
-  limpiarAjustes, arteAjustado, valoresAjustados,
+  limpiarAjustes, arteAjustado, valoresAjustados, limpiarFotos, fotoDe, filtroDe, corteDe,
 } from '../cedula-arte.js'
 
 const STORAGE_BASE = process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/'
@@ -52,11 +52,18 @@ const FONDOS = Object.fromEntries(Object.keys(ARTE).map(c => [c, dataUri(path.jo
 // La letra del diseño es Myriad Pro (de Adobe, con licencia); esta es su
 // pariente libre. Si algún día hay licencia, se cambia el archivo y ya.
 const LETRA = dataUri(path.join(PDF_DIR, 'fonts', 'SourceSans3-Regular.woff2'), 'font/woff2')
+// La huella del diseño: la que sale si la familia no mandó la de su mascota.
+const HUELLA = dataUri(path.join(PDF_DIR, 'cedulas', 'huella.png'), 'image/png')
 
-/** La foto se baja aquí (la pestaña que imprime no tiene red). Solo de nuestro storage. */
-async function resolverFoto(url) {
-  const s = String(url || '').trim()
+/**
+ * La foto se baja aquí (la pestaña que imprime no tiene red). Solo de nuestro
+ * storage. `firmadas`: { ruta: URL firmada } que manda el navegador para lo que
+ * vive en el bucket privado `evidencias` (el backend no puede firmar solo).
+ */
+async function resolverFoto(url, firmadas = null) {
+  let s = String(url || '').trim()
   if (!s) return null
+  if (firmadas && typeof firmadas === 'object' && typeof firmadas[s] === 'string') s = firmadas[s].trim()
   if (s.startsWith('data:image/')) return s.length < 4_000_000 ? s : null
   if (!s.startsWith(STORAGE_BASE)) return null
   try {
@@ -80,6 +87,8 @@ export async function cargarCedula(compraId, itemId) {
             i.estado AS item_estado,
             -- Lo que se movió o se cambió a mano (migr. 229 §5). to_jsonb: igual que abajo.
             to_jsonb(i)->'cedula_ajustes' AS ajustes,
+            -- Las fotos por ranura: cara, mini, huella y qr (migr. 230).
+            to_jsonb(i)->'cedula_fotos' AS fotos,
             -- to_jsonb: no se cae si el backend sube antes que la migración 229.
             (SELECT to_jsonb(rec)->>'cedula_tipo' FROM public.recordatorios rec WHERE rec.id = i.recordatorio_id) AS cedula_tipo,
             m.id_mascota, m.nombre AS mascota, m.raza, m.sexo,
@@ -197,7 +206,11 @@ const pt = n => `${Number(n).toFixed(2)}pt`
 const PT_A_MM = 25.4 / 72
 
 /** Una cara dentro de su puesto de la hoja. */
-function tarjeta(cara, puesto, v, { foto, recortada, qr, ajustes = null }) {
+function tarjeta(cara, puesto, v, { foto, recortada, qr, ajustes = null, imagenes = {} }) {
+  // La mini puede llevar su propia foto (combo); si no, la de la cara.
+  if (cara.startsWith('mini-') && imagenes.mini?.src) ({ src: foto, recortada } = imagenes.mini)
+  // Brillo y corte de cada imagen, tal como se dejaron en Ajustar.
+  const retoque = c => { const e = [filtroDe(c) && `filter:${filtroDe(c)}`, corteDe(c) && `clip-path:${corteDe(c)}`].filter(Boolean).join(';'); return e ? ` style="${e}"` : '' }
   // Lo que se movió a mano en esta cédula va encima de las medidas del diseño.
   const a = arteAjustado(cara, ajustes), { giro } = HOJA[cara]
   const [x0, y0, x1, y1] = puesto
@@ -214,14 +227,20 @@ function tarjeta(cara, puesto, v, { foto, recortada, qr, ajustes = null }) {
     return `<div class="tx" style="top:${p.y}%;${lado};font-size:${mm(p.t * encoger(texto, p.cabe, p.min) * wmm / 100)}">${esc(texto)}</div>`
   }).join('')
   const caja = a.foto && foto
-    ? `<div class="foto${recortada ? '' : ' cruda'}" style="left:${a.foto.x}%;top:${a.foto.y}%;width:${a.foto.w}%;height:${a.foto.h}%"><img src="${foto}" alt=""></div>`
+    ? `<div class="foto${recortada ? '' : ' cruda'}" style="left:${a.foto.x}%;top:${a.foto.y}%;width:${a.foto.w}%;height:${a.foto.h}%"><img src="${foto}" alt=""${retoque(a.foto)}></div>`
     : ''
-  const codigo = a.qr && qr
-    ? `<div class="qr" style="left:${a.qr.x}%;top:${a.qr.y}%;width:${mm(a.qr.w * wmm / 100)};height:${mm(a.qr.w * wmm / 100)}">${qr}</div>`
+  // La foto del QR que mandó la familia manda sobre el que genera Orbit.
+  const qrFoto = imagenes.qr?.src
+  const codigo = a.qr && (qrFoto || qr)
+    ? `<div class="qr" style="left:${a.qr.x}%;top:${a.qr.y}%;width:${mm(a.qr.w * wmm / 100)};height:${mm(a.qr.w * wmm / 100)}">${qrFoto ? `<img src="${qrFoto}" alt=""${retoque(a.qr)}>` : qr}</div>`
+    : ''
+  // La huella: la de la mascota si la mandaron; si no, la del diseño.
+  const pata = a.huella && (imagenes.huella?.src || HUELLA)
+    ? `<div class="huella" style="left:${a.huella.x}%;top:${a.huella.y}%;width:${a.huella.w}%;height:${a.huella.h}%"><img src="${imagenes.huella?.src || HUELLA}" alt=""${retoque(a.huella)}></div>`
     : ''
   return `<div class="puesto" style="left:${pt(x0)};top:${pt(y0)};width:${pt(x1 - x0)};height:${pt(y1 - y0)}">` +
     `<div class="t" style="width:${pt(w)};height:${pt(h)};transform:translate(-50%,-50%) rotate(${giro}deg)">` +
-    `<img class="fondo" src="${FONDOS[cara] || ''}" alt="">${caja}${codigo}${textos}</div></div>`
+    `<img class="fondo" src="${FONDOS[cara] || ''}" alt="">${pata}${caja}${codigo}${textos}</div></div>`
 }
 
 /**
@@ -230,7 +249,9 @@ function tarjeta(cara, puesto, v, { foto, recortada, qr, ajustes = null }) {
  * grande y la mini también. En cada hoja caben dos; con más copias, más hojas.
  * Devuelve también `caras` y `hojas` (qué se imprimió) para las pruebas.
  */
-export function htmlCedulaMascota({ r, foto = null, recortada = false, qr = null, hoy = hoyBogota() }) {
+/* `imagenes` (opcional): las demás fotos ya resueltas — { mini: { src, recortada },
+ * huella: { src }, qr: { src } }. `foto`/`recortada` son la de la cara. */
+export function htmlCedulaMascota({ r, foto = null, recortada = false, qr = null, imagenes = {}, hoy = hoyBogota() }) {
   // Se vuelven a limpiar al imprimir: lo guardado pudo quedar de otra versión.
   const ajustes = limpiarAjustes(r.ajustes)
   const v = valoresAjustados(valoresCedula(r, hoy), ajustes)
@@ -242,8 +263,9 @@ export function htmlCedulaMascota({ r, foto = null, recortada = false, qr = null
   // para imprimir; una hoja buena sale limpia, como el archivo de Illustrator.
   const avisos = [
     foto && !recortada ? 'FOTO SIN RECORTAR: falta dejar solo la carita' : '',
+    imagenes.mini?.src && !imagenes.mini.recortada && caras.some(c => c.startsWith('mini-')) ? 'FOTO DE LA MINI SIN RECORTAR' : '',
     !foto ? 'SIN FOTO' : '',
-    caras.some(c => ARTE[c].qr) && !qr ? 'SIN QR: el número de contacto no es un celular válido' : '',
+    caras.some(c => ARTE[c].qr) && !qr && !imagenes.qr?.src ? 'SIN QR: el número de contacto no es un celular válido' : '',
   ].filter(Boolean)
   const aviso = avisos.length
     ? `<div class="ojo">⚠ NO IMPRIMIR TODAVÍA · CR-${esc(r.numero)} · ${esc(v.nombre)} · ${avisos.map(esc).join(' · ')}</div>` : ''
@@ -256,7 +278,7 @@ export function htmlCedulaMascota({ r, foto = null, recortada = false, qr = null
     }
   }
   const paginas = hojas.map(({ cara, cuantas }) =>
-    `<div class="pag">${aviso}${HOJA[cara].puestos.slice(0, cuantas).map(p => tarjeta(cara, p, v, { foto, recortada, qr, ajustes })).join('')}</div>`).join('\n')
+    `<div class="pag">${aviso}${HOJA[cara].puestos.slice(0, cuantas).map(p => tarjeta(cara, p, v, { foto, recortada, qr, ajustes, imagenes })).join('')}</div>`).join('\n')
 
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Cédula ${esc(v.nombre)}</title><style>
 ${FUENTES_CSS}
@@ -276,6 +298,9 @@ html, body { margin: 0; padding: 0; }
 .foto.cruda img { object-fit: cover; object-position: 50% 50%;
   -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 78%, transparent 100%);
   mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 78%, transparent 100%); }
+.huella { position: absolute; }
+.huella img { width: 100%; height: 100%; display: block; object-fit: contain; object-position: 50% 50%; }
+.qr img { width: 100%; height: 100%; display: block; object-fit: contain; }
 .qr { position: absolute; background: #fff; }
 .qr svg { width: 100%; height: 100%; display: block; shape-rendering: crispEdges; }
 </style></head><body>
@@ -291,9 +316,15 @@ ${paginas}
  * gente se guardan como JPG. Así una compra vieja con dos fotos no se confunde.
  */
 export function fotosDeLaLinea(r) {
-  const [original, segunda] = Array.isArray(r?.imagenes_urls) ? r.imagenes_urls : []
-  const recorte = /\.png(\?|$)/i.test(String(segunda || '')) ? segunda : null
-  return { original: original || null, recorte }
+  // Desde la migr. 230 las fotos van por ranura (`cedula_fotos`): cara, mini,
+  // huella y qr. Una cédula anterior solo trae `imagenes_urls`: de ahí sale la cara.
+  const fotos = limpiarFotos(r?.fotos) || {}
+  if (!fotos.cara) {
+    const [original, segunda] = Array.isArray(r?.imagenes_urls) ? r.imagenes_urls : []
+    const recorte = /\.png(\?|$)/i.test(String(segunda || '')) ? segunda : null
+    if (original) fotos.cara = { original, ...(recorte ? { recorte } : {}) }
+  }
+  return fotos
 }
 
 /** El número al que apunta el QR: el de contacto, o el que se corrigió a mano. */
@@ -305,17 +336,29 @@ export function contactoDelQr(r) {
  * Punto de entrada de la ruta. Devuelve { pdf, archivo } o lanza con `status`
  * si la compra o la línea no existen.
  */
-export async function cedulaMascotaPdf({ compraId, itemId, foto }) {
+export async function cedulaMascotaPdf({ compraId, itemId, foto, firmadas = null }) {
   if (!UUID.test(String(compraId || '')) || !UUID.test(String(itemId || ''))) {
     const e = new Error('Falta la compra o la línea'); e.status = 400; throw e
   }
   const r = await cargarCedula(compraId, itemId)
   if (!r) { const e = new Error('No existe esa línea en esa compra'); e.status = 404; throw e }
   // Primero la carita ya recortada; si no hay (o no se pudo bajar), la foto original.
-  const { original, recorte } = fotosDeLaLinea(r)
-  let img = await resolverFoto(recorte), recortada = !!img
-  if (!img) img = (await resolverFoto(original)) || (await resolverFoto(foto))
-  const { html, numero } = htmlCedulaMascota({ r, foto: img, recortada, qr: await qrDelPropietario(contactoDelQr(r)) })
+  const fotos = fotosDeLaLinea(r)
+  // Una ranura ya bajada: { src, recortada } o null. Si el recorte no baja, la original.
+  const bajar = async f => {
+    if (!f) return null
+    const rec = await resolverFoto(f.recorte, firmadas)
+    if (rec) return { src: rec, recortada: true }
+    const ori = await resolverFoto(f.original, firmadas)
+    return ori ? { src: ori, recortada: false } : null
+  }
+  const [cara, mini, huella, qrFoto] = await Promise.all([bajar(fotos.cara), bajar(fotos.mini), bajar(fotos.huella), bajar(fotos.qr)])
+  // `foto`: la URL firmada suelta que mandaban las compras viejas (una sola foto).
+  const img = cara?.src || (await resolverFoto(foto)), recortada = !!cara?.recortada
+  const { html, numero } = htmlCedulaMascota({
+    r, foto: img, recortada, qr: await qrDelPropietario(contactoDelQr(r)),
+    imagenes: { mini, huella, qr: qrFoto },
+  })
   const pdf = await renderPdf({ html, formato: 'A4' })
   const archivo = `Cedula_${String(r.mascota || 'mascota').replace(/[^\w.-]+/g, '_')}_${numero}.pdf`
   return { pdf, archivo }
