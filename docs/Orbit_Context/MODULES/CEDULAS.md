@@ -4,7 +4,11 @@
 **Página:** `src/pages/SolicitudCedula.jsx` · **Vista previa:** `src/components/cedulas/VistaCedula.jsx`
 **Backend:** `orbit-backend/src/cedulas-portal.js` (+ reglas puras en `cedulas-reglas.js`)
 **Migración:** `migrations/229_modulo_cedulas.sql`
-**Estado:** construido el 2026-11-27 en la rama `modulo-cedulas`. **SIN DESPLEGAR.**
+**Estado:** ✅ **TODO EN PRODUCCIÓN desde el 30-nov-2026** (commit `3da7db1` en `main`): migración
+229, `orbit-recorte`, backend y frontend. ⏳ Falta el primer pedido real.
+- 🪤 `orbit-recorte` carga el modelo al PRIMER uso: en el VPS tardó ~70 s (después, ~3 s con una
+  foto pequeña) y ocupa ~2 GB de memoria. Si el contenedor se reinicia, el primer recorte se
+  vence (60 s) y esa cédula entra con la foto sin recortar. Tras reiniciarlo, calentarlo con una foto.
 
 ## Qué reemplaza
 
