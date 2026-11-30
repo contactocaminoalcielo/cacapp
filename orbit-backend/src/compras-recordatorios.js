@@ -72,6 +72,8 @@ export async function listarCompras(req, res) {
                 cl.whatsapp AS cliente_whatsapp,
                 m.id_mascota, m.nombre AS mascota_nombre, e.nombre AS especie_nombre,
                 p.nombre AS registrado_por_nombre,
+                -- to_jsonb: la columna es de la migr. 229; así la lista no se cae si aún no está.
+                (SELECT al.nombre FROM public.aliados al WHERE al.id_aliado = (to_jsonb(c)->>'aliado_id')::uuid) AS aliado_nombre,
                 it.n AS items, it.entregados, it.listos, it.en_proceso, it.resumen,
                 ${SQL_ESTADO} AS estado
            FROM public.compras_recordatorios c
@@ -139,6 +141,7 @@ async function leerDetalle(client, id) {
               'edad_anios', m.edad_anios, 'edad_declarada_en', m.edad_declarada_en::text
             ) AS mascota,
             p.nombre AS registrado_por_nombre, p.apellido AS registrado_por_apellido,
+            (SELECT al.nombre FROM public.aliados al WHERE al.id_aliado = (to_jsonb(c)->>'aliado_id')::uuid) AS aliado_nombre,
             pa.nombre AS anulada_por_nombre
        FROM public.compras_recordatorios c
        JOIN public.clientes cl ON cl.id_cliente = c.cliente_id

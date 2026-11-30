@@ -1,0 +1,26 @@
+# Recorte de la foto de la cédula — quita el fondo sin que la foto salga del servidor.
+#
+# NO expone puerto al host: solo lo alcanza orbit-backend por la red interna de
+# Docker (http://orbit-recorte:8789), igual que orbit-whisper.
+services:
+  orbit-recorte:
+    build: .
+    container_name: orbit-recorte
+    restart: unless-stopped
+    environment:
+      - TZ=America/Bogota
+      # `isnet-general-use` recorta el pelo con más detalle que `u2net`.
+      # ⏳ Falta medirlo en este servidor con fotos reales de clientes.
+      - RECORTE_MODELO=isnet-general-use
+    volumes:
+      # El modelo pesa ~170 MB y se baja una sola vez (al primer recorte).
+      - recorte_models:/models
+    networks:
+      - supabase_default
+
+networks:
+  supabase_default:
+    external: true
+
+volumes:
+  recorte_models:

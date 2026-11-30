@@ -278,6 +278,13 @@ function FlujoServicio({ token, aliado, especies, planes, precios, submitting, s
           <Stethoscope size={13} />
           <span className="text-[12px] font-bold">{aliado?.nombre}</span>
         </div>
+        {/* Formulario de cédulas (migr. 229): mismo token, precio de aliado */}
+        <div className="mt-3">
+          <a href={`#/cedula?c=${encodeURIComponent(token)}`}
+            className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-[#3D5A27] underline underline-offset-2">
+            🪪 ¿Vas a pedir cédulas de mascota? Hazlo aquí
+          </a>
+        </div>
       </div>
 
       {/* Pasos */}

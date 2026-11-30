@@ -1,0 +1,121 @@
+// Reglas del arte de la cédula (src/lib/cedulaArte.js): el Nº_ID, la fecha
+// impresa, el encogido de textos largos, el QR y qué caras lleva cada producto.
+import test from 'node:test'
+import fs from 'node:fs'
+import assert from 'node:assert/strict'
+import {
+  numeroId, fechaCorta, encoger, enlaceWhatsApp, carasDe, ARTE,
+  limpiarAjustes, arteAjustado, valoresAjustados, clavesDe,
+} from '../src/lib/cedulaArte.js'
+
+test('Nº_ID: con chip es el chip; sin chip, fecha de nacimiento + iniciales', () => {
+  // Los dos casos salen de los diseños de ejemplo de David.
+  assert.equal(numeroId({ chip: '990000012114616', nacimiento: '2013-11-15', responsable: 'Elvia Barrios' }), '990000012114616')
+  assert.equal(numeroId({ chip: '', nacimiento: '2013-11-15', responsable: 'Rafael Andrade' }), '15112013_RA')
+  assert.equal(numeroId({ chip: ' 9900-0001 ', nacimiento: '2013-11-15' }), '99000001')
+  assert.equal(numeroId({ nacimiento: '2020-01-05', responsable: '  ana  maría pérez ' }), '05012020_AM')
+  assert.equal(numeroId({ nacimiento: '2020-01-05', responsable: '' }), '05012020')
+  assert.equal(numeroId({ nacimiento: '', responsable: 'Ana' }), '')
+  assert.equal(numeroId(), '')
+})
+
+test('la fecha se imprime DD/MM/AAAA y no se corre de día', () => {
+  assert.equal(fechaCorta('2013-11-15'), '15/11/2013')
+  assert.equal(fechaCorta('2026-01-01'), '01/01/2026')
+  assert.equal(fechaCorta(''), '')
+  assert.equal(fechaCorta('15/11/2013'), '')
+})
+
+test('un texto largo se encoge, pero nunca a menos del 55 %', () => {
+  assert.equal(encoger('AGATHA', 23), 1)
+  assert.equal(encoger('X'.repeat(46), 23), 0.55)
+  assert.ok(Math.abs(encoger('X'.repeat(30), 23) - 23 / 30) < 1e-9)
+  assert.equal(encoger('', 10), 1)
+})
+
+test('el QR abre el WhatsApp del responsable, con el 57 si es un celular de 10 dígitos', () => {
+  assert.equal(enlaceWhatsApp('315 266 3925'), 'https://wa.me/573152663925')
+  assert.equal(enlaceWhatsApp('573152663925'), 'https://wa.me/573152663925')
+  assert.equal(enlaceWhatsApp('12345'), '')
+})
+
+test('el backend imprime con las MISMAS posiciones que muestra el formulario', () => {
+  // El Docker del backend no ve `src/`, así que lleva una copia. Si esta prueba
+  // falla: `cp src/lib/cedulaArte.js orbit-backend/src/cedula-arte.js`.
+  const leer = f => fs.readFileSync(new URL(f, import.meta.url), 'utf8').split('\r').join('')
+  assert.equal(leer('../orbit-backend/src/cedula-arte.js'), leer('../src/lib/cedulaArte.js'))
+  // Y cada cara tiene su plantilla de imprenta y su plantilla de pantalla.
+  for (const c of Object.keys(ARTE)) {
+    assert.ok(fs.existsSync(new URL(`../orbit-backend/pdf/cedulas/${c}.webp`, import.meta.url)), `imprenta ${c}`)
+    assert.ok(fs.existsSync(new URL(`../src/assets/cedulas/${c}.webp`, import.meta.url)), `pantalla ${c}`)
+  }
+})
+
+test('ajustes a mano: se limpian, se topan y «nada» no deja nada', () => {
+  assert.equal(limpiarAjustes(null), null)
+  assert.equal(limpiarAjustes('x'), null)
+  // Mover cero y tamaño 100 % no es un ajuste: la columna queda vacía.
+  assert.equal(limpiarAjustes({ textos: {}, mover: { 'grande-frente': { nombre: { dx: 0, dy: 0, s: 1 } } } }), null)
+  assert.deepEqual(limpiarAjustes({
+    textos: { nombre: '  Toby   Jr ', inventado: 'x', raza: 5, adicional: '' },
+    mover: {
+      // nombre: fuera de los topes · qr: esa cara no tiene QR · foto: número como texto
+      'grande-frente': { nombre: { dx: 999, dy: -1.234, s: 9 }, qr: { dx: 1 }, foto: { dx: '2' } },
+      'no-existe': { nombre: { dx: 1 } },
+    },
+  }), {
+    // Un texto vacío SÍ es un ajuste («este dato no va»).
+    textos: { nombre: 'Toby Jr', adicional: '' },
+    mover: { 'grande-frente': { nombre: { dx: 40, dy: -1.23, s: 2.5 }, foto: { dx: 2, dy: 0, s: 1 } } },
+  })
+  assert.equal(limpiarAjustes({ textos: { nombre: 'X'.repeat(200) } }).textos.nombre.length, 60)
+  assert.deepEqual(clavesDe('mini-pequena-reverso'), ['contacto', 'adicional', 'qr'])
+  assert.deepEqual(clavesDe('no-existe'), [])
+})
+
+test('ajustes a mano: mueven solo lo tocado y no dañan el diseño', () => {
+  const antes = JSON.stringify(ARTE)
+  const aj = { mover: {
+    'grande-frente': { nombre: { dx: 2, dy: -1, s: 1.1 }, foto: { dx: 1, dy: 0, s: 2 } },
+    'grande-reverso': { ciudad: { dx: 2, dy: 0, s: 1 } },
+    'mini-grande-reverso': { qr: { dx: 0, dy: 0, s: 2 } },
+  } }
+  const cerca = (a, b, que) => assert.ok(Math.abs(a - b) < 1e-9, `${que}: ${a} ≠ ${b}`)
+  const f = arteAjustado('grande-frente', aj), o = ARTE['grande-frente']
+  cerca(f.textos.nombre.x, 9.5, 'x'); cerca(f.textos.nombre.y, 30.5, 'y'); cerca(f.textos.nombre.t, 3.62 * 1.1, 't')
+  assert.equal(f.textos.raza, o.textos.raza)
+  // La foto crece desde el centro de abajo: el borde de abajo y el centro no se mueven (salvo el dx).
+  cerca(f.foto.w, 71, 'ancho'); cerca(f.foto.y + f.foto.h, o.foto.y + o.foto.h, 'borde de abajo')
+  cerca(f.foto.x + f.foto.w / 2, o.foto.x + o.foto.w / 2 + 1, 'centro')
+  // En el reverso los datos se miden desde la derecha: «2 a la derecha» los acerca al borde.
+  cerca(arteAjustado('grande-reverso', aj).textos.ciudad.x, 4.9, 'derecha')
+  // El QR crece desde su centro (su lado va en % del ancho; `y`, en % del alto).
+  const q = arteAjustado('mini-grande-reverso', aj).qr, q0 = ARTE['mini-grande-reverso'].qr, [w, h] = ARTE['mini-grande-reverso'].mm
+  cerca(q.x + q.w / 2, q0.x + q0.w / 2, 'centro del QR')
+  cerca(q.y + (q.w * w / h) / 2, q0.y + (q0.w * w / h) / 2, 'centro del QR (vertical)')
+  // Sin ajustes para esa cara, es el mismo objeto del diseño; y el diseño no cambió.
+  assert.equal(arteAjustado('grande-frente', null), o)
+  assert.equal(arteAjustado('mini-pequena-frente', aj), ARTE['mini-pequena-frente'])
+  assert.equal(JSON.stringify(ARTE), antes)
+  assert.deepEqual(valoresAjustados({ nombre: 'TOBY', id: '1' }, { textos: { nombre: 'Toby Jr' } }), { nombre: 'Toby Jr', id: '1' })
+  assert.deepEqual(valoresAjustados({ nombre: 'TOBY' }, null), { nombre: 'TOBY' })
+})
+
+test('cada producto lleva sus caras y todas tienen arte', () => {
+  assert.deepEqual(carasDe('GRANDE'), ['grande-frente', 'grande-reverso'])
+  // La mini depende del tamaño escogido; sin escoger, se muestra la pequeña.
+  assert.deepEqual(carasDe('MINI', 'Raza pequeña'), ['mini-pequena-frente', 'mini-pequena-reverso'])
+  assert.deepEqual(carasDe('MINI', 'Raza grande'), ['mini-grande-frente', 'mini-grande-reverso'])
+  assert.deepEqual(carasDe('MINI'), ['mini-pequena-frente', 'mini-pequena-reverso'])
+  assert.deepEqual(carasDe('COMBO', 'Raza grande'), ['grande-frente', 'grande-reverso', 'mini-grande-frente', 'mini-grande-reverso'])
+  assert.deepEqual(carasDe('GRANDE', 'Raza grande'), ['grande-frente', 'grande-reverso'])
+  // La de raza pequeña es de verdad la más pequeña (se identifican por tamaño).
+  assert.ok(ARTE['mini-pequena-frente'].mm[0] < ARTE['mini-grande-frente'].mm[0])
+  assert.equal(encoger('CHIMUELO ALVAREZ', 5, 0.3), 5 / 16)
+  for (const c of [...carasDe('COMBO', 'Raza grande'), ...carasDe('MINI', 'Raza pequeña')]) {
+    assert.ok(ARTE[c], c)
+    for (const [k, p] of Object.entries(ARTE[c].textos)) {
+      assert.ok(p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100 && p.t > 0 && p.cabe > 0, `${c}.${k}`)
+    }
+  }
+})

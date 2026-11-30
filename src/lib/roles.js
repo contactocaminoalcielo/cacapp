@@ -20,6 +20,8 @@ const ACCESO_TOTAL = {
     '/eutanasias', '/digitales', '/ofertas', '/whatsapp', '/agentes', '/costos-ia', '/plantillas-whatsapp',
     // Compra de recordatorios sin servicio (cédula de mascota): vender, cobrar, anular.
     '/compras-recordatorios',
+    // Cédulas (migr. 229): tablero propio, ajustes de cada cédula y su pago.
+    '/cedulas',
     // Enciende y apaga los envíos automáticos: ADMIN/COORDINADOR y nadie más.
     '/automatizaciones',
     // CRM comercial de veterinarias (migr. 180). Se abre como sistema aparte.
@@ -51,7 +53,7 @@ export const ROLE_CONFIG = {
     // Bandeja de WhatsApp (pedido de David, 21-oct): SOLO la línea de familias,
     // para atender. El backend le fija la línea y le cierra plantillas en Meta,
     // materiales, bloqueo y campañas (BANDEJA_ACOTADA en orbit-backend/src/index.js).
-    routes:     new Set(['/', '/kanban', '/calendario', '/tenjo', '/produccion', '/imagenes', '/nps', '/digitales', '/inventario', '/compras-recordatorios', '/whatsapp']),
+    routes:     new Set(['/', '/kanban', '/calendario', '/tenjo', '/produccion', '/imagenes', '/nps', '/digitales', '/inventario', '/compras-recordatorios', '/cedulas', '/whatsapp']),
   },
   OPERARIO: {
     isTecnico:  false,

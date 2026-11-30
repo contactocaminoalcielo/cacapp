@@ -82,7 +82,7 @@ export async function abrirBorrador({ contexto = {} }) {
  * se crea una nueva sin cédula y la cédula declarada queda en notas para que
  * coordinación las una si corresponde.
  */
-async function resolverClientePublico(client, p) {
+export async function resolverClientePublico(client, p, nota = 'Cliente del catálogo web.') {
   const nombre   = t(p?.nombre, 80)
   const whatsapp = soloDigitos(p?.whatsapp).slice(0, 25)
   if (!nombre) throw new HttpError(400, 'Escribe tu nombre.')
@@ -109,7 +109,7 @@ async function resolverClientePublico(client, p) {
     [nombre.toUpperCase(), (t(p?.apellido, 80) || '').toUpperCase() || null,
      notaCedula ? null : cedula, whatsapp, soloDigitos(p?.telefono).slice(0, 25) || null,
      t(p?.email, 120), t(p?.ciudad, 60) || 'Bogotá',
-     ['Cliente del catálogo web.', notaCedula].filter(Boolean).join(' ')]
+     [nota, notaCedula].filter(Boolean).join(' ')]
   )
   return c
 }

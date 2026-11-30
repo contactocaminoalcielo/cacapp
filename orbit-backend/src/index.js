@@ -111,6 +111,9 @@ import {
   programarEntrega, completarEntregaCompra,
 } from './compras-recordatorios.js'
 import { verCatalogo, abrirBorrador, crearCompraPublica } from './catalogo-publico.js'
+import { verFormularioCedulas, abrirBorradorCedulas, crearPedidoCedulas, recortarFotoCedula } from './cedulas-portal.js'
+// 🪤 `guardarAjustes` a secas ya es de evidencias (arriba): este entra con otro nombre.
+import { listarCedulas, datosCedula, guardarAjustes as guardarAjustesCedula } from './cedulas-orbit.js'
 
 const app = express()
 
@@ -251,6 +254,13 @@ app.post('/compras-recordatorios/:id/entrega',       requireAuth, rolCompras,  p
 app.post('/compras-recordatorios/entregas/:entregaId/completar', requireAuth,
   requireRol('COORDINADOR', 'ADMIN', 'TECNICO', 'MENSAJERO'), completarEntregaCompra)
 
+// ── Cédulas dentro de Orbit (migr. 229): tablero propio y ajustes de una cédula ──
+// Leen y ajustan los mismos que producen la cédula; cobrar sigue siendo
+// /compras-recordatorios/:id/pagos (solo coordinación).
+app.get('/cedulas',                                   requireAuth, rolComprasL, listarCedulas)
+app.get('/cedulas/:compraId/items/:itemId',           requireAuth, rolComprasL, datosCedula)
+app.post('/cedulas/:compraId/items/:itemId/ajustes',  requireAuth, rolComprasL, guardarAjustesCedula)
+
 // ── Catálogo público de recordatorios (migración 200) ──
 // Público a propósito: el enlace /#/catalogo se le comparte a cualquier cliente
 // sin servicio funerario. La compra cae en el módulo de arriba con
@@ -277,6 +287,46 @@ app.post('/portal/catalogo/compra', async (req, res) => {
     res.status(r.status).json(r.body)
   } catch (e) {
     errorInterno(res, 'portal/catalogo compra', e)
+  }
+})
+
+// ── Formulario de cédulas (migración 229) ──
+// Público: /#/cedula para familias y /#/cedula?c=TOKEN para la veterinaria
+// aliada (el token de su enlace de siempre). Reemplaza los dos Google Forms.
+// El precio sale de la base y el aliado del token, nunca del navegador.
+app.get('/portal/cedulas', async (req, res) => {
+  try {
+    const r = await verFormularioCedulas({ token: req.query.c })
+    res.status(r.status).json(r.body)
+  } catch (e) {
+    errorInterno(res, 'portal/cedulas GET', e)
+  }
+})
+app.post('/portal/cedulas/borrador', async (req, res) => {
+  try {
+    const r = await abrirBorradorCedulas({ token: req.body?.token, contexto: contextoPeticion(req) })
+    res.status(r.status).json(r.body)
+  } catch (e) {
+    errorInterno(res, 'portal/cedulas borrador', e)
+  }
+})
+// La foto llega en crudo (ya reducida por el navegador) y vuelve el PNG de la
+// carita. `express.raw` solo en esta ruta: el express.json() global no toca imágenes.
+app.post('/portal/cedulas/recorte', express.raw({ type: ['image/*', 'application/octet-stream'], limit: '6mb' }), async (req, res) => {
+  try {
+    const r = await recortarFotoCedula({ borrador: String(req.query.b || ''), imagen: req.body })
+    if (r.status !== 200) return res.status(r.status).json(r.body)
+    res.set('Content-Type', 'image/png').set('Cache-Control', 'no-store').send(r.png)
+  } catch (e) {
+    errorInterno(res, 'portal/cedulas recorte', e)
+  }
+})
+app.post('/portal/cedulas/pedido', async (req, res) => {
+  try {
+    const r = await crearPedidoCedulas({ payload: req.body || {}, contexto: contextoPeticion(req) })
+    res.status(r.status).json(r.body)
+  } catch (e) {
+    errorInterno(res, 'portal/cedulas pedido', e)
   }
 })
 

@@ -1,0 +1,213 @@
+// Cédulas DENTRO de Orbit: el tablero propio y el editor de ajustes.
+//
+// Pedido de David (30-nov-2026): «desde Orbit pueda hacer ajustes de ubicación
+// o si requiero modificar un texto y ya; diseño no; y que pueda llevar el
+// seguimiento de pagos y todo bien organizado».
+//
+// Qué hay aquí:
+//   · `listarCedulas`  — una fila por CÉDULA (línea de compra), con cómo va su
+//     producción y su pago, y la cartera aparte: familias y cada veterinaria.
+//   · `datosCedula`    — lo que la cédula lleva escrito, sus fotos, su QR y los
+//     ajustes guardados: lo que necesita el editor para mostrarla.
+//   · `guardarAjustes` — mover/agrandar un dato, la foto o el QR, o cambiar un
+//     texto, de UNA cédula. El arte no se toca.
+//
+// Qué NO hay aquí, a propósito: cobrar. El pago sigue siendo el de Compras de
+// recordatorios (`registrarPago`), con su trigger y su bitácora; este módulo
+// solo lo LEE para ordenarlo. Así no hay dos maneras de registrar un pago.
+import { pool, log } from './db.js'
+import { HttpError, t } from './compras-recordatorios-reglas.js'
+import {
+  cargarCedula, valoresCedula, qrDelPropietario, fotosDeLaLinea, contactoDelQr,
+} from './pdf-plantillas/cedula-mascota.js'
+import { carasDe, limpiarAjustes } from './cedula-arte.js'
+
+const MOD = '[cedulas]'
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const esUuid = v => typeof v === 'string' && UUID.test(v)
+
+// Una línea es una cédula si su producto lo dice (migr. 229) o, en compras
+// viejas, si así se llamaba («Cédula de mascota», migr. 168).
+const ES_CEDULA = `(r.cedula_tipo IS NOT NULL OR i.nombre ILIKE 'c_dula%')`
+
+/**
+ * GET /cedulas?q=&pago=&estado=&quien=&aliado=
+ * `pago`: PENDIENTE | PARCIAL | COMPLETO · `estado`: el de la línea ·
+ * `quien`: FAMILIA | ALIADO · `aliado`: id de la veterinaria.
+ */
+export async function listarCedulas(req, res) {
+  try {
+    const q      = t(req.query.q, 80)
+    const pago   = t(req.query.pago, 20)
+    const estado = t(req.query.estado, 20)
+    const quien  = t(req.query.quien, 10)
+    const aliado = esUuid(req.query.aliado) ? req.query.aliado : null
+
+    const { rows: cedulas } = await pool.query(
+      `SELECT c.id AS compra_id, c.numero, c.created_at, c.anulada_en, c.origen,
+              c.total, c.valor_pagado, c.estado_pago, c.pago_cliente, c.pedido_grupo,
+              c.aliado_id, al.nombre AS aliado_nombre,
+              cl.nombre AS cliente_nombre, cl.apellido AS cliente_apellido, cl.whatsapp AS cliente_whatsapp,
+              m.nombre AS mascota_nombre, e.nombre AS especie_nombre,
+              i.id AS item_id, i.nombre AS producto, i.cantidad, i.estado AS estado_item,
+              r.cedula_tipo,
+              i.datos_cliente->'Tamaño de la mini cédula'->>0 AS tamano,
+              COALESCE(array_length(i.imagenes_urls, 1), 0) AS fotos,
+              COALESCE(i.imagenes_urls[2] ILIKE '%.png', false) AS recortada,
+              (i.cedula_ajustes IS NOT NULL) AS ajustada,
+              -- ¿La compra trae más líneas? Entonces el total no es solo de la cédula.
+              (SELECT count(*)::int FROM public.compra_recordatorio_items x WHERE x.compra_id = c.id) AS lineas
+         FROM public.compra_recordatorio_items i
+         JOIN public.compras_recordatorios c ON c.id = i.compra_id
+         JOIN public.recordatorios r ON r.id = i.recordatorio_id
+         JOIN public.clientes cl ON cl.id_cliente = c.cliente_id
+         JOIN public.mascotas m  ON m.id_mascota  = c.mascota_id
+         LEFT JOIN public.especies e ON e.id = m.especie_id
+         LEFT JOIN public.aliados al ON al.id_aliado = c.aliado_id
+        WHERE ${ES_CEDULA}
+          AND ($1::text IS NULL
+               OR c.numero::text = $1
+               OR cl.nombre ILIKE '%' || $1 || '%'
+               OR cl.apellido ILIKE '%' || $1 || '%'
+               OR cl.whatsapp ILIKE '%' || $1 || '%'
+               OR m.nombre ILIKE '%' || $1 || '%'
+               OR al.nombre ILIKE '%' || $1 || '%')
+          AND ($2::text IS NULL OR (c.estado_pago = $2 AND c.anulada_en IS NULL))
+          AND ($3::text IS NULL OR (i.estado = $3 AND c.anulada_en IS NULL))
+          AND ($4::text IS NULL OR ($4 = 'ALIADO') = (c.aliado_id IS NOT NULL))
+          AND ($5::uuid IS NULL OR c.aliado_id = $5)
+        ORDER BY c.created_at DESC, c.numero DESC, i.created_at
+        LIMIT 500`,
+      [q, pago, estado, quien, aliado]
+    )
+
+    // Cifras del módulo, sin los filtros de la lista y sin las anuladas. El
+    // dinero se suma por COMPRA (una compra con dos cédulas no se cuenta dos veces).
+    const { rows: [resumen] } = await pool.query(
+      `WITH lin AS (
+         SELECT i.compra_id, i.estado
+           FROM public.compra_recordatorio_items i
+           JOIN public.recordatorios r ON r.id = i.recordatorio_id
+           JOIN public.compras_recordatorios c ON c.id = i.compra_id
+          WHERE ${ES_CEDULA} AND c.anulada_en IS NULL
+       ), com AS (
+         SELECT c.id, c.total, c.valor_pagado, c.aliado_id, c.created_at
+           FROM public.compras_recordatorios c
+          WHERE c.id IN (SELECT compra_id FROM lin)
+       )
+       SELECT
+         (SELECT count(*)::int FROM lin WHERE estado = 'PENDIENTE')  AS por_hacer,
+         (SELECT count(*)::int FROM lin WHERE estado = 'EN_PROCESO') AS en_proceso,
+         (SELECT count(*)::int FROM lin WHERE estado = 'LISTO')      AS listas,
+         (SELECT count(*)::int FROM com
+           WHERE created_at >= date_trunc('month', now() AT TIME ZONE 'America/Bogota')) AS pedidos_mes,
+         (SELECT COALESCE(sum(total), 0) FROM com
+           WHERE created_at >= date_trunc('month', now() AT TIME ZONE 'America/Bogota')) AS vendido_mes,
+         (SELECT COALESCE(sum(total - valor_pagado), 0) FROM com WHERE aliado_id IS NULL)     AS por_cobrar_familias,
+         (SELECT COALESCE(sum(total - valor_pagado), 0) FROM com WHERE aliado_id IS NOT NULL) AS por_cobrar_aliados`
+    )
+
+    // Cuánto debe cada veterinaria (solo las que deben algo).
+    const { rows: cartera } = await pool.query(
+      `SELECT al.id_aliado AS aliado_id, al.nombre,
+              count(*)::int AS pedidos,
+              sum(c.total) AS total, sum(c.valor_pagado) AS pagado,
+              sum(c.total - c.valor_pagado) AS saldo,
+              min(c.created_at) AS desde
+         FROM public.compras_recordatorios c
+         JOIN public.aliados al ON al.id_aliado = c.aliado_id
+        WHERE c.anulada_en IS NULL AND c.total > c.valor_pagado
+          AND EXISTS (SELECT 1 FROM public.compra_recordatorio_items i
+                        JOIN public.recordatorios r ON r.id = i.recordatorio_id
+                       WHERE i.compra_id = c.id AND ${ES_CEDULA})
+        GROUP BY al.id_aliado, al.nombre
+        ORDER BY sum(c.total - c.valor_pagado) DESC`
+    )
+    res.json({ cedulas, resumen, cartera })
+  } catch (e) {
+    log(MOD, 'listarCedulas', e.message)
+    // El frontend sale por `git push` y la migración va a mano (ver migr. 229).
+    if (e.code === '42703' || e.code === '42P01') {
+      return res.status(503).json({ error: 'El módulo de cédulas todavía no existe en la base de datos. Falta aplicar la migración 229.' })
+    }
+    res.status(500).json({ error: 'No se pudieron leer las cédulas' })
+  }
+}
+
+/** Lo que el editor necesita de una cédula. Lanza HttpError 404 si no existe. */
+export async function leerCedula(compraId, itemId) {
+  const r = await cargarCedula(compraId, itemId)
+  if (!r) throw new HttpError(404, 'No existe esa cédula.')
+  const valores = valoresCedula(r)
+  const tipo = ['GRANDE', 'MINI', 'COMBO'].includes(r.cedula_tipo) ? r.cedula_tipo : 'GRANDE'
+  return {
+    compra_id: r.compra_id, item_id: r.item_id, numero: r.numero,
+    anulada: !!r.anulada_en, estado: r.item_estado,
+    producto: r.item_nombre, cantidad: r.cantidad, tipo,
+    caras: carasDe(tipo, valores.tamano),
+    // Los textos como los arma Orbit, SIN lo cambiado a mano: el editor muestra
+    // los dos (qué dice y qué decía) y puede devolver cada uno a su original.
+    valores,
+    ajustes: limpiarAjustes(r.ajustes),
+    fotos: fotosDeLaLinea(r),
+    // El QR ya con el número corregido, si se corrigió. null = no es un celular válido.
+    qr: await qrDelPropietario(contactoDelQr(r)),
+  }
+}
+
+/** GET /cedulas/:compraId/items/:itemId */
+export async function datosCedula(req, res) {
+  const { compraId, itemId } = req.params
+  if (!esUuid(compraId) || !esUuid(itemId)) return res.status(400).json({ error: 'Id inválido' })
+  try {
+    res.json(await leerCedula(compraId, itemId))
+  } catch (e) {
+    if (e instanceof HttpError) return res.status(e.status).json({ error: e.message })
+    log(MOD, 'datosCedula', e.message)
+    res.status(500).json({ error: 'No se pudo abrir la cédula' })
+  }
+}
+
+/**
+ * POST /cedulas/:compraId/items/:itemId/ajustes — { ajustes }
+ * `ajustes: null` (o vacío) devuelve la cédula a como la arma Orbit.
+ * Deja su fila en la bitácora de la compra.
+ */
+export async function guardarAjustes(req, res) {
+  const { compraId, itemId } = req.params
+  if (!esUuid(compraId) || !esUuid(itemId)) return res.status(400).json({ error: 'Id inválido' })
+  const ajustes = limpiarAjustes(req.body?.ajustes)
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const { rows: [c] } = await client.query(
+      `SELECT anulada_en, numero FROM public.compras_recordatorios WHERE id = $1 FOR UPDATE`, [compraId])
+    if (!c) throw new HttpError(404, 'Compra no encontrada')
+    if (c.anulada_en) throw new HttpError(400, 'La compra está anulada.')
+    const { rows: [it] } = await client.query(
+      `UPDATE public.compra_recordatorio_items SET cedula_ajustes = $3
+        WHERE id = $1 AND compra_id = $2 RETURNING nombre`,
+      [itemId, compraId, ajustes ? JSON.stringify(ajustes) : null])
+    if (!it) throw new HttpError(404, 'No existe esa cédula.')
+    await client.query(
+      `INSERT INTO public.compra_recordatorio_eventos (compra_id, item_id, tipo, detalle, por)
+       VALUES ($1, $2, 'DATOS_ITEM', $3, $4)`,
+      [compraId, itemId, JSON.stringify({
+        item: it.nombre,
+        campos: [ajustes ? 'ajustes de la cédula' : 'ajustes de la cédula (se quitaron)'],
+        textos: ajustes?.textos ? Object.keys(ajustes.textos) : [],
+        movidos: ajustes?.mover ? Object.entries(ajustes.mover).flatMap(([cara, o]) => Object.keys(o).map(k => `${cara}:${k}`)) : [],
+      }), req.personal.id])
+    await client.query('COMMIT')
+    log(MOD, `ajustes en CR-${c.numero}`, ajustes ? 'guardados' : 'quitados')
+    res.json(await leerCedula(compraId, itemId))
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {})
+    if (e instanceof HttpError) return res.status(e.status).json({ error: e.message })
+    log(MOD, 'guardarAjustes', e.message)
+    if (e.code === '42703') return res.status(503).json({ error: 'Falta aplicar la migración 229 (ajustes de la cédula).' })
+    res.status(500).json({ error: 'No se pudieron guardar los ajustes' })
+  } finally {
+    client.release()
+  }
+}

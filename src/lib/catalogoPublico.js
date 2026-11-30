@@ -45,3 +45,16 @@ export async function subirArchivoCompra(borrador, file, { permitirPdf = false }
   }
   return db.storage.from('fotos-clientes').getPublicUrl(path).data.publicUrl
 }
+
+/**
+ * Sube un PNG ya hecho (el recorte de la cédula) a la carpeta del borrador, SIN
+ * recomprimir: `subirArchivoCompra` lo pasaría a JPEG y perdería la transparencia.
+ */
+export async function subirPngCompra(borrador, blob) {
+  if ((await sniffMime(blob)) !== 'image/png') throw new Error('El recorte no es un PNG.')
+  if (blob.size > MAX_MB * 1024 * 1024) throw new Error(`El archivo supera ${MAX_MB} MB.`)
+  const path = `compra-web/${borrador}/${crypto.randomUUID()}.png`
+  const { error } = await db.storage.from('fotos-clientes').upload(path, blob, { upsert: false, contentType: 'image/png' })
+  if (error) throw new Error('No se pudo subir el recorte.')
+  return db.storage.from('fotos-clientes').getPublicUrl(path).data.publicUrl
+}

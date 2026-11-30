@@ -33,6 +33,7 @@ import {
   cargarCatalogos, buscarClientes, mascotasDeCliente, subirArchivoCompra, urlFirmada,
   METODOS_PAGO, ESTADOS_ITEM, ESTADO_ITEM_META, ESTADO_COMPRA, ESTADO_PAGO,
   esCedula, descargarCedula, programarEntrega, ESTADO_ENTREGA, esPedidoDelCliente, rotuloOrigen,
+  textoPagoDeclarado,
   descargarCertificadoCompra,
 } from '@/lib/comprasRecordatorios'
 import { db } from '@/lib/supabase'
@@ -68,6 +69,7 @@ export default function ComprasRecordatorios() {
   const esCoordinador = rol === 'ADMIN' || rol === 'COORDINADOR'
 
   const [compras, setCompras]   = useState([])
+  const [enlaceCopiado, setEnlaceCopiado] = useState(false)
   const [resumen, setResumen]   = useState(null)
   const [loading, setLoading]   = useState(true)
   const [catalogos, setCatalogos] = useState({ recordatorios: [], especies: [], personal: [] })
@@ -152,6 +154,16 @@ export default function ComprasRecordatorios() {
           {esCoordinador && (
             <Button onClick={() => setNueva(true)}><Plus size={14} /> Nueva compra</Button>
           )}
+          {esCoordinador && (
+            <Button variant="secondary" title="Copia el enlace del formulario de cédulas para enviarlo por WhatsApp. Las veterinarias usan el suyo: lo abren desde su enlace de aliado."
+              onClick={async () => {
+                const enlace = `${window.location.origin}/#/cedula`
+                try { await navigator.clipboard.writeText(enlace); setEnlaceCopiado(true); setTimeout(() => setEnlaceCopiado(false), 2500) }
+                catch { await showAlert(enlace, { title: 'Enlace del formulario de cédulas' }) }
+              }}>
+              {enlaceCopiado ? '✓ Enlace copiado' : '🪪 Enlace de cédulas'}
+            </Button>
+          )}
         </div>
 
         {/* Lista */}
@@ -181,8 +193,8 @@ export default function ComprasRecordatorios() {
                     CR-{c.numero}
                     {esPedidoDelCliente(c.origen) && (
                       <div className="font-sans text-[10px] font-bold text-green-700 mt-0.5" title={rotuloOrigen(c.origen).ayuda}>
-                        {rotuloOrigen(c.origen).corto}{c.pago_cliente && !c.pago_cliente.revisado_en
-                          ? (c.pago_cliente.modo === 'COMPROBANTE' ? ' · comprobante por revisar' : ' · paga después') : ''}
+                        {rotuloOrigen(c.origen).corto}{c.aliado_nombre ? ` · ${c.aliado_nombre}` : ''}{c.pago_cliente && !c.pago_cliente.revisado_en
+                          ? ` · ${textoPagoDeclarado(c.pago_cliente.modo)}` : ''}
                       </div>
                     )}
                   </Td>
@@ -741,7 +753,9 @@ function ModalNuevaCompra({ catalogos, venta = null, onClose, onCreada }) {
 // ═════════════════════════════════════════════════════════════════════════════
 // DETALLE — líneas con su estado, pagos, anulación y bitácora
 // ═════════════════════════════════════════════════════════════════════════════
-function ModalDetalle({ id, personal, esCoordinador, abrirEntrega = false, onClose, onCambio }) {
+// Exportado: la pantalla Cédulas (`pages/Cedulas.jsx`) abre este mismo detalle
+// para cobrar y entregar. Un solo lugar donde se registra un pago.
+export function ModalDetalle({ id, personal, esCoordinador, abrirEntrega = false, onClose, onCambio }) {
   const { confirm, alert: showAlert } = useConfirm()
   const [d, setD]             = useState(null)
   const [entregaOpen, setEntregaOpen] = useState(false)
@@ -882,6 +896,9 @@ function ModalDetalle({ id, personal, esCoordinador, abrirEntrega = false, onClo
           {esPedidoDelCliente(d.origen) && (
             <div className="rounded-xl p-3 space-y-2 text-[12px]" style={{ background: '#F0FDF4', border: '1px solid #BBF7D0' }}>
               <div className="font-bold text-green-800">{rotuloOrigen(d.origen, (d.items || []).some(i => esCedula(i.nombre))).largo}</div>
+              {d.aliado_nombre && (
+                <div className="text-gray-700"><span className="text-gray-500">Veterinaria:</span> <strong>{d.aliado_nombre}</strong> · precio de aliado</div>
+              )}
               {d.entrega && (
                 <div className="text-gray-700">
                   <span className="text-gray-500">Entregar en:</span> {d.entrega.direccion}{d.entrega.barrio ? `, ${d.entrega.barrio}` : ''}, {d.entrega.ciudad}
@@ -900,7 +917,9 @@ function ModalDetalle({ id, personal, esCoordinador, abrirEntrega = false, onClo
                             className="text-[#1A5CD8] font-semibold flex items-center gap-1"><Paperclip size={12} /> ver comprobante</a>
                         )}
                       </>
-                    : <strong>Paga después — hay que contactarlo</strong>}
+                    : d.pago_cliente.modo === 'ALIADO'
+                      ? <strong>Se le cobra a la veterinaria — registrar el pago cuando lo haga</strong>
+                      : <strong>Paga después — hay que contactarlo</strong>}
                   {d.pago_cliente.revisado_en
                     ? <Badge variant="green">revisado</Badge>
                     : <>
@@ -1259,7 +1278,7 @@ function textoEvento(ev) {
         return `Compra adicional (venta posterior) registrada por el equipo · ${x.items} línea${x.items !== 1 ? 's' : ''} · ${fmt(x.total)}${x.mascota_nueva ? ' · mascota nueva' : ''}`
       }
       if (esPedidoDelCliente(x.origen)) {
-        return `${rotuloOrigen(x.origen).evento} · ${x.items} línea${x.items !== 1 ? 's' : ''} · ${fmt(x.total)}${x.envio ? ` (envío ${fmt(x.envio)})` : ''}${x.descuento_pct ? ` · ${x.descuento_pct}% de descuento` : ''} · ${x.pago === 'COMPROBANTE' ? 'adjuntó comprobante' : 'paga después'}`
+        return `${rotuloOrigen(x.origen).evento} · ${x.items} línea${x.items !== 1 ? 's' : ''} · ${fmt(x.total)}${x.envio ? ` (envío ${fmt(x.envio)})` : ''}${x.descuento_pct ? ` · ${x.descuento_pct}% de descuento` : ''}${x.aliado ? ` · ${x.aliado}` : ''} · ${x.pago === 'COMPROBANTE' ? 'adjuntó comprobante' : x.pago === 'ALIADO' ? 'se cobra a la veterinaria' : 'paga después'}`
       }
       return `Compra registrada · ${x.items} línea${x.items !== 1 ? 's' : ''} · ${fmt(x.total)}${x.cliente_nuevo ? ' · cliente nuevo' : ''}${x.mascota_nueva ? ' · mascota nueva' : ''}`
     case 'ESTADO_ITEM': return `${x.item}: ${ESTADO_ITEM_META[x.de]?.label || x.de} → ${ESTADO_ITEM_META[x.a]?.label || x.a}`

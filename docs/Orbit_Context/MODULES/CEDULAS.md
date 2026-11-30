@@ -1,0 +1,233 @@
+# Módulo CÉDULAS — formulario propio (fase 1)
+
+**Ruta pública:** `/#/cedula` (familias) · `/#/cedula?c=TOKEN` (veterinaria aliada, el token de su enlace `/#/aliado?c=`)
+**Página:** `src/pages/SolicitudCedula.jsx` · **Vista previa:** `src/components/cedulas/VistaCedula.jsx`
+**Backend:** `orbit-backend/src/cedulas-portal.js` (+ reglas puras en `cedulas-reglas.js`)
+**Migración:** `migrations/229_modulo_cedulas.sql`
+**Estado:** construido el 2026-11-27 en la rama `modulo-cedulas`. **SIN DESPLEGAR.**
+
+## Qué reemplaza
+
+Dos Google Forms «Diseña tu cédula» (uno de veterinarias, otro de particulares) que caían a
+dos hojas de cálculo. La foto y el pago iban aparte por WhatsApp; no había fecha, registro de
+entrega ni seguimiento. Lo que más dolía: **la familia confirmaba los datos sin saber qué
+había enviado** y el error salía impreso.
+
+## Qué hace
+
+- **Tres productos** (`recordatorios.cedula_tipo`): Mini cédula $21.000 · Cédula grande
+  $32.000 · Combo (grande + mini) $43.000. «Raza pequeña / raza grande» de la mini es **solo
+  tamaño**, mismo precio: va como dato de la línea.
+- **Veterinaria aliada: 50 %** (`config_operativa` `CEDULAS.descuento_aliado_pct`). El aliado
+  sale del token, nunca del navegador. Se entrega en el establecimiento, sin envío y **sin
+  paso de pago** (`pago_cliente.modo = 'ALIADO'`): coordinación registra el pago.
+- **Varias mascotas en un pedido.** Cada mascota es **una compra** de Compras de recordatorios
+  (cliente + mascota + una línea); lo que se envió junto se ata con `pedido_grupo` (= el
+  borrador). En el pedido de una veterinaria cada cédula tiene su propio dueño → su propio
+  cliente. La primera compra lleva el `id` del borrador (llave del reintento) y el envío.
+- **Vista previa en vivo** y **confirmación obligatoria** (`confirmo_datos`): sin marcar
+  «revisé cada cédula» el backend responde 422.
+- **Foto en el mismo formulario**, en la carpeta del borrador del catálogo
+  (`fotos-clientes/compra-web/<borrador>/`, migr. 200 — no hay política de storage nueva).
+  Avisa si el lado corto mide menos de 600 px.
+- **Mayúsculas, fecha y listas** las pone Orbit: especie, género y tamaño se escogen; la fecha
+  se valida (real, no futura) y se guarda `AAAA-MM-DD`.
+- La mascota nace **viva**; si esa familia ya tiene una viva con ese nombre y especie, se reutiliza.
+- Autorización de datos con `origen = 'FORMULARIO_CEDULAS'`: la familia marca por sí misma
+  (`titular`); la veterinaria declara tener la del dueño (`tercero`), una constancia por dueño.
+
+## El arte real (27-nov-2026)
+
+David entregó seis `.ai`: cédula grande y las dos minis, cada una con frente y reverso.
+**Faltan** el sobre y la carta.
+
+🪤 **Las minis se identifican por TAMAÑO, no por el nombre del archivo** (David, 30-nov): los
+dos juegos dicen «RPeq». `MINIRAZAPEQ *.ai` mide 59,3 × 45,2 mm → es la de **raza grande**;
+`MC_RPeq_*.ai` mide 48 × 33,9 mm → es la de **raza pequeña**. `carasDe(tipo, tamano)` escoge
+la plantilla según el tamaño que marcó el cliente (sin marcar, muestra la pequeña).
+
+- Los `.ai` son hojas de trabajo con cédulas de **clientes reales** encima: **no van al repo**.
+  `scripts/cedulas/extraer-arte.py` les quita datos y fotos y deja el arte fijo en
+  `src/assets/cedulas/*.webp` (reproducible: da los mismos archivos).
+- `src/lib/cedulaArte.js` tiene dónde va cada dato (medido sobre el mismo archivo, en % de la
+  tarjeta) y las reglas que el diseño ya usaba:
+  - **Nº_ID**: el chip si hay; si no, fecha de nacimiento + iniciales del responsable
+    (`15112013_RA`).
+  - **Fecha de expedición**: el día en que se hace. Fechas impresas `DD/MM/AAAA`.
+  - **Mini**: frente = nombre + adulto responsable + foto; reverso = uno o dos números + QR.
+  - Textos largos se encogen (hasta 55 %) en vez de salirse. En las minis el nombre va
+    centrado y tan grande como quepa, como lo hacía el diseñador (encoge hasta 30 %).
+- `VistaCedula` pinta la plantilla y encima solo lo que cambia. El formulario muestra las caras
+  del producto: grande 2, mini 2, combo 4.
+- Medidas leídas del archivo: grande ≈ 87,5 × 58 mm (el frente y el reverso difieren ~2 mm
+  entre sí y entre copias: se escalaban a mano) · mini raza grande 59,3 × 45,2 mm · mini raza
+  pequeña 48 × 33,9 mm; las dos con el tercio de arriba libre (la perforación del collar).
+
+🪤 Lo que todavía NO es idéntico al impreso:
+- **Letra**: el diseño sale en Myriad Pro (el archivo dice «Helvetica», pero Illustrator la
+  sustituyó). Es de Adobe y con licencia; la vista usa Source Sans 3 (libre, casi igual).
+- **Foto**: va recortada (solo la carita). Ya es automático — ver «Recorte automático».
+- **QR de la mini**: la vista muestra el recuadro, no el código. `enlaceWhatsApp()` ya arma
+  `wa.me/57…`; falta confirmar que el QR actual apunta ahí.
+- **Departamento** bajo la ciudad («(CUNDINAMARCA)»): el formulario no lo pide.
+- La huella del reverso grande se dejó como parte del arte (misma imagen en los ejemplos).
+- El **PDF de impresión** ya usa este arte — ver «Hoja de impresión».
+
+## Recorte automático de la foto (27-nov-2026)
+
+David: «Que lo haga Orbit». En el diseño la mascota va recortada (solo la carita, sin fondo);
+era el único paso manual que quedaba.
+
+- **`orbit-recorte/`** — contenedor aparte, mismo patrón que `orbit-whisper`: sin puerto al
+  host, modelo en un volumen, de a una petición. `rembg` quita el fondo y `carita()` corta por
+  debajo del collar con una curva (si la foto trae cuerpo). **La foto no sale a terceros.**
+  La proporción (alto = 1,6 × ancho de la cabeza) sale de la foto de ejemplo de David del
+  30-nov: cabeza, orejas caídas y collar. Con 1,25 esa foto perdía el collar.
+- **`POST /portal/cedulas/recorte?b=<borrador>`** (cuerpo = la foto en crudo) → PNG. Público,
+  así que solo atiende a un borrador vivo, con tope por borrador (40) y de recortes a la vez (3).
+- El formulario lo pide **después** de subir la foto, sin bloquear; el PNG se sube a la misma
+  carpeta del borrador y viaja como `foto_recorte_url`. En la línea queda
+  `imagenes_urls = [foto original, carita]` — **el orden importa**.
+- 🪤 **Nunca bloquea**: si el servicio está caído, no encuentra a la mascota o tarda, la
+  cédula entra con la foto original (una sola imagen en la línea) y se recorta a mano.
+- 🪤 `subirArchivoCompra` pasa todo a JPEG (pierde la transparencia): el recorte se sube con
+  `subirPngCompra`.
+- 🪤 El tope por borrador vive en memoria del backend: un reinicio lo pone en cero.
+- Medido en local (27-nov, 2 hilos, portátil): `isnet-general-use` ~10 s por foto y borde
+  limpio; `u2netp` (4 MB) ~1,5 s pero dejó un pedazo de fondo en 1 de 5. Se dejó el primero.
+  La primera foto además baja y carga el modelo (~170 MB).
+- ⏳ **Sin medir con fotos reales de clientes** (las de prueba eran las mascotas de los
+  diseños pegadas sobre un fondo) **ni en el VPS**. El modelo se cambia con `RECORTE_MODELO`.
+- ⏳ Falta: que coordinación vea original y recorte lado a lado y pueda rehacerlo o subir uno
+  propio; que la familia pueda acomodar la carita.
+
+## Hoja de impresión (30-nov-2026)
+
+`orbit-backend/src/pdf-plantillas/cedula-mascota.js` — el mismo botón de siempre en
+`/compras-recordatorios` (`POST /pdf/cedula-mascota`). Reemplaza el diseño provisional verde y
+lo que se armaba a mano en Illustrator.
+
+- 🪤 **La hoja es IGUAL a los archivos de Illustrator, no se rediseña** (David, 30-nov: «así
+  los recibe la impresora»). Cada tarjeta va en el mismo sitio de la A4, del mismo tamaño y con
+  el mismo giro que en su `.ai` (tabla `HOJA`, en puntos; las minis van de lado). Sin marcas de
+  corte, sin rótulos, sin espejo. La primera versión traía todo eso y David la rechazó.
+- Una hoja por cara, como los archivos (frente y reverso aparte; grande y mini aparte), **dos
+  tarjetas por hoja**. Comparado contra los originales: diferencia menor a 0,2 mm.
+- Solo se escribe algo fuera de las tarjetas si la hoja NO está lista: «⚠ NO IMPRIMIR TODAVÍA»
+  abajo en rojo (foto sin recortar, sin foto o sin QR).
+- Según `recordatorios.cedula_tipo` y el tamaño de la mini: grande, mini pequeña, mini grande
+  o combo; tantas copias como `cantidad` (tope 4). Sin `cedula_tipo` (compra vieja) → grande.
+- Fondos a 600 dpi en `orbit-backend/pdf/cedulas/` (los genera `extraer-arte.py` con su tercer
+  argumento). Letra: `pdf/fonts/SourceSans3-Regular.woff2` (libre, OFL; la licencia va al lado).
+- 🪤 **`orbit-backend/src/cedula-arte.js` es copia EXACTA de `src/lib/cedulaArte.js`** (el
+  Docker del backend no ve `src/`). Si cambia una posición: editar el del frontend y copiarlo.
+  `tests/cedula-arte.test.mjs` falla si dejan de ser iguales.
+- El segundo puesto de cada hoja no mide exactamente lo mismo que el primero, ni el reverso lo
+  mismo que el frente (hasta 2 mm): así están los archivos y así se respeta.
+- Foto: `imagenes_urls[1]` si es un `.png` (la carita recortada); si no, la original, y la
+  hoja avisa arriba en rojo **«FOTO SIN RECORTAR»**. También avisa «SIN FOTO» y «SIN QR».
+- QR de la mini: enlace **corto** `wa.me/57…`, sin mensaje. 🪤 Con el mensaje «encontré a …»
+  salía tan denso (cuadritos de 0,3 mm en 12 mm) que no se podía imprimir. Solo celulares
+  colombianos válidos; un fijo no genera QR.
+- ⏳ Una hoja lleva dos copias de **la misma** mascota. Los archivos de David traen dos
+  mascotas distintas por hoja: falta la impresión por tanda para no gastar media hoja.
+- Lo que no se sabe se deja **en blanco** (es un impreso): una compra vieja no trae ciudad ni
+  color. La fecha de expedición es el día en que se genera el PDF (hora de Bogotá).
+- ⏳ Probado en local con Chrome (3 hojas de muestra). **Sin imprimir en papel**: falta
+  confirmar medidas con regla y que el espejo case en la impresora de ustedes.
+
+## Dentro de Orbit: pantalla Cédulas y editor de ajustes (30-nov-2026)
+
+David, tras imprimir la prueba («salió bien»): «necesito que desde Orbit pueda hacer ajustes de
+ubicación o si requiero modificar un texto y ya, diseño no; y que pueda llevar el seguimiento
+de pagos y todo bien organizado».
+
+**Ruta interna:** `/#/cedulas` (con S; `/#/cedula` es el formulario público) · menú CLIENTES ›
+Cédulas · ADMIN, COORDINADOR y PRODUCTOR.
+**Archivos:** `src/pages/Cedulas.jsx` · `src/components/cedulas/EditorCedula.jsx` ·
+`src/lib/cedulasOrbit.js` · `orbit-backend/src/cedulas-orbit.js`
+(`GET /cedulas`, `GET /cedulas/:compraId/items/:itemId`, `POST …/ajustes`).
+
+- **Una fila por cédula**, venga de donde venga (formulario, veterinaria, catálogo, oferta
+  posterior, compra a mano): estado, «sin foto» / «foto sin recortar» / «con ajustes», y pago.
+- **Cifras**: por hacer, listas, por cobrar a familias y por cobrar a veterinarias (el dinero se
+  suma por compra, sin las anuladas). **Cartera de veterinarias**: cuánto debe cada una; un
+  clic filtra sus cédulas.
+- 🪤 **Aquí no se cobra de otra manera.** Clic en la fila abre el MISMO detalle de Compras de
+  recordatorios (`ModalDetalle`, ahora exportado): abono, comprobante, entrega. `cedulas-orbit.js`
+  solo lee los pagos.
+- **Editor** (botón «Ajustar»): de UNA cédula se puede mover un dato, la foto o el QR
+  (arrastrando, con flechas del teclado o botones de 0,25 mm), cambiarle el tamaño (2 % por
+  clic) y cambiar lo que dice un texto. Nada más: el arte sigue siendo de Illustrator.
+  - Se guarda en `compra_recordatorio_items.cedula_ajustes` (migr. 229 §5):
+    `{ textos: { campo: 'TEXTO' }, mover: { cara: { clave: { dx, dy, s } } } }` — `dx`/`dy` en %
+    de la tarjeta (positivo = derecha / abajo), `s` = escala. NULL = como la arma Orbit.
+  - `limpiarAjustes` / `arteAjustado` / `valoresAjustados` viven en `cedulaArte.js` (y su copia
+    del backend): la vista previa y el PDF aplican lo mismo. Topes: ±40 %, escala 0,4–2,5, 60 letras.
+  - 🪤 El texto cambiado se imprime **tal cual** (no se pasa a mayúsculas) y **no** cambia la
+    mascota ni el cliente: es solo de esa cédula. Un texto vacío vale («este dato no va»).
+  - 🪤 Si se corrige el número de contacto, el QR apunta al número corregido (`contactoDelQr`).
+  - 🪤 La fecha de expedición es «hoy» cada vez que se genera el PDF, salvo que se escriba a mano.
+  - Cada guardado deja un evento `DATOS_ITEM` en la bitácora de la compra. Compra anulada: solo se mira.
+- ⏳ **No hay** pago en bloque de una veterinaria (un solo pago para todo su pedido): hoy se
+  registra cédula por cédula. Depende de la decisión abierta de cómo paga la veterinaria.
+- ⏳ Los ajustes son por cédula. Si un dato queda corrido en TODAS, se corrige la medida en
+  `cedulaArte.js`, no cédula por cédula.
+- Probado en el navegador con un arnés local (dobles de sesión y backend): lista, cartera,
+  mover, tamaño, arrastrar, texto, guardar y abrir la compra. **No probado contra producción**
+  ni impreso un PDF con ajustes.
+
+## Dónde cae
+
+En `/compras-recordatorios` con `origen` `CEDULA_WEB` o `CEDULA_ALIADO` (rótulo 🪪 y nombre
+de la veterinaria), en la sección de compras del Tablero de Producción, en Finanzas › Compras
+recordatorios y en la entrega con mensajero — todo lo que ya tenía el módulo. La campana avisa
+a COORDINADOR / ADMIN / PRODUCTOR. El botón «🪪 Enlace de cédulas» de esa pantalla copia el
+enlace de familias; la veterinaria entra desde su portal de aliado.
+
+`datos_cliente` de la línea (etiquetas en `cedulas-reglas.js › ET`): Fecha de nacimiento,
+Ciudad de nacimiento, Color, Tamaño de la mini cédula, Número de chip, Adulto responsable,
+Número de contacto, Número adicional.
+
+## Configuración (`config_operativa`, módulo `CEDULAS`)
+
+`activo` · `descuento_aliado_pct` (50) · `valor_envio` (0) · `datos_pago` (vacío = los del
+catálogo). Hoy se cambian por SQL: **no hay pantalla** todavía.
+
+## Trampas
+
+- 🪤 La 229 **renombra** la «Cédula de mascota» de la 168 a «Cédula grande» y le pone $32.000
+  con `precio_publico = NULL`. Si en producción ya tenía precio público, la oferta posterior
+  pasa a mostrar $32.000 menos su descuento.
+- 🪤 `esPedidoDelCliente()` ya incluye los dos orígenes nuevos; el texto del pago sale de
+  `textoPagoDeclarado()` (un pedido de veterinaria NO es «paga después»).
+- 🪤 `aliado_nombre` se lee con `to_jsonb(c)->>'aliado_id'` a propósito: el módulo de compras
+  no se cae si el backend sube antes que la migración.
+- 🪤 El diseño dice «REPUBLICA DE COLOMBIA» y lleva el escudo; el reverso aclara que es de empresa privada. Es el diseño de siempre: no se tocó.
+
+## Pruebas
+
+- `node --test tests/cedulas.test.mjs tests/cedula-arte.test.mjs` — 22 reglas (precios, 50 %, tamaño, mayúsculas, fecha, foto; Nº_ID, fecha impresa, encogido, QR, caras, ajustes a mano).
+- `tests/integracion/cedulas/prueba.mjs` — migración 229 + backend real contra PGlite (42
+  comprobaciones, incluye el tablero, la cartera y los ajustes). Cómo correrla, en su encabezado.
+- Formulario probado en el navegador con backend simulado: familia (escritorio) y veterinaria
+  con dos mascotas (celular). **No probado contra producción** ni la subida real de fotos.
+
+## Despliegue (orden)
+
+1. Migración 229 en el VPS (David, con `!`).
+2. **`orbit-recorte`** (nuevo): copiar la carpeta al VPS y `docker compose up -d --build`. El
+   primer recorte baja el modelo (~170 MB). Si no se despliega, todo funciona igual pero sin
+   recorte (el backend responde 503 y el formulario sigue con la foto original).
+3. Backend por `scp` + build (mirar la cola de renders antes).
+4. `git push` del frontend.
+
+## Pendiente (siguientes fases)
+
+- **Arte real, lo que falta**: sobre y carta; letra y QR;
+  departamento bajo la ciudad.
+- Hoja de impresión **por tanda** (varias mascotas en una hoja), sobres y carta de entrega.
+- Tablero propio con fecha prometida, alertas e indicadores.
+- Copia de la confirmación por WhatsApp (necesita plantilla aprobada por Meta).
+- El agente responde consultas de cédulas con el enlace y hace seguimiento.
+- Decisiones abiertas de David: quién paga en el pedido de la veterinaria y cuándo; valor del envío.

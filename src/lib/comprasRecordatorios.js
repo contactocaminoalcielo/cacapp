@@ -100,7 +100,22 @@ export const esCedula = nombre => /c[eé]dula/i.test(String(nombre || ''))
  * 🪤 Preguntar solo por 'CATALOGO_WEB' deja a las de la oferta sin dirección de
  * entrega ni comprobante a la vista: usar siempre esta función.
  */
-export const esPedidoDelCliente = origen => origen === 'CATALOGO_WEB' || origen === 'OFERTA_POSTERIOR'
+export const esPedidoDelCliente = origen =>
+  origen === 'CATALOGO_WEB' || origen === 'OFERTA_POSTERIOR' || esPedidoDeCedulas(origen)
+
+/**
+ * ¿Vino del formulario de cédulas (migr. 229)? 'CEDULA_WEB' lo llenó la familia;
+ * 'CEDULA_ALIADO' lo llenó una veterinaria con su enlace (precio de aliado, se
+ * entrega en el establecimiento y NO trae pago declarado: se le cobra a ella).
+ */
+export function esPedidoDeCedulas(origen) { return origen === 'CEDULA_WEB' || origen === 'CEDULA_ALIADO' }
+
+/** Lo que quedó dicho del pago al hacer el pedido, en pocas palabras. */
+export function textoPagoDeclarado(modo) {
+  if (modo === 'COMPROBANTE') return 'comprobante por revisar'
+  if (modo === 'ALIADO') return 'se cobra a la veterinaria'
+  return 'paga después'
+}
 
 /** Cómo se rotula una compra según de dónde vino. `conCedula` = alguna línea es una cédula. */
 export function rotuloOrigen(origen, conCedula = false) {
@@ -113,6 +128,26 @@ export function rotuloOrigen(origen, conCedula = false) {
       evento: 'Compra adicional (oferta posterior)',
       ayuda: 'La hizo la familia desde el portal de la oferta posterior al servicio',
       produccion: `COMPRA ADICIONAL – ${que}`,
+    }
+  }
+  if (origen === 'CEDULA_WEB') {
+    return {
+      corto: '🪪 Formulario de cédulas',
+      largo: '🪪 PEDIDO DE CÉDULA · formulario de cédulas',
+      quien: 'La pidió la familia en el formulario de cédulas',
+      evento: 'Pedido del formulario de cédulas',
+      ayuda: 'La familia llenó el formulario de cédulas y confirmó cómo quedaban los datos',
+      produccion: 'CÉDULA · pedido del formulario',
+    }
+  }
+  if (origen === 'CEDULA_ALIADO') {
+    return {
+      corto: '🪪 Cédula de veterinaria',
+      largo: '🪪 PEDIDO DE CÉDULA · veterinaria aliada',
+      quien: 'La pidió la veterinaria en el formulario de cédulas',
+      evento: 'Pedido de cédula de una veterinaria',
+      ayuda: 'La veterinaria llenó el formulario de cédulas con su enlace de aliado',
+      produccion: 'CÉDULA · pedido de veterinaria (se entrega en el establecimiento)',
     }
   }
   if (origen === 'CATALOGO_WEB') {

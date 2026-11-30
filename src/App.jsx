@@ -19,6 +19,7 @@ const PlantaCliente    = lazy(() => import('@/pages/PlantaCliente'))
 const VisitaCliente    = lazy(() => import('@/pages/VisitaCliente'))
 const OpinionCliente   = lazy(() => import('@/pages/OpinionCliente'))
 const CatalogoRecordatorios = lazy(() => import('@/pages/CatalogoRecordatorios'))
+const SolicitudCedula  = lazy(() => import('@/pages/SolicitudCedula'))
 const OfertaCliente    = lazy(() => import('@/pages/OfertaCliente'))
 const SolicitudCliente = lazy(() => import('@/pages/SolicitudCliente'))
 const SolicitudAliado  = lazy(() => import('@/pages/SolicitudAliado'))
@@ -49,6 +50,7 @@ const Eutanasias         = lazy(() => import('@/pages/Eutanasias'))
 const Digitales          = lazy(() => import('@/pages/Digitales'))
 const Ofertas            = lazy(() => import('@/pages/Ofertas'))
 const ComprasRecordatorios = lazy(() => import('@/pages/ComprasRecordatorios'))
+const Cedulas = lazy(() => import('@/pages/Cedulas'))
 const Whatsapp           = lazy(() => import('@/pages/Whatsapp'))
 const AgenteWhatsapp     = lazy(() => import('@/pages/AgenteWhatsapp'))
 const AgentesIA          = lazy(() => import('@/pages/AgentesIA'))
@@ -119,6 +121,8 @@ function AppRoutes({ rol }) {
             {routes.has('/digitales')      && <Route path="/digitales"      element={<Digitales />} />}
             {routes.has('/ofertas')        && <Route path="/ofertas"        element={<Ofertas />} />}
             {routes.has('/compras-recordatorios') && <Route path="/compras-recordatorios" element={<ComprasRecordatorios />} />}
+            {/* /cedulas (con S) es el tablero interno; /cedula es el formulario público. */}
+            {routes.has('/cedulas')        && <Route path="/cedulas"        element={<Cedulas />} />}
             {routes.has('/whatsapp')       && <Route path="/whatsapp"       element={<Whatsapp />} />}
             {/* ── Agentes IA ── */}
             {routes.has('/agentes') && <Route path="/agentes" element={<AgentesIA />} />}
@@ -147,7 +151,7 @@ function AppRoutes({ rol }) {
 // versión nueva de Orbit" se le estaba mostrando a familias en duelo dentro del
 // portal de la planta y del de fotos, con un botón que no significa nada para
 // ellas.
-const RUTAS_PUBLICAS = ['/solicitud', '/aliado', '/fotos', '/planta', '/visita', '/opinion', '/privacidad', '/catalogo', '/oferta']
+const RUTAS_PUBLICAS = ['/solicitud', '/aliado', '/fotos', '/planta', '/visita', '/opinion', '/privacidad', '/catalogo', '/oferta', '/cedula']
 const esRutaPublica = p => RUTAS_PUBLICAS.some(r => p === r || p.startsWith(r + '/'))
 
 /**
@@ -236,6 +240,19 @@ function InnerApp() {
     return (
       <Suspense fallback={<FullScreenLoader />}>
         <CatalogoRecordatorios />
+      </Suspense>
+    )
+  }
+
+  // /cedula         → formulario de cédulas para familias (migr. 229)
+  // /cedula?c=TOKEN → el mismo, para la veterinaria aliada (token de su enlace):
+  //                   precio de aliado y entrega en el establecimiento.
+  //                   Reemplaza los dos Google Forms «Diseña tu cédula».
+  if (location.pathname === '/cedula') {
+    const token = new URLSearchParams(location.search).get('c') || ''
+    return (
+      <Suspense fallback={<FullScreenLoader />}>
+        <SolicitudCedula key={token} token={token} />
       </Suspense>
     )
   }
