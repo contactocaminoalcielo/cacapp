@@ -248,14 +248,14 @@ BEGIN
     SELECT btrim(COALESCE(nombre, '') || ' ' || COALESCE(apellido, '')) INTO v_nombre
       FROM public.personal WHERE id = p_tecnico_id;
     v_fmt := '$ ' || replace(to_char(v_valor, 'FM999G999G999'), ',', '.');
-    INSERT INTO public.novedades_servicio (servicio_id, tipo_novedad, descripcion, valor_ajuste, registrado_por)
+    INSERT INTO public.novedades_servicio (servicio_id, tipo_novedad, descripcion, registrado_por)
     VALUES (
       p_servicio_id, 'NOTA',
       'Ingreso adicional: ' || COALESCE(NULLIF(v_nombre, ''), 'el técnico') || ' recibió ' || v_fmt
         || ' (' || v_metodo || ') por fuera del recibo. Concepto: ' || left(v_concepto, 300)
         || '. NO se aplicó al pago de este servicio: si corresponde, regístralo en Finanzas › Cartera.'
         || ' Entra al cuadre del técnico como ingreso adicional.',
-      NULL, v_actor
+      v_actor
     );
   END IF;
 
@@ -373,12 +373,12 @@ BEGIN
   WHERE id = p_ingreso_id;
 
   IF v_row.servicio_id IS NOT NULL THEN
-    INSERT INTO public.novedades_servicio (servicio_id, tipo_novedad, descripcion, valor_ajuste, registrado_por)
+    INSERT INTO public.novedades_servicio (servicio_id, tipo_novedad, descripcion, registrado_por)
     VALUES (
       v_row.servicio_id, 'NOTA',
       'Ingreso adicional ANULADO: $ ' || replace(to_char(v_row.valor, 'FM999G999G999'), ',', '.')
         || ' (' || v_row.metodo || ') del ' || to_char(v_row.fecha, 'DD/MM/YYYY') || '. Motivo: ' || left(v_motivo, 300),
-      NULL, v_actor
+      v_actor
     );
   END IF;
 
