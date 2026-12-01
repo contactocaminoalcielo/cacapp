@@ -18,6 +18,7 @@ import { crearNotificacion, obtenerNoLeidas, marcarLeida } from '@/lib/notificac
 import { avisarTecnicoAsignado, resultadoAvisoTecnico } from '@/lib/avisoTecnico'
 import { quitarItemServicio, precioSugeridoItem, recategorizacionesPorServicio, calcularEstadoPago, trazaValor, insertarNovedadPago } from '@/lib/servicios'
 import RecatBadges from '@/components/RecatBadges'
+import { textoCambioRango } from '@/lib/recategorizacion'
 import HistorialValor from '@/components/servicio/HistorialValor'
 import { esAliadoVip, VipStar, VipBadge, VIP_ORO } from '@/components/servicio/VipAliado'
 import { recargoPrioridadDesamparado, planComisiona, aplicarRecalculoPorPeso, comisionInconsistente, volumenMesAliado, COLS_CONSISTENCIA_COMISION } from '@/lib/precios'
@@ -4995,9 +4996,11 @@ export default function Kanban() {
                     <button
                       onClick={async () => {
                         const args = [detalle.mascota_id, mascotaParaPlan.peso_kg, mascotaParaPlan.especie_id]
+                        // Por dónde y quién: van a la novedad y al aviso de coordinación (migr. 241).
+                        const opcionesRecat = { origen: 'KANBAN', registradoPor: personalData?.id || null }
                         let previa = []
                         try {
-                          previa = await aplicarRecalculoPorPeso(...args, 'peso', { dryRun: true })
+                          previa = await aplicarRecalculoPorPeso(...args, 'peso', { dryRun: true, ...opcionesRecat })
                         } catch (e) {
                           await showAlert(parsearErrorDB(e), { title: 'No se pudo calcular' }); return
                         }
@@ -5009,6 +5012,7 @@ export default function Kanban() {
                         // activo se listan todos, para que nadie acepte a ciegas.
                         const lineas = previa.map(c => [
                           previa.length > 1 ? `${c.planNombre}:` : null,
+                          textoCambioRango(c) ? `Rango: ${textoCambioRango(c)}` : null,
                           Math.abs((c.valorDespues ?? 0) - (c.valorAntes ?? 0)) > 0.5
                             ? `Valor: ${fmt(c.valorAntes)} → ${fmt(c.valorDespues)}` : null,
                           c.comisionDespues != null
@@ -5022,7 +5026,7 @@ export default function Kanban() {
                         if (!ok) return
 
                         try {
-                          await aplicarRecalculoPorPeso(...args, 'peso')
+                          await aplicarRecalculoPorPeso(...args, 'peso', opcionesRecat)
                         } catch (e) {
                           await showAlert(parsearErrorDB(e), { title: 'Error' }); return
                         }

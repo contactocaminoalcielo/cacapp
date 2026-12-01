@@ -19,6 +19,7 @@ import { aplicarRecalculoPorPeso, comisionInconsistente, COLS_CONSISTENCIA_COMIS
 import { edadALaFecha } from '@/lib/afiliaciones'
 import { quitarItemServicio, precioSugeridoItem, recategorizacionesPorServicio, trazaValor } from '@/lib/servicios'
 import RecatBadges from '@/components/RecatBadges'
+import { textoCambioRango } from '@/lib/recategorizacion'
 import TabAutorizaciones from '@/components/gestion/TabAutorizaciones'
 import { Plus, Search, Trash2, ArrowUpCircle, ArrowDownCircle, History, Upload, Download, CheckCircle2, XCircle, AlertTriangle, FileDown } from 'lucide-react'
 import { ESTADO_COLOR, ESTADO_LABEL, FECHA_CORTE } from '@/lib/constants'
@@ -527,6 +528,8 @@ function TabClientes({ isAdmin }) {
 // --- MASCOTAS TAB ---
 function TabMascotas({ isAdmin, canEdit }) {
   const { confirm, alert: showAlert } = useConfirm()
+  // Autor de la recategorización (la novedad quedaba sin quién).
+  const { personalData } = useAuth()
   const [data, setData] = useState([])
   const [especies, setEspecies] = useState([])
   const [loading, setLoading] = useState(true)
@@ -605,7 +608,7 @@ function TabMascotas({ isAdmin, canEdit }) {
     const especiePrevia = parseInt(selected?.especie_id) || 0
     const cambioEspecie = !!especieId && especieId !== especiePrevia
     if (selected?.id_mascota && (Math.abs(pesoNuevo - pesoPrevio) > 0.01 || cambioEspecie)) {
-      await ofrecerRecalcularPrecio(selected.id_mascota, pesoPrevio, pesoNuevo, especieId, cambioEspecie ? 'especie' : 'peso')
+      await ofrecerRecalcularPrecio(selected.id_mascota, pesoPrevio, pesoNuevo, especieId, cambioEspecie ? 'especie' : 'peso', especiePrevia)
     }
 
     await cargar(); setSelected(null)
@@ -614,11 +617,14 @@ function TabMascotas({ isAdmin, canEdit }) {
   // Al cambiar el peso o la especie, el precio (y la comisión) de los servicios
   // activos se recalcula y actualiza AUTOMÁTICAMENTE si entró a otro rango. Solo
   // se informa del cambio aplicado (no se pregunta). Lógica en lib/precios.js.
-  async function ofrecerRecalcularPrecio(mascotaId, pesoPrevio, pesoNuevo, especieId, motivo = 'peso') {
+  async function ofrecerRecalcularPrecio(mascotaId, pesoPrevio, pesoNuevo, especieId, motivo = 'peso', especiePrevia = null) {
     const porEspecie = motivo === 'especie'
     let cambios
     try {
-      cambios = await aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieId, motivo)
+      cambios = await aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieId, motivo, {
+        pesoAnterior: pesoPrevio || null, especieAnterior: especiePrevia || null,
+        origen: 'GESTION', registradoPor: personalData?.id || null,
+      })
     } catch (e) {
       // Los datos ya quedaron guardados; si el recálculo falla debe verse, no morir en silencio
       await showAlert(`La mascota se guardó, pero no se pudo recalcular el precio del servicio: ${e.message}`, { title: 'Recálculo de precio falló', variant: 'warning' })
@@ -628,6 +634,9 @@ function TabMascotas({ isAdmin, canEdit }) {
 
     const detalleCambios = cambios.map(c => {
       const lineas = [`${c.planNombre}: ${fmt(c.valorAntes)} → ${fmt(c.valorDespues)}`]
+      // De qué rango a qué rango (REPORTE ORBIT 1-dic): es lo que hay que validar.
+      const rango = textoCambioRango(c)
+      if (rango) lineas.push(`Rango: ${rango}`)
       if (c.comisionDespues != null) lineas.push(`Comisión aliado: ${fmt(c.comisionAntes)} → ${fmt(c.comisionDespues)}`)
       return lineas.join('\n')
     }).join('\n\n')

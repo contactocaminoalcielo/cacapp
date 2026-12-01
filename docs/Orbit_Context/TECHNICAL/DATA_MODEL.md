@@ -353,6 +353,13 @@ le responde. Ver BUSINESS_RULES RN089–RN090.
   `servicio_recordatorio_id` (FK → `servicio_recordatorios.id`, `ON DELETE SET NULL`) cuando el
   pago es de un adicional. Lo abonado a un ítem = suma de `valor_ajuste` de sus `PAGO_RECIBIDO`
   (`conceptosPagoServicio` en `src/lib/servicios.js`). Ver BUSINESS_RULES RN091–RN093
+- Recategorización visible (**migración 241**): `recategorizacion` jsonb (solo `RECATEGORIZACION_PESO`
+  que movió el precio: `rango_antes`/`rango_despues` como `planes_precios.rango_nombre`,
+  `peso_antes_kg`/`peso_despues_kg`, `valor_plan_antes`/`valor_plan_despues`, `motivo`, `origen`
+  GESTION|KANBAN|TECNICO) y validación `revisado_por` (FK → `personal.id`) / `revisado_en`.
+  Trigger `trg_avisar_recategorizacion` → `notificaciones` tipo `RECATEGORIZACION_PESO` a
+  ADMIN/COORDINADOR; RPC `validar_recategorizacion(p_novedad_id text, p_servicio_id uuid)`.
+  Lectura en `src/lib/recategorizacion.js`
 
 ## Relaciones críticas
 - `servicios → mascotas` vía `mascota_id` → para llegar a cliente: `mascotas(nombre, clientes(nombre, apellido))`

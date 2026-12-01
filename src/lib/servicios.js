@@ -1,6 +1,7 @@
 // src/lib/servicios.js — helpers de edición de servicios (quitar ítems / ajustes de cobro)
 import { db, dbIn } from '@/lib/supabase'
 import { fmt } from '@/lib/utils'
+import { esRecatSoloComision, infoRecategorizacion } from '@/lib/recategorizacion'
 
 // ── Trazabilidad del VALOR del servicio (migración 089) ────────────────────
 // El valor se mueve desde varios lados y antes cada uno dejaba —cuando dejaba—
@@ -98,8 +99,8 @@ export async function insertarNovedadPago(fila, columnas) {
 export async function trazaValorServicio(servicioId) {
   if (!servicioId) return []
   try {
-    const { data, error } = await db.from('novedades_servicio')
-      .select('id, descripcion, motivo_valor, valor_antes, valor_despues, created_at, personal:registrado_por(nombre, apellido)')
+    const consulta = cols => db.from('novedades_servicio')
+      .select(cols)
       .eq('servicio_id', servicioId)
       .not('valor_antes', 'is', null)
       // Desempate por id OBLIGATORIO: dos novedades pueden compartir created_at
@@ -109,50 +110,59 @@ export async function trazaValorServicio(servicioId) {
       // existen. Es el mismo orden con el que se armó el backfill.
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })
+    const BASE = 'id, tipo_novedad, descripcion, motivo_valor, valor_antes, valor_despues, created_at, personal:registrado_por(nombre, apellido)'
+    // Rango antes/después y validación de la recategorización (migr. 241). Si la
+    // 241 aún no está aplicada se reintenta sin esas columnas: la cadena de
+    // valor no puede desaparecer por una columna nueva.
+    let { data, error } = await consulta(`${BASE}, recategorizacion, revisado_en, revisor:revisado_por(nombre, apellido)`)
+    if (error) ({ data, error } = await consulta(BASE))
     if (error) throw error
     return data || []
   } catch { return [] }
 }
 
-/**
- * ¿Esta novedad de recategorización solo movió la COMISIÓN, sin tocar el precio?
- *
- * Su texto trae "comisión X → Y" y ninguna línea de valor. Importa porque decir
- * "recategorizado por peso" cuando el precio no se movió mandó a investigar a un
- * gato de 6,16 kg, cuya tarifa FELINO es plana desde 1 kg y por lo tanto nunca
- * pudo cambiar con el peso (ORION, ago-2026).
- *
- * El criterio es por TEXTO a propósito: así también acierta con las novedades ya
- * guardadas, que se escribieron todas con el mismo encabezado engañoso.
- *
- * Vive aquí para que Gestión/Kanban (vía `recategorizacionesPorServicio`) y el
- * modal de Finanzas usen exactamente la misma regla — tener dos copias de una
- * cuenta que se desvían es justo lo que causó este bug.
- */
-export function esRecatSoloComision(descripcion) {
-  const d = descripcion || ''
-  return /comisi/i.test(d) && !/valor/i.test(d)
-}
+// `esRecatSoloComision` vive en lib/recategorizacion.js (módulo puro, con
+// pruebas); se reexporta aquí para que Gestión/Kanban y el modal de Finanzas
+// sigan usando exactamente la misma regla — tener dos copias de una cuenta que
+// se desvían es justo lo que causó el bug de ORION.
+export { esRecatSoloComision }
 
 // Detecta qué servicios fueron RECATEGORIZADOS (cambio de plan o recálculo de
 // precio por peso), leyendo novedades_servicio. Para mostrar una etiqueta de
 // alerta en la mascota. Devuelve { [servicioId]: { plan, peso, detallePlan,
-// detallePeso } }. Best-effort: ante error devuelve {} (no rompe la vista).
+// detallePeso, soloComision, info, porValidar, novedadId } }. Best-effort: ante
+// error devuelve {} (no rompe la vista).
 //   · plan → hay novedad CAMBIO_PLAN. Detalle = la nota "Plan cambiado: X → Y".
 //   · peso → hay novedad RECATEGORIZACION_PESO (migración 075; solo la escriben
 //     los recálculos NUEVOS — los históricos por peso no dejaron rastro).
+//   · info → rango/peso/valor antes y después de la recategorización de PRECIO
+//     más reciente (lib/recategorizacion.js; el rango solo desde la migr. 241).
+//   · porValidar → hay alguna recategorización de precio con el detalle de la
+//     241 que nadie de coordinación ha validado todavía.
+const COLS_RECAT_BASE = 'id, servicio_id, tipo_novedad, descripcion, created_at, valor_antes, valor_despues'
+const COLS_RECAT_241  = `${COLS_RECAT_BASE}, recategorizacion, revisado_en`
+
 export async function recategorizacionesPorServicio(servicioIds) {
   const ids = [...new Set((servicioIds || []).filter(Boolean))]
   if (!ids.length) return {}
   try {
+    const marcadores = cols => dbIn('novedades_servicio', cols, 'servicio_id', ids,
+      q => q.in('tipo_novedad', ['CAMBIO_PLAN', 'RECATEGORIZACION_PESO'])
+        .order('created_at', { ascending: false }).order('id', { ascending: false }))
+    // 🪤 Si el frontend llega antes que la 241, pedir sus columnas revienta la
+    // consulta entera y TODAS las etiquetas desaparecerían. Se reintenta con las
+    // de siempre: la etiqueta vuelve a ser la de antes, sin rango.
+    const markersP = marcadores(COLS_RECAT_241).catch(() => marcadores(COLS_RECAT_BASE))
     const [markers, planNotas] = await Promise.all([
-      dbIn('novedades_servicio', 'servicio_id, tipo_novedad, descripcion, created_at', 'servicio_id', ids,
-        q => q.in('tipo_novedad', ['CAMBIO_PLAN', 'RECATEGORIZACION_PESO']).order('created_at', { ascending: false })),
+      markersP,
       dbIn('novedades_servicio', 'servicio_id, descripcion, created_at', 'servicio_id', ids,
         q => q.eq('tipo_novedad', 'NOTA').ilike('descripcion', 'Plan cambiado:%').order('created_at', { ascending: false })),
     ])
     const out = {}
-    const rec = id => out[id] || (out[id] = { plan: false, peso: false, detallePlan: null, detallePeso: null, soloComision: false })
+    const rec = id => out[id] || (out[id] = {
+      plan: false, peso: false, detallePlan: null, detallePeso: null, soloComision: false,
+      info: null, porValidar: false, novedadId: null,
+    })
     for (const r of markers) {
       const e = rec(r.servicio_id)
       if (r.tipo_novedad === 'CAMBIO_PLAN') e.plan = true
@@ -167,6 +177,16 @@ export async function recategorizacionesPorServicio(servicioIds) {
           // fuerte y no puede quedar tapada por una recalculación de comisión
           // posterior.
           e.soloComision = false
+        }
+        if (!soloCom) {
+          // La más reciente que movió el PRECIO es la que da el rango de la
+          // etiqueta (una de solo comisión no cambia de rango).
+          if (!e.info) {
+            e.info = infoRecategorizacion(r)
+            e.novedadId = r.id
+            if (r.descripcion) e.detallePeso = r.descripcion
+          }
+          if (r.recategorizacion && !r.revisado_en) e.porValidar = true
         }
       }
     }

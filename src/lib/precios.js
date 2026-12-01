@@ -1,7 +1,8 @@
 import { db } from '@/lib/supabase'
 import { fmt } from '@/lib/utils'
 import { calcularEstadoPago, trazaValor } from '@/lib/servicios'
-import { precioAngelRespaldo } from '@/lib/rangosPeso'
+import { precioAngelRespaldo, rangoPorPeso } from '@/lib/rangosPeso'
+import { rangoPorPrecio, armarRecategorizacion, textoCambioRango } from '@/lib/recategorizacion'
 
 /**
  * Planes que NUNCA generan comisión de aliado.
@@ -73,7 +74,9 @@ let promesaRangos = null
 function cargarRangosPeso() {
   if (!promesaRangos) {
     promesaRangos = db.from('planes_precios')
-      .select('plan_id, rango_nombre, peso_min_gr, peso_max_gr')
+      // `precio` lo usa la recategorización para saber en qué rango se COBRÓ el
+      // servicio (rangoPorPrecio); el comparador lo ignora.
+      .select('plan_id, rango_nombre, peso_min_gr, peso_max_gr, precio')
       .then(({ data, error }) => {
         if (error || !data) { promesaRangos = null; return null }
         return data
@@ -118,6 +121,37 @@ export async function comparadorDeRangos() {
     const banda = delPlan.find(f =>
       f.rango_nombre !== 'FELINO' && f.peso_min_gr <= pesoG && f.peso_max_gr >= pesoG)
     return banda ? banda.rango_nombre : null
+  }
+}
+
+/**
+ * Rango de TARIFA (nombre de `planes_precios.rango_nombre`) para describir una
+ * recategorización: «1-10KG → 11-20KG». Solo describe, no cobra: el precio lo
+ * sigue poniendo `calcularPrecioPara`.
+ *
+ * Primero pregunta al comparador (bandas del propio plan, mismo orden de
+ * decisión que el cobro). Si el plan no tiene filas propias —los SIN_REC, que
+ * cobran el 80 % de su plan base, o el respaldo del Ángel— cae a las bandas
+ * generales de `rangosPeso.js`, que son las mismas para todos los planes. El
+ * DESAMPARADO no tiene bandas (fórmula por kilo): ahí devuelve null y solo se
+ * muestran los kilos. Nunca lanza: describir no puede tumbar un recálculo.
+ */
+async function resolvedorRangoTarifa() {
+  try {
+    const [rango, tarifas] = await Promise.all([comparadorDeRangos(), cargarTarifasEspecie()])
+    return (planId, codigoPlan, pesoKg, especieIdRaw) => {
+      if (codigoPlan === 'DESAMPARADO') return null
+      if (!(parseFloat(pesoKg) > 0)) return null
+      const delPlan = rango(planId, pesoKg, especieIdRaw)
+      if (delPlan) return delPlan
+      const especieId = parseInt(especieIdRaw) || 0
+      const usaFelino = tarifas
+        ? tarifas.get(String(especieId)) === 'FELINO'
+        : (especieId === 2 || especieId === 3)
+      return rangoPorPeso(pesoKg, usaFelino)
+    }
+  } catch (_) {
+    return () => null
   }
 }
 
@@ -266,9 +300,24 @@ export async function calcularPrecioPara(planes, planId, pesoKgRaw, especieIdRaw
  * precio igual que cambiarle el peso (`motivo` solo cambia el texto de la
  * novedad que queda en la ficha).
  *
- * @returns {Promise<Array<{servicioId, planNombre, valorAntes, valorDespues, comisionAntes, comisionDespues}>>}
+ * Recategorización visible (REPORTE ORBIT 1-dic-2026): cada cambio devuelve y
+ * deja escrito en la novedad el RANGO anterior y el nuevo («1-10 kg → 11-20
+ * kg»), los kilos y el valor del plan antes/después (columna
+ * `recategorizacion`, migr. 241). Con eso la DB avisa a coordinación por la
+ * campana (trigger de la 241) sin importar desde dónde se llamó.
+ *   · `pesoAnterior` / `especieAnterior`: lo que tenía la ficha antes de
+ *     editarla. Gestión y la app del técnico lo saben; el botón del Kanban no
+ *     (recalcula con el peso que ya está guardado).
+ *   · `origen`: GESTION | KANBAN | TECNICO, para saber por dónde se hizo.
+ *   · `registradoPor`: personal.id de quien lo hizo (antes la novedad quedaba
+ *     sin autor y el historial de valor no decía quién).
+ *
+ * @returns {Promise<Array<{servicioId, planNombre, valorAntes, valorDespues, comisionAntes, comisionDespues,
+ *           rangoAntes, rangoDespues, valorPlanAntes, valorPlanDespues}>>}
  */
-export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw, motivo = 'peso', { dryRun = false } = {}) {
+export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw, motivo = 'peso', {
+  dryRun = false, pesoAnterior = null, especieAnterior = null, origen = null, registradoPor = null,
+} = {}) {
   const especieId = parseInt(especieIdRaw) || 0
   const [{ data: svcsActivos }, { data: planesData }] = await Promise.all([
     db.from('servicios')
@@ -307,6 +356,13 @@ export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw
     .select('servicio_id')
     .in('servicio_id', svcsActivos.map(s => s.id))
   const conRecibo = new Set((recibos || []).map(r => r.servicio_id))
+
+  // Para DESCRIBIR el cambio de rango (no para cobrarlo). Se cargan una vez por
+  // llamada; ambos catálogos están en caché de sesión.
+  const [rangoTarifa, filasPrecios] = await Promise.all([
+    resolvedorRangoTarifa(),
+    cargarRangosPeso().catch(() => null),
+  ])
 
   const cambios = []
   for (const svc of svcsActivos) {
@@ -381,6 +437,26 @@ export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw
 
     const planNombre = planesData.find(p => String(p.id) === String(svc.plan_id))?.nombre || 'Plan'
 
+    // ── De qué rango a qué rango (solo si el PRECIO se movió) ──
+    // El anterior sale primero del precio COBRADO (`valor_plan` → la banda de su
+    // plan con ese precio): es la categoría en la que de verdad estaba el
+    // servicio, aunque la ficha ya tuviera otro peso. Si el precio no identifica
+    // una sola banda (valor corrupto, plan sin filas propias), se usa el peso
+    // anterior de la ficha. Si tampoco se sabe, queda vacío — no se inventa.
+    let rangoAntes = null, rangoDespues = null
+    if (cambioPrecio) {
+      rangoDespues = rangoTarifa(svc.plan_id, codigoPlanSvc, pesoNuevo, especieId)
+      rangoAntes   = rangoPorPrecio(filasPrecios, svc.plan_id, baseVieja)
+        || (Number(pesoAnterior) > 0
+          ? rangoTarifa(svc.plan_id, codigoPlanSvc, pesoAnterior, especieAnterior ?? especieId)
+          : null)
+    }
+    const detalleRango = {
+      rangoAntes, rangoDespues,
+      valorPlanAntes:   cambioPrecio ? baseVieja : null,
+      valorPlanDespues: cambioPrecio ? nuevoPrecioBase : null,
+    }
+
     // Vista previa: se calcula todo igual pero no se escribe ni se deja novedad.
     if (dryRun) {
       cambios.push({
@@ -390,6 +466,7 @@ export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw
         valorDespues:    nuevoValorTotal,
         comisionAntes:   svc.comision_aliado,
         comisionDespues: cambioComision ? nuevaComision : null,
+        ...detalleRango,
       })
       continue
     }
@@ -408,6 +485,13 @@ export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw
     // si falla, el precio ya quedó aplicado. (migración 075: tipo permitido.)
     try {
       const partes = []
+      // Rango y kilos primero: es lo que coordinación tiene que validar. (Ojo:
+      // ninguna de estas dos partes puede decir "valor" ni "comisi…", o
+      // esRecatSoloComision clasificaría mal la novedad.)
+      const txtRango = cambioPrecio ? textoCambioRango({ rangoAntes, rangoDespues }) : null
+      if (txtRango) partes.push(`rango ${txtRango}`)
+      if (cambioPrecio && Number(pesoAnterior) > 0 && Math.abs(Number(pesoAnterior) - Number(pesoNuevo)) > 0.001)
+        partes.push(`peso ${pesoAnterior} → ${pesoNuevo} kg`)
       if (cambioPrecio) partes.push(`valor ${fmt(svc.valor_total || 0)} → ${fmt(nuevoValorTotal)}`)
       if (cambioComision) partes.push(`comisión ${fmt(svc.comision_aliado || 0)} → ${fmt(nuevaComision)}`)
       // El texto tiene que decir lo que DE VERDAD se movió. Cuando solo cambia la
@@ -419,17 +503,36 @@ export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw
         : motivo === 'especie'
           ? `🐾 Precio recategorizado por cambio de especie`
           : `⚖️ Precio recategorizado por nuevo peso`
-      await db.from('novedades_servicio').insert({
+      const fila = {
         servicio_id:  svc.id,
         tipo_novedad: 'RECATEGORIZACION_PESO',
         descripcion:  `${causa} (${planNombre}, ${pesoNuevo} kg): ${partes.join(' · ')}.`
                       + (comisionCongelada ? ' La comisión del aliado NO se tocó: el recibo ya estaba emitido.' : ''),
+        registrado_por: registradoPor || null,
         // Traza del valor como NÚMERO (migración 089), para poder mostrar la
         // cadena "antes valía X → ahora Y" en la parte de pago sin leer texto.
         // El motivo sigue al cambio real: marcar como PESO algo que solo movió la
         // comisión desdibuja el historial de la caja de pago.
         ...trazaValor(svc.valor_total, nuevoValorTotal, cambioPrecio ? 'PESO' : 'COMISION'),
-      })
+      }
+      // Detalle estructurado (migr. 241). Solo cuando se movió el precio: una
+      // recalculación de solo comisión no es una recategorización y la DB no
+      // avisa de ella.
+      if (cambioPrecio) {
+        fila.recategorizacion = armarRecategorizacion({
+          pesoAntes: pesoAnterior, pesoDespues: pesoNuevo, rangoAntes, rangoDespues,
+          valorPlanAntes: baseVieja, valorPlanDespues: nuevoPrecioBase, motivo, origen,
+        })
+      }
+      const { error: errNov } = await db.from('novedades_servicio').insert(fila)
+      // 🪤 Frontend antes que la 241: PostgREST rechaza la columna nueva
+      // (PGRST204 / 42703) y la recategorización se quedaría SIN novedad —sin
+      // etiqueta y sin rastro—. Se reintenta sin ella: el rango igual va en el
+      // texto. Mismo patrón que insertarNovedadPago.
+      if (errNov && ['PGRST204', '42703'].includes(errNov.code) && fila.recategorizacion) {
+        const { recategorizacion, ...sinDetalle } = fila
+        await db.from('novedades_servicio').insert(sinDetalle)
+      }
     } catch (_) { /* best-effort */ }
 
     cambios.push({
@@ -439,6 +542,7 @@ export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw
       valorDespues:    nuevoValorTotal,
       comisionAntes:   svc.comision_aliado,
       comisionDespues: cambioComision ? nuevaComision : null,
+      ...detalleRango,
     })
   }
   return cambios

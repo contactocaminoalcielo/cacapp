@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import { db } from '@/lib/supabase'
+import { useAuth } from '@/contexts/AuthContext'
 import { fmt, fmtDateTime } from '@/lib/utils'
 import { trazaValorServicio, MOTIVO_VALOR_LABEL } from '@/lib/servicios'
+import { infoRecategorizacion, textoCambioRango, textoCambioPeso, ORIGEN_RECAT_LABEL } from '@/lib/recategorizacion'
 
 const ICONO = {
   PESO:         '⚖️',
@@ -49,6 +52,71 @@ function Salto({ de, a, desde, hasta }) {
 }
 
 /**
+ * Detalle de una RECATEGORIZACIÓN dentro de la cadena (REPORTE ORBIT 1-dic):
+ * de qué rango a qué rango, los kilos, el valor del plan, por dónde se hizo y
+ * si coordinación ya la validó. La validación va por la RPC de la migr. 241
+ * (solo ADMIN/COORDINADOR) y de paso apaga el aviso de la campana de todos.
+ *
+ * Las recategorizaciones anteriores a la 241 no traen el rango anterior: se
+ * muestra lo que haya y no se ofrece validarlas (no se pidió validarlas
+ * entonces y no hay con qué compararlas).
+ */
+function DetalleRecat({ paso, servicioId, puedeValidar, onValidada }) {
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError]         = useState(null)
+  const info  = infoRecategorizacion(paso)
+  if (!info || info.soloComision) return null
+  const rango = textoCambioRango(info)
+  const peso  = textoCambioPeso(info)
+  const plan  = info.valorPlanAntes != null && info.valorPlanDespues != null
+    ? `${fmt(info.valorPlanAntes)} → ${fmt(info.valorPlanDespues)}` : null
+
+  async function validar() {
+    setGuardando(true); setError(null)
+    const { data, error: e } = await db.rpc('validar_recategorizacion', {
+      p_novedad_id: String(paso.id), p_servicio_id: servicioId,
+    })
+    setGuardando(false)
+    if (e) { setError(e.message || 'No se pudo validar'); return }
+    onValidada?.(paso.id, data || {})
+  }
+
+  return (
+    <div className="mt-1 rounded-lg px-2 py-1.5 text-[10px] leading-snug"
+      style={{ background: '#ECFEFF', border: '1px solid #A5F3FC', color: '#155E75' }}>
+      {rango && <div><b>Rango:</b> {rango}</div>}
+      {peso && <div><b>Peso:</b> {peso}</div>}
+      {plan && <div><b>Valor del plan:</b> {plan}</div>}
+      {info.origen && ORIGEN_RECAT_LABEL[info.origen] && (
+        <div className="text-[#0E7490]">Desde {ORIGEN_RECAT_LABEL[info.origen]}</div>
+      )}
+      {info.estructurado && (
+        info.revisadoEn ? (
+          <div className="mt-1 font-semibold text-[#15803D]">
+            ✓ Validada{info.revisor ? ` por ${info.revisor}` : ''} · {fmtDateTime(info.revisadoEn)}
+          </div>
+        ) : (
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <span className="font-bold px-1.5 py-0.5 rounded-full"
+              style={{ background: '#FEF3C7', color: '#92400E', border: '1px solid #FCD34D' }}>
+              Por validar
+            </span>
+            {puedeValidar && (
+              <button type="button" onClick={validar} disabled={guardando}
+                className="font-bold px-2 py-0.5 rounded-md text-white disabled:opacity-60 transition-opacity"
+                style={{ background: '#0E7490' }}>
+                {guardando ? 'Validando…' : '✓ Validar recategorización'}
+              </button>
+            )}
+            {error && <span className="text-[#B91C1C]">{error}</span>}
+          </div>
+        )
+      )}
+    </div>
+  )
+}
+
+/**
  * Cadena de cambios del valor a cobrar de un servicio: de cuánto partió, qué lo
  * movió y en cuánto quedó. Va en la parte de pago porque es ahí donde alguien
  * pregunta "¿por qué cobra esto?" — antes había que abrir la línea de tiempo
@@ -60,6 +128,18 @@ function Salto({ de, a, desde, hasta }) {
  */
 export default function HistorialValor({ servicioId, valorTotal, className = '' }) {
   const [pasos, setPasos] = useState(null)   // null = cargando
+  const { personalData } = useAuth() || {}
+  // Validar una recategorización es de coordinación (la RPC lo vuelve a exigir).
+  const puedeValidar = ['ADMIN', 'COORDINADOR'].includes(personalData?.rol)
+
+  function marcarValidada(id, r) {
+    const [nombre, ...resto] = String(r.quien || '').split(' ')
+    setPasos(prev => (prev || []).map(p => p.id !== id ? p : {
+      ...p,
+      revisado_en: r.revisado_en || new Date().toISOString(),
+      revisor: r.quien ? { nombre, apellido: resto.join(' ') } : p.revisor,
+    }))
+  }
 
   useEffect(() => {
     let vivo = true
@@ -142,6 +222,10 @@ export default function HistorialValor({ servicioId, valorTotal, className = '' 
             </div>
             {p.descripcion && (
               <div className="text-[10px] text-gray-500 mt-0.5 leading-snug">{p.descripcion}</div>
+            )}
+            {p.tipo_novedad === 'RECATEGORIZACION_PESO' && (
+              <DetalleRecat paso={p} servicioId={servicioId}
+                puedeValidar={puedeValidar} onValidada={marcarValidada} />
             )}
           </div>
         )

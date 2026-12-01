@@ -49,6 +49,7 @@ const TIPO_ICON = {
   EVIDENCIAS_POR_REVISAR: '📸',
   PLANTAS_PENDIENTES:    '🌱',
   VENTA_POSTERIOR:       '🛍️',
+  RECATEGORIZACION_PESO: '⚖️',   // trigger de la migr. 241: cada recategorización por peso/especie
 }
 
 /**

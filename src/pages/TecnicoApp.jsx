@@ -3112,7 +3112,11 @@ export default function TecnicoApp() {
       // automáticamente (en silencio: el técnico no gestiona precios). Centralizado
       // en lib/precios.js para que el valor siga al peso oficial.
       if (Math.abs(pesoNum - pesoPrevio) > 0.01) {
-        try { await aplicarRecalculoPorPeso(svc.mascotas.id_mascota, pesoNum, svc.mascotas?.especie_id) } catch (_) {}
+        try {
+          await aplicarRecalculoPorPeso(svc.mascotas.id_mascota, pesoNum, svc.mascotas?.especie_id, 'peso', {
+            pesoAnterior: pesoPrevio || null, origen: 'TECNICO', registradoPor: tecnico?.id || null,
+          })
+        } catch (_) {}
       }
     }
     await cargar()
