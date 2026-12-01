@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { orbitApi } from '@/lib/orbitApi'
 import { useConfirm } from '@/contexts/ConfirmContext'
 import { petEmoji } from '@/lib/utils'
-import { CheckCircle2, Camera, ChevronDown, ChevronUp, RotateCcw } from 'lucide-react'
+import { descargarImagen, nombreArchivoImagen } from '@/lib/descargarImagen'
+import { NOMBRE_ARCHIVO_COFRE } from '@/lib/fotoCofreRestos'
+import { CheckCircle2, Camera, ChevronDown, ChevronUp, RotateCcw, Download } from 'lucide-react'
 
 // FOTO – CENIZARIO RESTOS CÁLCICOS (migración 205) en el tablero
 // Producción–Diseño. Va APARTE de las líneas de recordatorio (David
@@ -44,23 +46,33 @@ export default function CenizariosRestos({ recargarCada = 0 }) {
   }
 
   const pendientes = (filas || []).filter(f => !f.restos_cenizario_listo_en)
-  if (!pendientes.length && !verListos) return null
+  // Antes: sin pendientes la tarjeta desaparecía y con ella el botón «Ver
+  // también los listos» — la foto de un cofre ya hecho quedaba inalcanzable
+  // aquí aunque el servicio siguiera activo. Ahora solo se oculta si no hay
+  // ninguna fila.
+  if (!filas?.length) return null
   const sinFoto = pendientes.filter(f => !f.restos_foto_url).length
   const visibles = verListos ? filas : pendientes
+  // Con todo listo la tarjeta queda plegada (no estorba) y se despliega para
+  // ver los listos y sus fotos.
+  const desplegado = pendientes.length ? abierto : verListos
+  const alternar = () => pendientes.length ? setAbierto(v => !v) : setVerListos(v => !v)
 
   return (
     <div className="mb-6 rounded-2xl border overflow-hidden" style={{ borderColor: AMBAR.border, background: AMBAR.bg }}>
-      <button type="button" onClick={() => setAbierto(v => !v)}
+      <button type="button" onClick={alternar}
         className="w-full flex items-center gap-2 px-4 py-3 text-left">
         <span className="text-[13px] font-bold" style={{ color: AMBAR.text }}>
           ⚠️ FOTO – CENIZARIO RESTOS CÁLCICOS
         </span>
         <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white" style={{ color: AMBAR.text }}>
-          {pendientes.length} por hacer{sinFoto ? ` · ${sinFoto} sin foto` : ''}
+          {pendientes.length
+            ? `${pendientes.length} por hacer${sinFoto ? ` · ${sinFoto} sin foto` : ''}`
+            : `Todos listos (${filas.length})`}
         </span>
-        <span className="ml-auto" style={{ color: AMBAR.text }}>{abierto ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</span>
+        <span className="ml-auto" style={{ color: AMBAR.text }}>{desplegado ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</span>
       </button>
-      {abierto && (
+      {desplegado && (
         <div className="px-4 pb-4">
           <p className="text-[11px] mb-3" style={{ color: AMBAR.text }}>
             Cenizarios personalizados para entregar los restos cálcicos con la planta. No cambian el estado del servicio.
@@ -71,11 +83,20 @@ export default function CenizariosRestos({ recargarCada = 0 }) {
               return (
                 <div key={f.id} className="flex gap-3 rounded-xl bg-white border p-3" style={{ borderColor: listo ? '#A7F3D0' : AMBAR.border }}>
                   {f.restos_foto_url ? (
-                    <a href={f.restos_foto_url} target="_blank" rel="noreferrer" title="Abrir la foto en grande"
-                      className="shrink-0">
-                      <img src={f.restos_foto_url} alt={`Foto de ${f.mascota} para el cenizario`}
-                        className="w-16 h-16 rounded-lg object-cover border border-gray-200" loading="lazy" />
-                    </a>
+                    <div className="shrink-0 flex flex-col items-center gap-1">
+                      <a href={f.restos_foto_url} target="_blank" rel="noreferrer" title="Abrir la foto en grande">
+                        <img src={f.restos_foto_url} alt={`Foto de ${f.mascota} para el cenizario`}
+                          className="w-16 h-16 rounded-lg object-cover border border-gray-200" loading="lazy" />
+                      </a>
+                      {/* Descargable como las demás fotos (REPORTE ORBIT 2026-12-01) */}
+                      <button type="button" title="Descargar la foto del cofre"
+                        onClick={() => descargarImagen(f.restos_foto_url,
+                          nombreArchivoImagen(f.mascota, NOMBRE_ARCHIVO_COFRE, 0, 1, f.restos_foto_url))}
+                        className="inline-flex items-center gap-0.5 text-[10px] font-semibold hover:underline"
+                        style={{ color: AMBAR.text }}>
+                        <Download size={10} /> Descargar
+                      </button>
+                    </div>
                   ) : (
                     <div className="w-16 h-16 shrink-0 rounded-lg border-2 border-dashed flex flex-col items-center justify-center text-[9px] font-bold text-center"
                       style={{ borderColor: AMBAR.border, color: AMBAR.text }}>

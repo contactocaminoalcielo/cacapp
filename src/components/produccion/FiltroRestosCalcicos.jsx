@@ -1,6 +1,8 @@
 import { orbitApi } from '@/lib/orbitApi'
 import { petEmoji } from '@/lib/utils'
 import { CheckCircle2, Camera, ImageOff, AlertCircle } from 'lucide-react'
+import FotoCofreRestos from '@/components/imagenes/FotoCofreRestos'
+import { fotoCofreVigente } from '@/lib/fotoCofreRestos'
 
 // FILTRO «RESTOS CÁLCICOS» del tablero Producción–Diseño
 // (REPORTE ORBIT 2026-11-25): ver de un vistazo las mascotas de Compets que
@@ -83,6 +85,7 @@ export function PanelRestosCalcicos({ filas, idsEnTablero }) {
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {filas.map(f => {
             const sinTarjeta = !idsEnTablero.has(String(f.servicio_id))
+            const fotoCofre = fotoCofreVigente({ restos_calcicos: true, ...f })
             return (
               <div key={f.id} className="rounded-lg bg-white border px-3 py-2"
                 style={{ borderColor: sinTarjeta ? AMBAR.border : 'rgba(30,80,40,0.12)' }}>
@@ -102,6 +105,13 @@ export function PanelRestosCalcicos({ filas, idsEnTablero }) {
                     </span>
                   )}
                 </div>
+                {/* La foto del cofre, a mano: un Compets sin recordatorios no
+                    tiene tarjeta donde verla (REPORTE ORBIT 2026-12-01). */}
+                {fotoCofre && (
+                  <div className="mt-1.5">
+                    <FotoCofreRestos compacta url={fotoCofre} mascota={f.mascota} />
+                  </div>
+                )}
               </div>
             )
           })}

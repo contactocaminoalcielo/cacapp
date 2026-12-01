@@ -20,6 +20,8 @@ import { petEmoji, parsearErrorDB, today, parseDate, fmt, esCompets, estimadoCom
 import { RefreshCw, User, Cpu, Lock, Zap, CheckCircle2, Clock, Package, AlertCircle, Truck, ArrowRight, Search, MessageCircle, ImageOff } from 'lucide-react'
 import ModalPreparaEntrega from '@/components/delivery/ModalPreparaEntrega'
 import FotosDelCliente from '@/components/imagenes/FotosDelCliente'
+import FotoCofreRestos from '@/components/imagenes/FotoCofreRestos'
+import { mapaFotosCofre } from '@/lib/fotoCofreRestos'
 import { cargarItemsCompras, aItemsTablero, ModalItemCompra, MarcaCompra, COMPRA_COLOR, ADICIONAL_COLOR, colorCompra, esAdicional } from '@/components/produccion/ComprasEnProduccion'
 import CenizariosRestos from '@/components/produccion/CenizariosRestos'
 import { cargarRestosCalcicos, PanelRestosCalcicos } from '@/components/produccion/FiltroRestosCalcicos'
@@ -124,7 +126,7 @@ function ItemPill({ item, personal, maquinas, fotos_ok, onClick }) {
 }
 
 // ── MODAL GESTIÓN ÍTEM ────────────────────────────────────────────────────────
-function ModalItem({ item, personal, maquinas, fotos_ok, onClose, onSaved }) {
+function ModalItem({ item, personal, maquinas, fotos_ok, fotoCofre = null, onClose, onSaved }) {
   const { alert: showAlert } = useConfirm()
   const { personalData } = useAuth()
   const { pagos, recargarPagos } = useContext(PagoCtx)
@@ -262,6 +264,15 @@ function ModalItem({ item, personal, maquinas, fotos_ok, onClose, onSaved }) {
           </div>
         )}
 
+        {/* Foto para el cofre cenizario de los restos cálcicos (Compets, migr.
+            205). Va SIEMPRE que exista, sin depender de que este ítem lleve
+            foto ni de la fecha del portal de fotos: llega aparte, por el portal
+            de visita, a mitad del compostaje (REPORTE ORBIT 2026-12-01). */}
+        {fotoCofre && (
+          <FotoCofreRestos url={fotoCofre.url} en={fotoCofre.en}
+            mascota={item.servicios?.mascotas?.nombre} />
+        )}
+
         {/* Estado */}
         <div>
           <label className="block text-xs font-bold text-ink2 mb-2 uppercase tracking-wide">Estado</label>
@@ -384,7 +395,7 @@ function EstadoEntrega({ ent }) {
 }
 
 // ── VISTA POR SERVICIO ────────────────────────────────────────────────────────
-function VistaPorServicio({ recordatorios, personal, maquinas, etapas = {}, entregas = {}, filtroEstado, filtroPersona, filtroRec, soloAnticipados, soloServicios = null, onClickItem, onPrepararEntrega, onAbrirCompra, puedeProgramar = false }) {
+function VistaPorServicio({ recordatorios, personal, maquinas, etapas = {}, entregas = {}, fotosCofre = null, filtroEstado, filtroPersona, filtroRec, soloAnticipados, soloServicios = null, onClickItem, onPrepararEntrega, onAbrirCompra, puedeProgramar = false }) {
   const { pagos } = useContext(PagoCtx)
   const filtrados = recordatorios.filter(r => {
     if (r.estado === 'NA') return false
@@ -639,6 +650,14 @@ function VistaPorServicio({ recordatorios, personal, maquinas, etapas = {}, entr
                 </span>
               )}
             </div>
+
+            {/* Foto para el cofre cenizario de los restos cálcicos (migr. 205):
+                a la vista en la tarjeta, junto a las fotos de la mascota. */}
+            {!compra && fotosCofre?.get(String(sId)) && (
+              <div className="mb-2.5">
+                <FotoCofreRestos compacta url={fotosCofre.get(String(sId)).url} mascota={mascota?.nombre} />
+              </div>
+            )}
 
             {/* Barra progreso */}
             <div className="k-progress-bar mb-3">
@@ -1368,6 +1387,10 @@ export default function Produccion() {
   ]
   const vistaConFiltros = vista === 'servicio' || vista === 'tabla'
 
+  // Foto del cofre cenizario por servicio (sale de la misma lista del filtro
+  // de restos; sin ella, simplemente no se pinta). REPORTE ORBIT 2026-12-01.
+  const fotosCofre = mapaFotosCofre(restos)
+
   // Filtro de restos cálcicos: qué servicios entran y cuáles tienen tarjeta.
   // `restos`: null = cargando, false = falló, arreglo = cargado. Solo se filtra
   // con la lista en mano: sin ella se escondería todo el tablero.
@@ -1568,7 +1591,7 @@ export default function Produccion() {
         {vista === 'servicio' && (
           <VistaPorServicio
             recordatorios={tablero} personal={personal} maquinas={maquinas} etapas={etapas}
-            entregas={entregas}
+            entregas={entregas} fotosCofre={fotosCofre}
             filtroEstado={filtroEstado} filtroPersona={filtroPersona} filtroRec={filtroRec}
             soloAnticipados={soloAnticipados} soloServicios={soloServicios}
             onClickItem={setModalItem}
@@ -1620,6 +1643,7 @@ export default function Produccion() {
           personal={personal}
           maquinas={maquinas}
           fotos_ok={!!modalItem.servicios?.fecha_imagenes_recibidas}
+          fotoCofre={fotosCofre.get(String(modalItem.servicio_id)) || null}
           onClose={() => setModalItem(null)}
           onSaved={handleSaved}
         />

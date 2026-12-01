@@ -44,44 +44,15 @@ import AlertaCarteraVet, { ChipCarteraVet } from '@/components/servicio/AlertaCa
 import { cargarCarteraVets } from '@/lib/carteraVet'
 import ModalPreparaEntrega from '@/components/delivery/ModalPreparaEntrega'
 import { ModalReemplazarFoto, ModalHistorialFotos, ModalAgregarFoto } from '@/components/imagenes/FotosDelCliente'
+import FotoCofreRestos from '@/components/imagenes/FotoCofreRestos'
 import { LocalidadSelect } from '@/components/ui/localidad-select'
+// Descarga directa de imágenes: vive en lib/descargarImagen.js (la comparte
+// Producción–Diseño para la foto del cofre cenizario, REPORTE ORBIT 2026-12-01).
+import { descargarImagen, nombreArchivoImagen } from '@/lib/descargarImagen'
+import { fotoCofreVigente, NOMBRE_ARCHIVO_COFRE } from '@/lib/fotoCofreRestos'
 
 // Relectura del chip de cartera en las tarjetas de Solicitudes (solo pestaña visible).
 const CARTERA_SOL_REFRESCO_MS = 10 * 60 * 1000
-
-// ── Descarga directa de imágenes ──────────────────────────────────────────────
-// Las URLs del storage son cross-origin: el atributo `download` de un <a> se
-// ignora entre orígenes distintos (solo abriría la imagen). Por eso se baja el
-// blob por fetch y se fuerza la descarga con un object URL. Si CORS lo bloquea,
-// cae en abrir la imagen en pestaña nueva (comportamiento anterior).
-function nombreArchivoImagen(mascota, nombre, idx, total, url) {
-  const ext = (url.split('?')[0].match(/\.(jpe?g|png|webp|gif|heic)$/i)?.[1] || 'jpg').toLowerCase()
-  const base = [mascota, nombre, total > 1 ? idx + 1 : null]
-    .filter(Boolean).join('-')
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-zA-Z0-9-]+/g, '_').replace(/^_+|_+$/g, '')
-  return `${base || 'imagen'}.${ext}`
-}
-
-async function descargarImagen(url, filename) {
-  try {
-    const res = await fetch(url)
-    if (!res.ok) throw new Error('fetch failed')
-    const blob = await res.blob()
-    const objUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = objUrl
-    a.download = filename || 'imagen.jpg'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(objUrl), 1000)
-    return true
-  } catch {
-    window.open(url, '_blank', 'noopener')
-    return false
-  }
-}
 
 // ── Enlace público del formulario de solicitud ────────────────────────────────
 const APP_URL        = import.meta.env.VITE_APP_URL || window.location.origin
@@ -1870,7 +1841,7 @@ export default function Kanban() {
     // cambió de tarjeta antes de que respondiera.
     if (s.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL') {
       db.from('planta_elecciones')
-        .select('servicio_id, estado, planta_nombre, restos_calcicos, restos_calcicos_valor, restos_cancelado_en, restos_cancelado_motivo')
+        .select('servicio_id, estado, planta_nombre, restos_calcicos, restos_calcicos_valor, restos_cancelado_en, restos_cancelado_motivo, restos_foto_url, restos_foto_en')
         .eq('servicio_id', s.servicio_id).maybeSingle()
         .then(({ data }) => { if (data) setDetalle(d => d ? { ...d, planta: data } : d) })
         .catch(() => {})
@@ -3042,6 +3013,13 @@ export default function Kanban() {
       return urls.map((url, i) => ({ url, nombre: r.recordatorios?.nombre || 'Foto', idx: i, total: urls.length, recId: r.id }))
     })
 
+  // Foto para el cofre cenizario de los restos cálcicos (Compets, migr. 205).
+  // No es de un recordatorio: vive en planta_elecciones y por eso no salía en
+  // la galería (REPORTE ORBIT 2026-12-01). Se pinta en la misma galería, con su
+  // etiqueta, y entra en «Descargar todas». Solo la del servicio abierto.
+  const fotoCofre = detalle?.planta?.servicio_id === selected?.servicio_id
+    ? fotoCofreVigente(detalle?.planta) : null
+
   // ── Huellas 3D tomadas en la planta (Tenjo) ──────────────────────────────
   // El operario las sube al INICIAR el proceso, etiquetadas en
   // `lotes_tenjo_items.evidencia_inicio` (migración 051). Hasta ahora solo se
@@ -3105,10 +3083,13 @@ export default function Kanban() {
   })
 
   async function descargarTodasImagenes() {
-    if (descargandoTodas || !imagenesDelCliente.length) return
+    if (descargandoTodas || (!imagenesDelCliente.length && !fotoCofre)) return
     setDescargandoTodas(true)
-    for (const img of imagenesDelCliente) {
-      await descargarImagen(img.url, nombreArchivoImagen(selected?.mascota, img.nombre, img.idx, img.total, img.url))
+    const todas = imagenesDelCliente.map(img =>
+      ({ url: img.url, archivo: nombreArchivoImagen(selected?.mascota, img.nombre, img.idx, img.total, img.url) }))
+    if (fotoCofre) todas.push({ url: fotoCofre, archivo: nombreArchivoImagen(selected?.mascota, NOMBRE_ARCHIVO_COFRE, 0, 1, fotoCofre) })
+    for (const img of todas) {
+      await descargarImagen(img.url, img.archivo)
       await new Promise(r => setTimeout(r, 350))   // separa las descargas para que el navegador no las bloquee
     }
     setDescargandoTodas(false)
@@ -4465,11 +4446,11 @@ export default function Kanban() {
             )}
 
             {/* ── Galería de imágenes del cliente (productor y admin) ── */}
-            {puedeVerImagenes && (imagenesDelCliente.length > 0 || fotosPorCargar.length > 0) && (
+            {puedeVerImagenes && (imagenesDelCliente.length > 0 || fotosPorCargar.length > 0 || fotoCofre) && (
               <div className="rounded-xl border-2 p-3 space-y-2.5" style={{ borderColor: '#E9D5FF', background: '#FAF5FF' }}>
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: '#7C3AED' }}>
-                    <Images size={12} /> Imágenes del cliente ({imagenesDelCliente.length})
+                    <Images size={12} /> Imágenes del cliente ({imagenesDelCliente.length + (fotoCofre ? 1 : 0)})
                     {selected.fecha_imagenes_recibidas && (
                       <span className="font-semibold normal-case tracking-normal" style={{ color: '#9333EA' }}>
                         · recibidas {fmtDiaMes(selected.fecha_imagenes_recibidas)}
@@ -4537,6 +4518,10 @@ export default function Kanban() {
                     </div>
                   ))}
                 </div>
+                {/* Foto para el cofre cenizario de los restos cálcicos (migr. 205) */}
+                {fotoCofre && (
+                  <FotoCofreRestos url={fotoCofre} mascota={selected?.mascota} en={detalle?.planta?.restos_foto_en} />
+                )}
                 {/* Ítems sin su foto con el portal ya cerrado (adicional comprado después) */}
                 {fotosPorCargar.length > 0 && (
                   <div className="rounded-lg p-2.5 space-y-1.5" style={{ background: '#FFFBEB', border: '1px solid #FDE68A' }}>
