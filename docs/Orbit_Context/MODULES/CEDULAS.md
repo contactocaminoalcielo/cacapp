@@ -133,8 +133,32 @@ lo que se armaba a mano en Illustrator.
 - QR de la mini: enlace **corto** `wa.me/57…`, sin mensaje. 🪤 Con el mensaje «encontré a …»
   salía tan denso (cuadritos de 0,3 mm en 12 mm) que no se podía imprimir. Solo celulares
   colombianos válidos; un fijo no genera QR.
-- ⏳ Una hoja lleva dos copias de **la misma** mascota. Los archivos de David traen dos
-  mascotas distintas por hoja: falta la impresión por tanda para no gastar media hoja.
+- El PDF de UNA cédula llena la hoja solo con sus copias. Para varias mascotas en la misma
+  hoja: **impresión por tanda** (abajo).
+
+## Puestos, reverso e impresión por tanda (1-dic-2026)
+
+- **La plantilla de la impresora lleva 2 grandes o 4 minis por hoja** (David: «imagínate la
+  plantilla de las grandes si no que la separas en 4»). Los `.ai` de las minis solo traían la
+  fila de abajo; la de arriba es la misma subida lo que separa los dos puestos de la grande
+  (173,5 pt frente / 172,5 pt reverso). ⏳ **La fila de arriba de las minis no se ha probado en papel.**
+- **Al voltear la hoja los puestos se invierten** (David: «No, se invierte»): la tarjeta del
+  puesto `i` del frente va en el `n-1-i` del reverso (`puestoReverso`). Con 4 minis cambia de
+  fila y de columna (es la regla de 2 aplicada a las 4; ⏳ confirmar en papel).
+- En Ajustar solo se escoge el puesto y la media vuelta **del frente** (`cedula_ajustes.hoja`,
+  llave de la cara de frente). El reverso lo sigue solo, con la misma media vuelta; un ajuste
+  guardado para un reverso se ignora (CR-4 traía uno, del 1-dic, ya innecesario).
+- **Tanda** (`POST /cedulas/tanda`, `htmlTanda`/`tandaPdf`, máx. 20): en `/#/cedulas` se
+  marcan varias en la casilla de la izquierda y «Imprimir juntas». Grandes con grandes y cada
+  tamaño de mini con el suyo (un combo reparte su grande y su mini); cada copia ocupa un puesto,
+  en el orden en que se marcaron; cada hoja de frente va seguida de su reverso. El puesto
+  escogido en Ajustar no aplica en la tanda; la media vuelta sí. Si a una le falta algo (foto,
+  recorte, QR, compra anulada) **no sale nada** y el error dice cuál.
+- Al generarla, las que estaban **PENDIENTE pasan a EN_PROCESO** (con `fecha_inicio_prod` y
+  evento `ESTADO_ITEM` con `motivo: 'impresa en tanda'`); las que iban más adelante no se tocan.
+- 🪤 El fondo de cada diseño va UNA vez en el CSS (`.f-<cara>`), no como `<img>` en cada
+  tarjeta: una tanda de 20 pesaba 27 MB de HTML y tardaba el doble (tope de Chromium: 30 s).
+  Comparado pixel a pixel contra la versión con `<img>`: idéntico.
 - Lo que no se sabe se deja **en blanco** (es un impreso): una compra vieja no trae ciudad ni
   color. La fecha de expedición es el día en que se genera el PDF (hora de Bogotá).
 - ⏳ Probado en local con Chrome (3 hojas de muestra). **Sin imprimir en papel**: falta
