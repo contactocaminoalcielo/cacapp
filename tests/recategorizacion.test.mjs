@@ -133,3 +133,40 @@ test('motivo especie se reconoce también en novedades viejas', () => {
   assert.equal(infoRecategorizacion({ descripcion: '🐾 Precio recategorizado por cambio de especie (Básico, 2 kg): valor …' }).motivo, 'especie')
   assert.equal(infoRecategorizacion({ descripcion: '⚖️ Precio recategorizado por nuevo peso (Básico, 2 kg): valor …' }).motivo, 'peso')
 })
+
+test('rango anterior: manda la ficha; si el cobrado no coincide se guardan los dos', async () => {
+  const { elegirRangoAntes } = await import('../src/lib/recategorizacion.js')
+  assert.deepEqual(elegirRangoAntes('1-10KG', '1-10KG'),
+    { rangoAntes: '1-10KG', rangoAntesCobrado: null, rangoAntesFicha: null })
+  assert.deepEqual(elegirRangoAntes('1-10KG', null),
+    { rangoAntes: '1-10KG', rangoAntesCobrado: null, rangoAntesFicha: null })
+  assert.deepEqual(elegirRangoAntes(null, '11-20KG'),
+    { rangoAntes: '11-20KG', rangoAntesCobrado: null, rangoAntesFicha: null })
+  assert.deepEqual(elegirRangoAntes(null, null),
+    { rangoAntes: null, rangoAntesCobrado: null, rangoAntesFicha: null })
+  // La ficha decía 11-20 kg pero el servicio estaba COBRADO como 1-10 kg.
+  const e = elegirRangoAntes('1-10KG', '11-20KG')
+  assert.deepEqual(e, { rangoAntes: '11-20KG', rangoAntesCobrado: '1-10KG', rangoAntesFicha: '11-20KG' })
+
+  const guardado = armarRecategorizacion({ ...e, rangoDespues: '21-35KG', pesoDespues: 22 })
+  assert.equal(guardado.rango_antes, '11-20KG')
+  assert.equal(guardado.rango_antes_cobrado, '1-10KG')
+  assert.equal(guardado.rango_antes_ficha, '11-20KG')
+
+  const info = infoRecategorizacion({ descripcion: '⚖️ … (Básico, 22 kg): valor …', recategorizacion: guardado })
+  assert.equal(textoCambioRango(info), '11-20 kg → 21-35 kg (cobrado como 1-10 kg)')
+  assert.equal(textoCortoRango(info), '11-20 → 21-35 kg')
+  // Sin diferencia no hay nota.
+  assert.equal(textoCambioRango({ rangoAntes: '1-10KG', rangoDespues: '11-20KG' }), '1-10 kg → 11-20 kg')
+})
+
+test('sin_detalle (bundle viejo, la DB lo rellena): se puede validar pero no trae rango', () => {
+  const info = infoRecategorizacion({
+    descripcion: '⚖️ Precio recategorizado por nuevo peso (Básico, 12 kg): valor $ 1 → $ 2.',
+    recategorizacion: { sin_detalle: true }, revisado_en: null,
+  })
+  assert.equal(info.estructurado, true)
+  assert.equal(info.sinDetalle, true)
+  assert.equal(textoCambioRango(info), null)
+  assert.equal(textoCambioPeso(info), '→ 12 kg')
+})

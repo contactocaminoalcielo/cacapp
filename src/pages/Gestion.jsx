@@ -17,7 +17,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { fmt, parsearErrorDB, today } from '@/lib/utils'
 import { aplicarRecalculoPorPeso, comisionInconsistente, COLS_CONSISTENCIA_COMISION } from '@/lib/precios'
 import { edadALaFecha } from '@/lib/afiliaciones'
-import { quitarItemServicio, precioSugeridoItem, recategorizacionesPorServicio, trazaValor } from '@/lib/servicios'
+import { quitarItemServicio, precioSugeridoItem, recategorizacionesPorServicio, trazaValor, idsServiciosRecatPorValidar } from '@/lib/servicios'
 import RecatBadges from '@/components/RecatBadges'
 import { textoCambioRango } from '@/lib/recategorizacion'
 import TabAutorizaciones from '@/components/gestion/TabAutorizaciones'
@@ -1441,6 +1441,11 @@ function TabHistorialServicios({ canEdit }) {
   const [filtroLocalidad, setFiltroLocalidad] = useState(() => new Set())  // texto de `localidad_servicio`
   const [desde, setDesde] = useState('')
   const [hasta, setHasta] = useState('')
+  // «⚖ Por validar» (migr. 241): servicios con una recategorización que nadie de
+  // coordinación ha validado. Es adonde lleva el aviso de la campana. Los ids se
+  // traen al encender el filtro (consulta aparte sobre novedades_servicio).
+  const [filtroRecat, setFiltroRecat] = useState(null)   // null = apagado · { ids, truncado }
+  const [cargandoRecat, setCargandoRecat] = useState(false)
   const PAGE_SIZE = 100
   // La búsqueda pega al SERVIDOR (no solo a la página cargada): sin esto, buscar
   // una mascota de junio no la encontraba porque solo estaban los ~100 más nuevos.
@@ -1516,7 +1521,27 @@ function TabHistorialServicios({ canEdit }) {
     if (especieFiltrada) base = base.in('mascotas.especie_id', especieFiltrada)
     if (desde)           base = base.gte('fecha_ingreso', desde)
     if (hasta)           base = base.lte('fecha_ingreso', hasta)
+    // Sin pendientes, un uuid que no existe: la lista sale vacía, que es la verdad.
+    if (filtroRecat) base = base.in('id', filtroRecat.ids.length ? filtroRecat.ids : ['00000000-0000-0000-0000-000000000000'])
     return base
+  }
+
+  async function alternarFiltroRecat() {
+    if (filtroRecat) { setFiltroRecat(null); return }
+    setCargandoRecat(true)
+    try {
+      setFiltroRecat(await idsServiciosRecatPorValidar())
+    } catch (e) {
+      console.error('[recategorización] pendientes por validar:', e?.message)
+    } finally { setCargandoRecat(false) }
+  }
+
+  // Validada desde la ficha: se relee la etiqueta de ESE servicio para que la
+  // chapa «Por validar» se apague sin recargar la lista.
+  async function refrescarRecat(servicioId) {
+    if (!servicioId) return
+    const r = await recategorizacionesPorServicio([servicioId])
+    setRecatMap(prev => ({ ...prev, [servicioId]: r[servicioId] }))
   }
 
   async function cargar(offsetInicial = 0) {
@@ -1561,7 +1586,7 @@ function TabHistorialServicios({ canEdit }) {
     return () => clearTimeout(t)
   }, [busqueda])
 
-  useEffect(() => { cargar(0) }, [filtroEstado, filtroPago, filtroPlan, filtroAliado, filtroTecnico, filtroUsuario, filtroEspecie, filtroLocalidad, desde, hasta, busquedaDebounced])
+  useEffect(() => { cargar(0) }, [filtroEstado, filtroPago, filtroPlan, filtroAliado, filtroTecnico, filtroUsuario, filtroEspecie, filtroLocalidad, desde, hasta, busquedaDebounced, filtroRecat])
 
   async function exportarCSV() {
     setExporting(true)
@@ -1795,9 +1820,9 @@ function TabHistorialServicios({ canEdit }) {
   // Hay que mirar el `.size` o "Limpiar filtros" quedaría puesto para siempre.
   const marcados = [filtroEstado, filtroPago, filtroPlan, filtroAliado, filtroTecnico, filtroUsuario, filtroEspecie, filtroLocalidad]
     .reduce((a, s) => a + s.size, 0)
-  const hayFiltros = marcados > 0 || desde || hasta || busqueda
+  const hayFiltros = marcados > 0 || desde || hasta || busqueda || filtroRecat
   function limpiarFiltros() {
-    setBusqueda('')
+    setBusqueda(''); setFiltroRecat(null)
     setFiltroEstado(new Set()); setFiltroPago(new Set()); setFiltroPlan(new Set())
     setFiltroAliado(new Set()); setFiltroTecnico(new Set()); setFiltroUsuario(new Set())
     setFiltroEspecie(new Set()); setFiltroLocalidad(new Set()); setDesde(''); setHasta('')
@@ -1822,6 +1847,12 @@ function TabHistorialServicios({ canEdit }) {
         <FiltroChecklist label="Todo pago"          opciones={opcsPago}    seleccion={filtroPago}    onChange={setFiltroPago}    className="w-36" />
         <FiltroChecklist label="Todas las especies" opciones={opcsEspecie} seleccion={filtroEspecie} onChange={setFiltroEspecie} className="w-40" />
         <FiltroChecklist label="Todas las localidades" opciones={opcsLocalidad} seleccion={filtroLocalidad} onChange={setFiltroLocalidad} className="w-44" />
+        <button type="button" onClick={alternarFiltroRecat} disabled={cargandoRecat}
+          title="Servicios con una recategorización por peso o especie que coordinación aún no ha validado (se valida en la ficha, «Cómo cambió el valor a cobrar»)."
+          className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg border whitespace-nowrap transition-colors disabled:opacity-60 ${
+            filtroRecat ? 'bg-[#FEF3C7] text-[#92400E] border-[#FCD34D]' : 'bg-white text-ink3 border-gray-200 hover:bg-gray-50'}`}>
+          {cargandoRecat ? 'Buscando…' : `⚖ Por validar${filtroRecat ? ` (${filtroRecat.ids.length}${filtroRecat.truncado ? '+' : ''})` : ''}`}
+        </button>
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] font-bold text-ink3 whitespace-nowrap">Desde</span>
           <Input type="date" value={desde} onChange={e => setDesde(e.target.value)} className="w-36" />
@@ -1984,7 +2015,8 @@ function TabHistorialServicios({ canEdit }) {
 
       {/* Ficha completa de la mascota/servicio (clic en la fila) */}
       {fichaServId && (
-        <FichaServicio servicioId={fichaServId} onClose={() => setFichaServId(null)} />
+        <FichaServicio servicioId={fichaServId} onClose={() => setFichaServId(null)}
+          onRecatValidada={() => refrescarRecat(fichaServId)} />
       )}
 
       {editServ && (() => {

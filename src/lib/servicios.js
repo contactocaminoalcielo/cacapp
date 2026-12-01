@@ -1,5 +1,5 @@
 // src/lib/servicios.js — helpers de edición de servicios (quitar ítems / ajustes de cobro)
-import { db, dbIn } from '@/lib/supabase'
+import { db, dbIn, dbTodo } from '@/lib/supabase'
 import { fmt } from '@/lib/utils'
 import { esRecatSoloComision, infoRecategorizacion } from '@/lib/recategorizacion'
 
@@ -199,6 +199,32 @@ export async function recategorizacionesPorServicio(servicioIds) {
   } catch (_) {
     return {}
   }
+}
+
+/**
+ * Servicios con alguna recategorización PENDIENTE de validar (migr. 241): la
+ * bandeja «⚖ Por validar» de Gestión › Historial, adonde lleva el aviso de la
+ * campana. Mismo criterio que el índice parcial `idx_novedades_recat_por_validar`
+ * y que la chapa de la etiqueta: tipo RECATEGORIZACION_PESO, `recategorizacion`
+ * presente (nació con la 241; las de solo comisión y las históricas la tienen
+ * en NULL) y sin `revisado_en`.
+ *
+ * Devuelve los ids de servicio, de la recategorización más reciente a la más
+ * vieja, como mucho `tope` (van a un `.in('id', …)` en la URL: con cientos de
+ * uuids PostgREST responde 414 — ver feedback_postgrest_url_414). `truncado`
+ * avisa si hubo más.
+ * @returns {Promise<{ ids: string[], truncado: boolean }>}
+ */
+export async function idsServiciosRecatPorValidar(tope = 150) {
+  const filas = await dbTodo(() => db.from('novedades_servicio')
+    .select('id, servicio_id')
+    .eq('tipo_novedad', 'RECATEGORIZACION_PESO')
+    .is('revisado_en', null)
+    .not('recategorizacion', 'is', null)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false }))
+  const ids = [...new Set(filas.map(f => f.servicio_id).filter(Boolean))]
+  return { ids: ids.slice(0, tope), truncado: ids.length > tope }
 }
 
 // Recalcula estado_pago de forma consistente con el resto del sistema

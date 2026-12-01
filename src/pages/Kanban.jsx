@@ -4959,6 +4959,13 @@ export default function Kanban() {
                     key={`${selected.servicio_id}-${selected.valor_total}`}
                     servicioId={selected.servicio_id}
                     valorTotal={selected.valor_total}
+                    onRecatValidada={() => {
+                      // Apaga la chapa «Por validar» de la tarjeta sin recargar el tablero.
+                      const sid = selected.servicio_id
+                      recategorizacionesPorServicio([sid])
+                        .then(r => setRecatMap(prev => ({ ...prev, [sid]: r[sid] })))
+                        .catch(() => {})
+                    }}
                   />
 
                   {/* El valor guardado y la bandera de comisión se contradicen: el

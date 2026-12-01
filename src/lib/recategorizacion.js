@@ -74,6 +74,29 @@ export function rangoPorPrecio(filas, planId, precio) {
 }
 
 /**
+ * Cuál rango anterior mostrar cuando hay dos fuentes:
+ *  · `cobrado`: la banda que corresponde al `valor_plan` viejo (lo FACTURADO);
+ *  · `ficha`:   la banda del peso que tenía la ficha antes de editarla.
+ *
+ * Se muestra el de la FICHA (es el "rango de peso anterior" que pidió el
+ * reporte) y, si el cobrado no coincide, se guardan los dos para que la
+ * etiqueta diga «… (cobrado como X)»: esa diferencia es justo lo que
+ * coordinación tiene que mirar (el servicio estaba facturado en otro rango).
+ * Si solo se conoce uno, ése. Si ninguno, null.
+ *
+ * @returns {{ rangoAntes: string|null, rangoAntesCobrado: string|null, rangoAntesFicha: string|null }}
+ */
+export function elegirRangoAntes(cobrado, ficha) {
+  const c = cobrado || null, f = ficha || null
+  const difieren = !!(c && f && c !== f)
+  return {
+    rangoAntes:        f || c,
+    rangoAntesCobrado: difieren ? c : null,
+    rangoAntesFicha:   difieren ? f : null,
+  }
+}
+
+/**
  * Peso nuevo escrito en el texto de la novedad. aplicarRecalculoPorPeso siempre
  * lo escribe igual: «… (Básico, 12.5 kg): valor …». Sirve para las novedades
  * anteriores a la 241, que no tienen el detalle estructurado.
@@ -98,7 +121,7 @@ export const ORIGEN_RECAT_LABEL = {
  * lo lea no confunda "no sabemos" con un cero.
  */
 export function armarRecategorizacion({
-  pesoAntes, pesoDespues, rangoAntes, rangoDespues,
+  pesoAntes, pesoDespues, rangoAntes, rangoDespues, rangoAntesCobrado, rangoAntesFicha,
   valorPlanAntes, valorPlanDespues, motivo, origen,
 } = {}) {
   const out = {}
@@ -107,6 +130,9 @@ export function armarRecategorizacion({
   if (num(pesoDespues) != null)      out.peso_despues_kg    = num(pesoDespues)
   if (rangoAntes)                    out.rango_antes        = rangoAntes
   if (rangoDespues)                  out.rango_despues      = rangoDespues
+  // Solo cuando el rango cobrado y el de la ficha NO coinciden (elegirRangoAntes).
+  if (rangoAntesCobrado)             out.rango_antes_cobrado = rangoAntesCobrado
+  if (rangoAntesFicha)               out.rango_antes_ficha   = rangoAntesFicha
   if (num(valorPlanAntes) != null)   out.valor_plan_antes   = num(valorPlanAntes)
   if (num(valorPlanDespues) != null) out.valor_plan_despues = num(valorPlanDespues)
   if (motivo)                        out.motivo             = motivo
@@ -134,6 +160,7 @@ export function infoRecategorizacion(nov) {
     soloComision,
     rangoAntes:       r.rango_antes || null,
     rangoDespues:     r.rango_despues || null,
+    rangoAntesCobrado: r.rango_antes_cobrado || null,
     pesoAntes:        num(r.peso_antes_kg),
     pesoDespues:      num(r.peso_despues_kg) ?? pesoDeDescripcion(nov.descripcion),
     valorAntes:       num(nov.valor_antes),
@@ -142,9 +169,11 @@ export function infoRecategorizacion(nov) {
     valorPlanDespues: num(r.valor_plan_despues),
     motivo:           r.motivo || (/especie/i.test(nov.descripcion || '') ? 'especie' : 'peso'),
     origen:           r.origen || null,
-    // `estructurado` = trae el detalle de la 241. Solo esas se pueden validar
-    // con sentido: de las viejas no se sabe el rango anterior.
+    // `estructurado` = nació con la 241 (trae `recategorizacion`, aunque sea
+    // `{sin_detalle: true}`, que pone la DB cuando la insertó un bundle viejo).
+    // Ésas se validan; las anteriores a la 241 (NULL) no se ofrecen.
     estructurado:     !!nov.recategorizacion,
+    sinDetalle:       !!r.sin_detalle,
     revisadoEn:       nov.revisado_en || null,
     revisor,
     creadaEn:         nov.created_at || null,
@@ -156,7 +185,9 @@ export function textoCambioRango(info) {
   if (!info) return null
   const a = etiquetaRango(info.rangoAntes)
   const d = etiquetaRango(info.rangoDespues)
-  if (a && d) return a === d ? `${d} (mismo rango)` : `${a} → ${d}`
+  const cobrado = info.rangoAntesCobrado && info.rangoAntesCobrado !== info.rangoAntes
+    ? ` (cobrado como ${etiquetaRango(info.rangoAntesCobrado)})` : ''
+  if (a && d) return (a === d ? `${d} (mismo rango)` : `${a} → ${d}`) + cobrado
   if (d) return `→ ${d}`
   return null
 }

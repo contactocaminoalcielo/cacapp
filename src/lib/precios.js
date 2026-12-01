@@ -2,7 +2,7 @@ import { db } from '@/lib/supabase'
 import { fmt } from '@/lib/utils'
 import { calcularEstadoPago, trazaValor } from '@/lib/servicios'
 import { precioAngelRespaldo, rangoPorPeso } from '@/lib/rangosPeso'
-import { rangoPorPrecio, armarRecategorizacion, textoCambioRango } from '@/lib/recategorizacion'
+import { rangoPorPrecio, elegirRangoAntes, armarRecategorizacion, textoCambioRango } from '@/lib/recategorizacion'
 
 /**
  * Planes que NUNCA generan comisión de aliado.
@@ -438,21 +438,23 @@ export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw
     const planNombre = planesData.find(p => String(p.id) === String(svc.plan_id))?.nombre || 'Plan'
 
     // ── De qué rango a qué rango (solo si el PRECIO se movió) ──
-    // El anterior sale primero del precio COBRADO (`valor_plan` → la banda de su
-    // plan con ese precio): es la categoría en la que de verdad estaba el
-    // servicio, aunque la ficha ya tuviera otro peso. Si el precio no identifica
-    // una sola banda (valor corrupto, plan sin filas propias), se usa el peso
-    // anterior de la ficha. Si tampoco se sabe, queda vacío — no se inventa.
-    let rangoAntes = null, rangoDespues = null
+    // Dos fuentes para el anterior: el precio COBRADO (`valor_plan` → la única
+    // banda de su plan con ese precio) y el PESO anterior de la ficha (Gestión y
+    // la app del técnico lo saben; el botón del Kanban no). Manda el de la
+    // ficha; si el cobrado no coincide se guardan los dos y la etiqueta dice
+    // «cobrado como X» (elegirRangoAntes). Si no se sabe ninguno, queda vacío —
+    // no se inventa.
+    let rangoAntes = null, rangoDespues = null, rangoAntesCobrado = null, rangoAntesFicha = null
     if (cambioPrecio) {
       rangoDespues = rangoTarifa(svc.plan_id, codigoPlanSvc, pesoNuevo, especieId)
-      rangoAntes   = rangoPorPrecio(filasPrecios, svc.plan_id, baseVieja)
-        || (Number(pesoAnterior) > 0
-          ? rangoTarifa(svc.plan_id, codigoPlanSvc, pesoAnterior, especieAnterior ?? especieId)
-          : null)
+      const cobrado = rangoPorPrecio(filasPrecios, svc.plan_id, baseVieja)
+      const ficha   = Number(pesoAnterior) > 0
+        ? rangoTarifa(svc.plan_id, codigoPlanSvc, pesoAnterior, especieAnterior ?? especieId)
+        : null
+      ;({ rangoAntes, rangoAntesCobrado, rangoAntesFicha } = elegirRangoAntes(cobrado, ficha))
     }
     const detalleRango = {
-      rangoAntes, rangoDespues,
+      rangoAntes, rangoDespues, rangoAntesCobrado,
       valorPlanAntes:   cambioPrecio ? baseVieja : null,
       valorPlanDespues: cambioPrecio ? nuevoPrecioBase : null,
     }
@@ -488,7 +490,7 @@ export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw
       // Rango y kilos primero: es lo que coordinación tiene que validar. (Ojo:
       // ninguna de estas dos partes puede decir "valor" ni "comisi…", o
       // esRecatSoloComision clasificaría mal la novedad.)
-      const txtRango = cambioPrecio ? textoCambioRango({ rangoAntes, rangoDespues }) : null
+      const txtRango = cambioPrecio ? textoCambioRango({ rangoAntes, rangoDespues, rangoAntesCobrado }) : null
       if (txtRango) partes.push(`rango ${txtRango}`)
       if (cambioPrecio && Number(pesoAnterior) > 0 && Math.abs(Number(pesoAnterior) - Number(pesoNuevo)) > 0.001)
         partes.push(`peso ${pesoAnterior} → ${pesoNuevo} kg`)
@@ -521,6 +523,7 @@ export async function aplicarRecalculoPorPeso(mascotaId, pesoNuevo, especieIdRaw
       if (cambioPrecio) {
         fila.recategorizacion = armarRecategorizacion({
           pesoAntes: pesoAnterior, pesoDespues: pesoNuevo, rangoAntes, rangoDespues,
+          rangoAntesCobrado, rangoAntesFicha,
           valorPlanAntes: baseVieja, valorPlanDespues: nuevoPrecioBase, motivo, origen,
         })
       }

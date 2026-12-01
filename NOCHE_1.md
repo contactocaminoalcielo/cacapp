@@ -61,15 +61,23 @@ Gestión / Tablero, urgencia alta: identificar y verificar los cambios de peso.
   texto que `esRecatSoloComision` (caso ORION). Esa función se mudó a `src/lib/recategorizacion.js`
   (módulo puro, con pruebas) y `servicios.js` la reexporta, así que Finanzas, Gestión y Kanban
   siguen usando la misma.
-- **De dónde sale el rango anterior**:
-  1. primero, del **precio cobrado** (`valor_plan` viejo): la única banda de su plan en
-     `planes_precios` con ese precio. Es la categoría en la que de verdad estaba facturado el
-     servicio, aunque la ficha ya tuviera otro peso. Por eso funciona también en el botón del
-     Kanban, que no conoce el peso anterior.
-  2. si el precio no identifica UNA sola banda (un `valor_plan` corrupto como los 139.000
-     repetidos, dos bandas con el mismo precio o un plan SIN_REC sin filas propias), se usa el
-     **peso anterior** de la ficha (lo conocen Gestión y la app del técnico).
-  3. si tampoco se sabe, queda vacío: la etiqueta dice «⚖ Recategorizado → 11-20 kg». No se inventa.
+- **De dónde sale el rango anterior** (`elegirRangoAntes`; ajustado tras la revisión):
+  hay dos fuentes:
+  - el **peso anterior de la ficha** (lo conocen Gestión y la app del técnico);
+  - el **precio cobrado** (`valor_plan` viejo → la única banda de su plan en `planes_precios`
+    con ese precio). Es lo que de verdad se facturó y la única fuente para el botón del Kanban,
+    que no conoce el peso anterior.
+
+  Qué se hace según el caso:
+  1. Si se conocen las dos y **coinciden**, se usa ese rango.
+  2. Si se conocen las dos y **no coinciden**, se muestra el de la **ficha** con la nota
+     «(cobrado como X)», y el jsonb guarda las dos (`rango_antes_ficha`, `rango_antes_cobrado`).
+     Esa diferencia es justo lo que coordinación tiene que mirar.
+  3. Si solo se conoce una, se usa ésa. El precio no sirve si no identifica UNA sola banda: un
+     `valor_plan` corrupto como los 139.000 repetidos, dos bandas con el mismo precio o un
+     SIN_REC sin filas propias.
+  4. Si no se conoce ninguna, queda vacío: la etiqueta dice «⚖ Recategorizado → 11-20 kg». No se
+     inventa.
 - **Rango nuevo**: se toma de las bandas del propio plan, con el mismo orden de decisión que el
   cobro (`comparadorDeRangos`: PETIT → FELINO por especie → banda). Si el plan no tiene filas
   propias (SIN_REC, respaldo del Ángel), cae a las bandas generales de `rangosPeso.js`. El
@@ -84,6 +92,49 @@ Gestión / Tablero, urgencia alta: identificar y verificar los cambios de peso.
   nueva (PGRST204/42703, el mismo patrón que `insertarNovedadPago`), y las lecturas reintentan con
   el select de siempre. Sin la 241 no hay aviso ni validación, pero no se rompe nada.
 
+### Cambios tras la revisión independiente (commit 3)
+- **Guardia de la validación (seguridad).** `novedades_servicio` tiene
+  `auth_full FOR ALL TO authenticated USING (true)`, así que sin guardia un técnico o un comercial
+  podía hacer PATCH de `revisado_en`/`revisado_por` o insertar una novedad ya validada. Se agregó
+  el trigger `trg_novedad_revision_guardia` (BEFORE INSERT OR UPDATE OF revisado_en,
+  revisado_por), **sin** SECURITY DEFINER, con el patrón de `fn_personal_guardia` (188): si
+  `current_user = 'authenticated'`, no es coordinación y esas columnas cambian (o vienen llenas en
+  un INSERT), lanza un error 42501. La RPC `validar_recategorizacion` es SECURITY DEFINER: dentro
+  de ella `current_user` es su dueño y la guardia no la frena. La verificación de la migración
+  trae cómo comprobar las dos cosas con `SET LOCAL ROLE authenticated` dentro de BEGIN … ROLLBACK.
+- **Bundle viejo del técnico.** Si llega una `RECATEGORIZACION_PESO` de precio sin el jsonb, la
+  misma guardia la rellena con `{"sin_detalle": true}`: la campana avisa y el historial ofrece
+  «Validar» con la nota «sin rango registrado». El frontend ofrece validar toda novedad de ese
+  tipo con `recategorizacion IS NOT NULL` y `revisado_en IS NULL`. Las anteriores a la 241
+  (jsonb NULL) siguen sin ofrecerse.
+- **Bandeja de pendientes.** En Gestión › Historial hay un botón **«⚖ Por validar (n)»** al lado de
+  los filtros. Lista los servicios con una recategorización pendiente (la misma condición del
+  índice `idx_novedades_recat_por_validar`). Son como mucho 150, los más recientes, porque van en un
+  `.in('id', …)` de la URL; si hay más sale «150+». La campana del Topbar no cambió.
+- **La chapa se actualiza sola.** Al validar en el historial de valor, la tarjeta del Kanban y la
+  fila de Gestión releen ese servicio y apagan «Por validar» sin recargar. Para eso se agregó el
+  callback `onRecatValidada` a `HistorialValor` y `FichaServicio`. La lista de «⚖ Por validar» no
+  saca la fila hasta que se vuelve a aplicar el filtro.
+- **El modal de Finanzas** también muestra el rango y «Por validar». Su consulta de novedades
+  reintenta sin las columnas nuevas si la 241 no está aplicada.
+- **Detalles del SQL**: no repite «2 → 2 kg» cuando el peso no cambió (por especie), las llamadas
+  a `fn_etiqueta_rango_peso` se pasaron del DECLARE al cuerpo (protegidas por el EXCEPTION) y el
+  aviso incluye «(cobrado como X)».
+
+### Autovalidación: decisión pendiente de David
+Hoy **se permite** que quien hizo la recategorización la valide (si es coordinación). Para exigir
+que valide **otra persona**, basta con agregar esto en `validar_recategorizacion`, justo después
+del chequeo de `es_coordinacion()`:
+```sql
+IF EXISTS (SELECT 1 FROM public.novedades_servicio
+            WHERE servicio_id = p_servicio_id AND id::text = p_novedad_id
+              AND registrado_por = public.mi_personal_id()) THEN
+  RAISE EXCEPTION 'La valida otra persona de coordinación, no quien la hizo' USING ERRCODE = '42501';
+END IF;
+```
+(Ojo: las novedades que hace el técnico desde la báscula no las puede validar él de todos modos,
+porque no es coordinación.)
+
 ## Archivos tocados
 - `migrations/241_recategorizacion_rango_y_aviso.sql` (nuevo)
 - `src/lib/recategorizacion.js` (nuevo, puro): `esRecatSoloComision`, `etiquetaRango`,
@@ -96,9 +147,12 @@ Gestión / Tablero, urgencia alta: identificar y verificar los cambios de peso.
   `trazaValorServicio` (columnas de la 241, con su respaldo).
 - `src/components/RecatBadges.jsx`, `src/components/servicio/HistorialValor.jsx`,
   `src/components/layout/Topbar.jsx` (ícono ⚖️).
-- `src/pages/Gestion.jsx`, `src/pages/Kanban.jsx`, `src/pages/TecnicoApp.jsx`: pasan
+- `src/pages/Finanzas.jsx` (rango en el modal), `src/components/servicio/FichaServicio.jsx`
+  (prop `onRecatValidada`).
+- `src/pages/Gestion.jsx` (además: filtro «⚖ Por validar»), `src/pages/Kanban.jsx`,
+  `src/pages/TecnicoApp.jsx`: pasan
   origen, autor y peso o especie anterior, y muestran el rango en el aviso o la confirmación.
-- `tests/recategorizacion.test.mjs` (nuevo, 11 pruebas).
+- `tests/recategorizacion.test.mjs` (nuevo, 13 pruebas).
 - `docs/Orbit_Context/TECHNICAL/DATA_MODEL.md`: las columnas nuevas.
 
 ## Pasos de despliegue (en orden)
@@ -151,7 +205,7 @@ automático. Si David lo quiere automático, la plantilla propuesta es esta:
   (decisión vieja de David: «solo la alerta»). Así que tampoco avisa por esa vía.
 - **El `id` de `novedades_servicio`** no está en ninguna migración. La RPC lo compara como texto
   (`id::text`) y acota por `servicio_id`, así que funciona sea uuid o bigint.
-- `node --test tests/*.test.mjs`: 134/137. Las 3 que fallan (`pool-ia.test.mjs`) fallan igual sin
+- `node --test tests/*.test.mjs`: 136/139. Las 3 que fallan (`pool-ia.test.mjs`) fallan igual sin
   mis cambios (necesitan `--experimental-vm-modules`, `vm.SourceTextModule`).
 
 ## Cómo probarlo mañana
@@ -163,7 +217,10 @@ automático. Si David lo quiere automático, la plantilla propuesta es esta:
    - a OTRO coordinador o admin le llega la campana ⚖️ (al que lo hizo no).
 3. Abrir el detalle del servicio, ir a «Cómo cambió el valor a cobrar» y pulsar
    «✓ Validar recategorización». Debe quedar «✓ Validada por …», desaparecer de la campana de
-   todos y, al recargar, perder la chapa «Por validar».
+   todos y, sin recargar, perder la chapa «Por validar» en la tarjeta o la fila.
+   Antes de validar, en Gestión › Historial, «⚖ Por validar» debe listar ese servicio.
+   Con un usuario técnico o comercial, un PATCH de `revisado_en` debe fallar con «Solo
+   coordinación…» (o probarlo con el bloque SQL de la verificación de la 241).
 4. Probar el botón «Recalcular precio por peso» del Kanban: la confirmación ya muestra el rango.
 5. Volver a dejar el peso original. Eso genera otra recategorización: se valida también, o se deja
    como rastro de la prueba.

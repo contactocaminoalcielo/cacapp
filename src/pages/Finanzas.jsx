@@ -21,6 +21,7 @@ import { abrirPdfReciboServicio, subirComprobantePago } from '@/lib/comprobantes
 import { abrirReciboPDFServicio } from '@/lib/reciboPdf'
 import { recategorizacionesPorServicio, esRecatSoloComision, conceptosPagoServicio, insertarNovedadPago } from '@/lib/servicios'
 import RecatBadges from '@/components/RecatBadges'
+import { infoRecategorizacion } from '@/lib/recategorizacion'
 import RecibosServicio from '@/components/servicio/RecibosServicio'
 import { FiltroChecklist, valoresParaConsulta } from '@/components/ui/filtro-checklist'
 import ComprasCartera from '@/components/finanzas/ComprasCartera'
@@ -4188,9 +4189,15 @@ function MascotaDetalleModal({ item, explicacion = null, onClose }) {
           db.from('recogidas').select('id, foto_recogida_url, contacto_nombre, contacto_telefono, tipo_lugar, fecha_programada, hora_programada, notas').eq('servicio_id', servicioId),
           db.from('cuarto_frio').select('nevera_codigo, posicion, peso_kg, foto_pesaje_url, created_at').eq('servicio_id', servicioId),
           db.from('entregas').select('foto_entrega_url, foto_firma_url, created_at').eq('servicio_id', servicioId),
-          db.from('novedades_servicio')
-            .select('id, tipo_novedad, descripcion, valor_ajuste, created_at, personal:registrado_por ( nombre, apellido )')
-            .eq('servicio_id', servicioId).order('created_at', { ascending: true }),
+          // Rango y validación de la recategorización (migr. 241) para la
+          // etiqueta del modal; sin la 241 se reintenta con las de siempre.
+          (async () => {
+            const cols = 'id, tipo_novedad, descripcion, valor_ajuste, valor_antes, valor_despues, created_at, personal:registrado_por ( nombre, apellido )'
+            const q = c => db.from('novedades_servicio').select(c)
+              .eq('servicio_id', servicioId).order('created_at', { ascending: true }).order('id', { ascending: true })
+            const r = await q(`${cols}, recategorizacion, revisado_en`)
+            return r.error ? q(cols) : r
+          })(),
           db.from('servicio_recordatorios')
             .select('id, origen, recordatorios ( nombre, precio_base )')
             .eq('servicio_id', servicioId).eq('origen', 'ADICIONAL'),
@@ -4218,14 +4225,20 @@ function MascotaDetalleModal({ item, explicacion = null, onClose }) {
   const peso = cuartoFrio[0]?.peso_kg
   // Recategorización derivada de las novedades ya cargadas (sin query extra).
   const recatModal = (() => {
-    const r = { plan: false, peso: false, detallePlan: null, detallePeso: null, soloComision: true }
+    const r = { plan: false, peso: false, detallePlan: null, detallePeso: null, soloComision: true, info: null, porValidar: false }
     for (const n of novedades) {
       if (n.tipo_novedad === 'CAMBIO_PLAN') r.plan = true
       else if (n.tipo_novedad === 'RECATEGORIZACION_PESO') {
         r.peso = true; r.detallePeso = n.descripcion
         // Si ALGUNA movió el precio, manda la etiqueta de peso (misma regla que
         // recategorizacionesPorServicio, compartida para que no se desvíen).
-        if (!esRecatSoloComision(n.descripcion)) r.soloComision = false
+        if (!esRecatSoloComision(n.descripcion)) {
+          r.soloComision = false
+          // Vienen en orden ascendente: la última que movió el precio da el
+          // rango de la etiqueta («⚖ 1-10 → 11-20 kg», migr. 241).
+          r.info = infoRecategorizacion(n)
+          if (n.recategorizacion && !n.revisado_en) r.porValidar = true
+        }
       }
       else if (n.tipo_novedad === 'NOTA' && /^Plan cambiado:/.test(n.descripcion || '')) { r.plan = true; r.detallePlan = n.descripcion }
     }

@@ -87,6 +87,9 @@ function DetalleRecat({ paso, servicioId, puedeValidar, onValidada }) {
       {rango && <div><b>Rango:</b> {rango}</div>}
       {peso && <div><b>Peso:</b> {peso}</div>}
       {plan && <div><b>Valor del plan:</b> {plan}</div>}
+      {info.sinDetalle && (
+        <div className="text-[#0E7490]">Sin rango registrado (la hizo una versión vieja de la app): revisar con el peso y el valor.</div>
+      )}
       {info.origen && ORIGEN_RECAT_LABEL[info.origen] && (
         <div className="text-[#0E7490]">Desde {ORIGEN_RECAT_LABEL[info.origen]}</div>
       )}
@@ -126,7 +129,7 @@ function DetalleRecat({ paso, servicioId, puedeValidar, onValidada }) {
  * Sin cambios registrados no renderiza nada: el valor nunca se movió y la caja
  * de pago ya muestra el total.
  */
-export default function HistorialValor({ servicioId, valorTotal, className = '' }) {
+export default function HistorialValor({ servicioId, valorTotal, className = '', onRecatValidada }) {
   const [pasos, setPasos] = useState(null)   // null = cargando
   const { personalData } = useAuth() || {}
   // Validar una recategorización es de coordinación (la RPC lo vuelve a exigir).
@@ -139,6 +142,9 @@ export default function HistorialValor({ servicioId, valorTotal, className = '' 
       revisado_en: r.revisado_en || new Date().toISOString(),
       revisor: r.quien ? { nombre, apellido: resto.join(' ') } : p.revisor,
     }))
+    // Quien muestra la etiqueta (tarjeta del Kanban, fila de Gestión) relee ese
+    // servicio para apagar la chapa «Por validar» sin recargar.
+    onRecatValidada?.(id)
   }
 
   useEffect(() => {

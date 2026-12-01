@@ -52,7 +52,7 @@ function Box({ icon: Icon, titulo, children }) {
   )
 }
 
-export default function FichaServicio({ servicioId, onClose }) {
+export default function FichaServicio({ servicioId, onClose, onRecatValidada }) {
   const [loading, setLoading]   = useState(true)
   const [error, setError]       = useState('')
   const [svc, setSvc]           = useState(null)
@@ -339,7 +339,8 @@ export default function FichaServicio({ servicioId, onClose }) {
                   {fmt(svc.comision_aliado)} {svc.comision_descontada ? '(descontada del recibo)' : '(se cuadra aparte)'}
                 </Dato>
               )}
-              <HistorialValor servicioId={svc?.id} valorTotal={svc?.valor_total} className="mt-2" />
+              <HistorialValor servicioId={svc?.id} valorTotal={svc?.valor_total} className="mt-2"
+                onRecatValidada={onRecatValidada} />
             </Box>
           </div>
 

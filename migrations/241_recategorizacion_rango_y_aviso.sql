@@ -32,6 +32,14 @@
 --  · Sin backfill: las recategorizaciones viejas no tienen el rango anterior y
 --    no se inventa. El frontend muestra de ellas lo que haya (kilos nuevos y
 --    valor antes/después) y no ofrece validarlas.
+--  · `novedades_servicio` tiene `auth_full FOR ALL TO authenticated USING (true)`
+--    (supabase/security/02_hardening.sql): sin guardia, un técnico o un
+--    comercial podría hacer PATCH de `revisado_en` o insertar una novedad que
+--    nazca validada. La guardia (§2b) lo cierra con el patrón de la 188.
+--  · Una RECATEGORIZACION_PESO que llega SIN `recategorizacion` (bundle viejo
+--    de la PWA del técnico que aún no se actualizó) avisaría por la campana sin
+--    poder validarse: la guardia la marca `{"sin_detalle": true}` y queda
+--    validable. Las de solo comisión no (no son recategorización).
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -81,8 +89,11 @@ DECLARE
   v_quien   text;
   v_mascota text;
   v_plan    text;
-  v_ra      text := public.fn_etiqueta_rango_peso(v_rec ->> 'rango_antes');
-  v_rd      text := public.fn_etiqueta_rango_peso(v_rec ->> 'rango_despues');
+  v_ra      text;
+  v_rd      text;
+  v_rc      text;
+  v_pa      text;
+  v_pd      text;
   v_partes  text[] := ARRAY[]::text[];
   v_titulo  text;
   v_mensaje text;
@@ -93,6 +104,12 @@ BEGIN
      AND COALESCE(NEW.descripcion, '') NOT ILIKE '%valor%' THEN
     RETURN NEW;
   END IF;
+
+  -- Dentro del BEGIN (no en el DECLARE) para que un fallo quede cubierto por el
+  -- EXCEPTION de abajo y nunca tumbe el INSERT de la novedad.
+  v_ra := public.fn_etiqueta_rango_peso(v_rec ->> 'rango_antes');
+  v_rd := public.fn_etiqueta_rango_peso(v_rec ->> 'rango_despues');
+  v_rc := public.fn_etiqueta_rango_peso(v_rec ->> 'rango_antes_cobrado');
 
   v_autor := COALESCE(NEW.registrado_por, public.mi_personal_id());
 
@@ -118,14 +135,17 @@ BEGIN
 
   v_partes := v_partes || (COALESCE(v_mascota, 'Mascota') || COALESCE(' (' || v_plan || ')', ''));
   IF v_ra IS NOT NULL AND v_rd IS NOT NULL THEN
-    v_partes := v_partes || CASE WHEN v_ra = v_rd THEN v_rd || ' (mismo rango)' ELSE v_ra || ' → ' || v_rd END;
+    v_partes := v_partes || (CASE WHEN v_ra = v_rd THEN v_rd || ' (mismo rango)' ELSE v_ra || ' → ' || v_rd END
+      || CASE WHEN v_rc IS NOT NULL AND v_rc <> v_ra THEN ' (cobrado como ' || v_rc || ')' ELSE '' END);
   ELSIF v_rd IS NOT NULL THEN
     v_partes := v_partes || ('→ ' || v_rd);
   END IF;
   IF v_rec ? 'peso_despues_kg' THEN
-    v_partes := v_partes || (
-      COALESCE(replace(rtrim(rtrim(to_char((v_rec ->> 'peso_antes_kg')::numeric, 'FM99990.00'), '0'), '.'), '.', ',') || ' → ', '')
-      || replace(rtrim(rtrim(to_char((v_rec ->> 'peso_despues_kg')::numeric, 'FM99990.00'), '0'), '.'), '.', ',') || ' kg');
+    -- 12.30 → '12,3'. Si el peso no cambió (recategorización por especie) no
+    -- se repite «2 → 2 kg», igual que textoCambioPeso() del frontend.
+    v_pa := replace(rtrim(rtrim(to_char((v_rec ->> 'peso_antes_kg')::numeric,   'FM99990.00'), '0'), '.'), '.', ',');
+    v_pd := replace(rtrim(rtrim(to_char((v_rec ->> 'peso_despues_kg')::numeric, 'FM99990.00'), '0'), '.'), '.', ',');
+    v_partes := v_partes || (CASE WHEN v_pa IS NOT NULL AND v_pa <> v_pd THEN v_pa || ' → ' ELSE '' END || v_pd || ' kg');
   END IF;
   IF NEW.valor_antes IS NOT NULL AND NEW.valor_despues IS NOT NULL THEN
     v_partes := v_partes || ('valor $' || replace(to_char(round(NEW.valor_antes), 'FM999,999,999,990'), ',', '.')
@@ -173,6 +193,49 @@ CREATE TRIGGER trg_avisar_recategorizacion
   FOR EACH ROW
   WHEN (NEW.tipo_novedad = 'RECATEGORIZACION_PESO')
   EXECUTE FUNCTION public.fn_avisar_recategorizacion();
+
+-- ── 2b. Guardia de la validación ────────────────────────────────────────────
+-- Mismo patrón que fn_personal_guardia (migr. 188), y por la misma razón SIN
+-- `SECURITY DEFINER`: dentro de una función así current_user sería el dueño
+-- (postgres) y la guardia nunca se activaría. Solo frena al NAVEGADOR (rol
+-- authenticated) que no es coordinación. No frena a:
+--   · la RPC validar_recategorizacion (SECURITY DEFINER → aquí current_user es
+--     su dueño, no 'authenticated'), que es el camino normal;
+--   · el backend (orbit_backend), postgres ni service_role.
+-- Además rellena `{"sin_detalle": true}` en las recategorizaciones de precio
+-- que llegan sin detalle (ver encabezado), para que se puedan validar.
+CREATE OR REPLACE FUNCTION public.fn_novedad_revision_guardia()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF TG_OP = 'INSERT'
+     AND NEW.tipo_novedad = 'RECATEGORIZACION_PESO'
+     AND NEW.recategorizacion IS NULL
+     AND NOT (COALESCE(NEW.descripcion, '') ILIKE '%comisi%'
+              AND COALESCE(NEW.descripcion, '') NOT ILIKE '%valor%') THEN
+    NEW.recategorizacion := '{"sin_detalle": true}'::jsonb;
+  END IF;
+
+  -- IF anidado a propósito: es_coordinacion() solo se consulta cuando de verdad
+  -- se tocan las columnas de validación (no en cada novedad que se inserta).
+  IF current_user = 'authenticated'
+     AND (   (TG_OP = 'INSERT' AND (NEW.revisado_en IS NOT NULL OR NEW.revisado_por IS NOT NULL))
+          OR (TG_OP = 'UPDATE' AND (NEW.revisado_en  IS DISTINCT FROM OLD.revisado_en
+                                 OR NEW.revisado_por IS DISTINCT FROM OLD.revisado_por))) THEN
+    IF NOT public.es_coordinacion() THEN
+      RAISE EXCEPTION 'Solo coordinación puede validar una recategorización (usa «Validar» en el historial de valor del servicio)'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.fn_novedad_revision_guardia() FROM PUBLIC, anon;
+
+-- `UPDATE OF` las dos columnas: un UPDATE que no las nombra (p. ej. corregir una
+-- descripción) ni siquiera entra a la función.
+DROP TRIGGER IF EXISTS trg_novedad_revision_guardia ON public.novedades_servicio;
+CREATE TRIGGER trg_novedad_revision_guardia
+  BEFORE INSERT OR UPDATE OF revisado_en, revisado_por ON public.novedades_servicio
+  FOR EACH ROW EXECUTE FUNCTION public.fn_novedad_revision_guardia();
 
 -- ── 3. Validar (coordinación) ───────────────────────────────────────────────
 -- `p_novedad_id` va como TEXTO y se compara con `id::text`: así no depende del
@@ -246,11 +309,33 @@ COMMIT;
 -- SELECT column_name FROM information_schema.columns
 --  WHERE table_name = 'novedades_servicio'
 --    AND column_name IN ('recategorizacion','revisado_por','revisado_en');           -- 3 filas
--- SELECT tgname FROM pg_trigger WHERE tgname = 'trg_avisar_recategorizacion';       -- 1 fila
+-- SELECT tgname FROM pg_trigger
+--  WHERE tgname IN ('trg_avisar_recategorizacion', 'trg_novedad_revision_guardia');  -- 2 filas
 -- SELECT has_function_privilege('anon', 'public.validar_recategorizacion(text, uuid)', 'EXECUTE');  -- f
 -- -- ¿Hay CHECK sobre notificaciones.tipo? (si lo hubiera, el aviso fallaría con WARNING y sin avisar)
 -- SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
 --  WHERE conrelid = 'public.notificaciones'::regclass AND contype = 'c';
+-- -- Guardia: un NO coordinador (rol authenticated) no puede validar a mano.
+-- -- Con un correo que NO sea de coordinación (o inexistente) → ERROR 42501:
+--   BEGIN;
+--     SET LOCAL ROLE authenticated;
+--     SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000000","email":"nadie@ejemplo.invalid","role":"authenticated"}', true);
+--     UPDATE public.novedades_servicio SET revisado_en = now()
+--      WHERE id = (SELECT id FROM public.novedades_servicio WHERE tipo_novedad = 'RECATEGORIZACION_PESO' LIMIT 1);
+--   ROLLBACK;   -- debe haber fallado con «Solo coordinación puede validar…»
+-- -- Y la RPC, con el correo de un ADMIN/COORDINADOR activo, SÍ pasa (la guardia
+-- -- ve current_user = dueño de la función, no 'authenticated'):
+--   BEGIN;
+--     SET LOCAL ROLE authenticated;
+--     SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000000","email":"<correo de coordinación>","role":"authenticated"}', true);
+--     SELECT public.validar_recategorizacion(n.id::text, n.servicio_id)
+--       FROM public.novedades_servicio n
+--      WHERE n.tipo_novedad = 'RECATEGORIZACION_PESO' AND n.recategorizacion IS NOT NULL LIMIT 1;
+--   ROLLBACK;   -- debe devolver {revisado_en, revisado_por, quien}
+-- -- Relleno sin_detalle (bundle viejo): dentro de BEGIN … ROLLBACK, insertar una
+-- -- RECATEGORIZACION_PESO con «valor» en el texto y SIN recategorizacion →
+-- -- RETURNING recategorizacion debe dar {"sin_detalle": true}.
+--
 -- -- Pendientes de validar:
 -- SELECT n.created_at, m.nombre, n.recategorizacion ->> 'rango_antes' AS antes,
 --        n.recategorizacion ->> 'rango_despues' AS despues, n.descripcion
@@ -263,7 +348,9 @@ COMMIT;
 -- ── Reversa ─────────────────────────────────────────────────────────────────
 --   BEGIN;
 --     DROP TRIGGER IF EXISTS trg_avisar_recategorizacion ON public.novedades_servicio;
+--     DROP TRIGGER IF EXISTS trg_novedad_revision_guardia ON public.novedades_servicio;
 --     DROP FUNCTION IF EXISTS public.fn_avisar_recategorizacion();
+--     DROP FUNCTION IF EXISTS public.fn_novedad_revision_guardia();
 --     DROP FUNCTION IF EXISTS public.validar_recategorizacion(text, uuid);
 --     DROP FUNCTION IF EXISTS public.fn_etiqueta_rango_peso(text);
 --     DROP INDEX IF EXISTS public.idx_novedades_recat_por_validar;
