@@ -15,7 +15,10 @@ Regla del cuadre: cada servicio tiene un valor NETO (lo que paga el cliente) y u
 (la comisión descontada NO es plata que falte). Solo falta plata si recogió MENOS que el neto;
 recogió "de más" solo si supera el bruto. Facturación mensual: el técnico no recoge esa plata,
 el aliado la debe con la factura del mes. "Sin recibo": el técnico recogió la mascota pero no
-cobró — hay que gestionar ese cobro. Respondes en español de Colombia, con montos en pesos.`
+cobró — hay que gestionar ese cobro. "ingreso_adicional": plata que el técnico recibió por fuera
+de los servicios (saldo viejo, cartera de una veterinaria, abono); está cuadrada por construcción
+y su efectivo se suma a lo que entrega — no es una mascota ni un faltante.
+Respondes en español de Colombia, con montos en pesos.`
 
 const num = v => Number(v) || 0
 const trunca = (s, n) => {
@@ -102,7 +105,11 @@ export async function analizarCuadre({ cuadreId }) {
       recogido:              num(it.total_cobrado),
       efectivo:              num(it.efectivo),
       digital:               num(it.digital),
-      digital_con_comprobante: num(it.digital) > 0 ? conComprobante.has(it.servicio_id) : null,
+      // Un ingreso adicional (migr. 244) no tiene servicio: su soporte vive en el
+      // ingreso y la DB no deja registrarlo sin él si no es efectivo. Sin esto,
+      // la IA lo señalaría como "pago digital sin comprobante".
+      digital_con_comprobante: num(it.digital) > 0 ? (it.es_ingreso_adicional ? true : conComprobante.has(it.servicio_id)) : null,
+      ingreso_adicional:     it.es_ingreso_adicional ? true : undefined,
       sin_recibo:            !!it.sin_recibo,
       cancelado:             !!it.es_cancelado,
       estado_revision:       it.estado_conciliacion || 'SIN_REVISAR',

@@ -176,3 +176,14 @@ Comisiones** (estado *Pagada* + fecha, recibo y lo que quede pendiente) y la fil
 - **Fase 6 — RLS por-técnico**: `supabase/security/05_recibos_hardening.sql` (policies
   estrictas COMENTADAS). Activar solo tras backfill de `personal.auth_user_id`.
 - Badge contador de pendientes en el tab Recibos. Filtros/búsqueda (búsqueda ya existe).
+
+## Ingresos adicionales (2026-12-01, migr. 244)
+
+Plata que el técnico recibe y que **no es del servicio que atiende** (saldo viejo de otro servicio,
+cartera de una vet, abono) **NO va en el recibo**: inflaría ese servicio. Va en *Mis pagos ›
+➕ Ingresos* (atajo arriba de la pestaña Recibos). Valor, tipo, concepto, medio, comprobante
+(obligatorio si no es efectivo, con `ComprobanteUploader`) y servicio/veterinaria de referencia.
+El borrador del formulario vive en localStorage (`tecnico_ingreso_adicional_borrador`) para
+sobrevivir a un reinicio de la PWA. No se carga nada al arrancar la app: solo al abrir la vista.
+Entra a su cuadre como línea aparte y no toca el pago de ningún servicio. Detalle en
+`docs/Finanzas_Cuadre_Flujo.md` §5.

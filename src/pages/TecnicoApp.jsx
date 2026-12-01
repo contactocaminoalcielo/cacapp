@@ -26,6 +26,14 @@ import { EMPRESA } from '@/lib/reciboPdf'
 import { cargarPagoServicios, cargarPagoServicio } from '@/lib/pagoAdicionales'
 import { PagoTag } from '@/components/produccion/PagoAdicional'
 import { calcularEstadoPago, insertarNovedadPago } from '@/lib/servicios'
+import {
+  TIPOS_INGRESO, validarIngreso, valorNumerico, exigeSoporte, etiquetaTipoIngreso,
+  puedeAnularIngreso, esFilaIngreso, resumenIngresosCuadre,
+} from '@/lib/ingresosAdicionales'
+import {
+  listarIngresosTecnico, registrarIngresoAdicional, anularIngresoAdicional, abrirSoporteIngreso,
+} from '@/lib/ingresosAdicionalesApi'
+import { BuscadorReferencia, ChipEstadoIngreso, referenciaIngreso } from '@/components/finanzas/IngresosAdicionales'
 
 const POLL = 30_000
 // Contadores de pestañas y pool de entregas: se refrescan tras una acción del
@@ -3960,7 +3968,11 @@ export default function TecnicoApp() {
             />
           </div>
         ) : tab === 'recibo' ? (
-          <ReciboTab tecnico={tecnico} onCount={setRecibosPend} />
+          <ReciboTab tecnico={tecnico} onCount={setRecibosPend}
+            onIngresoAdicional={() => {
+              try { localStorage.setItem('tecnico_pagos_vista', 'ingresos') } catch (_) {}
+              setTab('mis_cuadres')
+            }} />
         ) : tab === 'comprobantes' ? (
           <ComprobanteTab tecnico={tecnico} onCount={setCompPend} />
         ) : tab === 'mis_cuadres' ? (
@@ -4123,22 +4135,356 @@ function MisCuadresTab({ tecnico, onIrComprobantes }) {
       const v = localStorage.getItem('tecnico_pagos_vista')
       if (v) {
         localStorage.removeItem('tecnico_pagos_vista')
-        if (v === 'cuadres' || v === 'bitacora') return v
+        if (v === 'cuadres' || v === 'bitacora' || v === 'ingresos') return v
       }
     } catch (_) { /* privado/incógnito */ }
+    // Un formulario de ingreso a medio llenar (la PWA se reinició al elegir el
+    // comprobante) vuelve a abrirse solo: si no, el técnico repite todo.
+    if (leerBorradorIngreso(tecnico?.id)) return 'ingresos'
     return 'bitacora'
   })
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-gray-100">
-        {[['bitacora', '📒 Bitácora'], ['cuadres', '💵 Cuadres']].map(([k, l]) => (
+      <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-gray-100">
+        {[['bitacora', '📒 Bitácora'], ['cuadres', '💵 Cuadres'], ['ingresos', '➕ Ingresos']].map(([k, l]) => (
           <button key={k} onClick={() => setVista(k)}
             className={`py-2 rounded-xl text-[13px] font-bold transition-all ${vista === k ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-400'}`}>
             {l}
           </button>
         ))}
       </div>
-      {vista === 'bitacora' ? <BitacoraTab tecnico={tecnico} /> : <CuadresList tecnico={tecnico} onIrComprobantes={onIrComprobantes} />}
+      {vista === 'bitacora' ? <BitacoraTab tecnico={tecnico} />
+        : vista === 'ingresos' ? <IngresosAdicionalesTab tecnico={tecnico} />
+        : <CuadresList tecnico={tecnico} onIrComprobantes={onIrComprobantes} />}
+    </div>
+  )
+}
+
+// ─── INGRESOS ADICIONALES (migración 244) ───────────────────────────────────
+// Plata que el técnico recibe y que NO es del servicio que atiende: un saldo
+// viejo de otro servicio, la cartera de una vet, un abono. Va aparte del recibo
+// (meterla ahí inflaría ese servicio) y entra a su cuadre como línea propia.
+// NUNCA toca el valor ni el estado de pago de ningún servicio: el servicio y la
+// veterinaria son solo referencia. Reglas en src/lib/ingresosAdicionales.js.
+//
+// Pantalla LIVIANA a propósito: el formulario es un early-return sin la lista
+// montada, el comprobante se sube con ComprobanteUploader (stash en IndexedDB
+// antes de subir, sin decodificar la imagen) y el borrador del formulario vive
+// en localStorage — si Android mata la PWA al volver del selector, el técnico
+// regresa al mismo formulario con el comprobante ya subido o reanudándose.
+// Nada de esto se carga al arrancar la app: solo al abrir esta vista.
+const BORRADOR_INGRESO_KEY = 'tecnico_ingreso_adicional_borrador'
+function leerBorradorIngreso(tecnicoId) {
+  try {
+    const b = JSON.parse(localStorage.getItem(BORRADOR_INGRESO_KEY) || 'null')
+    // Uno de otro técnico (celular compartido) o de hace más de un día no se reabre.
+    if (!b || b.tecnicoId !== tecnicoId || Date.now() - (b.ts || 0) > 24 * 3600_000) return null
+    return b
+  } catch (_) { return null }
+}
+function guardarBorradorIngreso(b) {
+  try { localStorage.setItem(BORRADOR_INGRESO_KEY, JSON.stringify({ ...b, ts: Date.now() })) } catch (_) {}
+}
+function borrarBorradorIngreso() {
+  try { localStorage.removeItem(BORRADOR_INGRESO_KEY) } catch (_) {}
+}
+
+function IngresosAdicionalesTab({ tecnico }) {
+  const [lista, setLista]       = useState(null)   // null = cargando
+  const [listErr, setListErr]   = useState('')
+  const [form, setForm]         = useState(() => leerBorradorIngreso(tecnico?.id))
+  const [subiendo, setSubiendo] = useState(false)
+  const [guardando, setGuardando] = useState(false)
+  const [err, setErr]           = useState('')
+  const [okMsg, setOkMsg]       = useState('')
+  const [anulando, setAnulando] = useState(null)   // ingreso con el motivo abierto
+  const [motivo, setMotivo]     = useState('')
+
+  async function cargar() {
+    if (!tecnico?.id) return
+    setListErr('')
+    try { setLista(await listarIngresosTecnico(tecnico.id, { recientes: 10 })) }
+    catch (e) {
+      setLista([])
+      setListErr(/tecnico_ingresos_adicionales|PGRST20[05]|42P01/.test(String(e?.message || e?.code || ''))
+        ? 'Esta opción todavía no está habilitada. Avísale a coordinación.'
+        : 'No se pudo cargar. Revisa la señal y toca Actualizar.')
+    }
+  }
+  useEffect(() => { cargar() }, [tecnico?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cada cambio del formulario queda en localStorage (no en memoria): es lo que
+  // sobrevive a un reinicio de la PWA.
+  function actualizar(patch) {
+    setForm(prev => {
+      const nuevo = { ...prev, ...patch }
+      guardarBorradorIngreso(nuevo)
+      return nuevo
+    })
+  }
+  function abrirForm() {
+    const nuevo = {
+      tecnicoId: tecnico.id, idem: crypto.randomUUID(),
+      valor: '', tipo: 'SALDO_SERVICIO', metodo: 'EFECTIVO', concepto: '', pagador: '',
+      ref: null, soportePath: '', soporteUrl: '',
+    }
+    guardarBorradorIngreso(nuevo)
+    setForm(nuevo); setErr(''); setOkMsg('')
+  }
+  function cerrarForm() {
+    borrarBorradorIngreso()
+    setForm(null); setErr('')
+  }
+
+  async function guardar() {
+    const e = validarIngreso({ ...form, subiendoSoporte: subiendo })
+    if (e) { setErr(e); return }
+    const valor = valorNumerico(form.valor)
+    if (!window.confirm(`¿Registrar ${fmt(valor)} en ${form.metodo}?\n\n${form.metodo === 'EFECTIVO'
+      ? 'Es efectivo: lo entregas en tu próximo cuadre.'
+      : 'No es efectivo: entra a la cuenta de la empresa, no a lo que entregas.'}`)) return
+    setGuardando(true); setErr('')
+    try {
+      await registrarIngresoAdicional({
+        tecnicoId: tecnico.id,
+        valor, metodo: form.metodo, tipo: form.tipo,
+        concepto: form.concepto.trim(), pagador: (form.pagador || '').trim(),
+        soportePath: form.soportePath || null,
+        servicioId: form.ref?.servicioId || null, aliadoId: form.ref?.aliadoId || null,
+        // La llave nace con el formulario y se guarda con él: si la señal se cae
+        // después de que el servidor guardó, el reintento devuelve el mismo ingreso.
+        idempotencyKey: form.idem,
+      })
+      // Aviso a coordinación (best-effort, nunca frena).
+      ;(async () => {
+        try {
+          const { data: coords } = await db.from('personal')
+            .select('id').in('rol_principal_id', [1, 6]).eq('activo', true)
+          await Promise.all((coords || []).map(c => crearNotificacion({
+            para_personal_id: c.id,
+            de_personal_id:   tecnico.id,
+            tipo:             'INGRESO_ADICIONAL',
+            titulo:           `${tecnico?.nombre || 'El técnico'} registró un ingreso adicional`,
+            mensaje:          `${fmt(valor)} en ${form.metodo} · ${etiquetaTipoIngreso(form.tipo)}: ${form.concepto.trim().slice(0, 120)}`,
+            servicio_id:      form.ref?.servicioId || null,
+            datos:            { valor, metodo: form.metodo, tipo: form.tipo },
+          })))
+        } catch (_) { /* best-effort */ }
+      })()
+      borrarBorradorIngreso()
+      setForm(null)
+      setOkMsg(`Ingreso de ${fmt(valor)} registrado. Entra en tu próximo cuadre.`)
+      cargar()
+    } catch (ex) {
+      setErr(String(ex?.message || ex).replace(/^[A-Z_]+:\s*/, '').slice(0, 200))
+    } finally {
+      setGuardando(false)
+    }
+  }
+
+  async function anular(ing) {
+    if (motivo.trim().length < 5) { alert('Escribe el motivo (mínimo 5 letras).'); return }
+    try {
+      await anularIngresoAdicional(ing.id, motivo.trim(), tecnico.id)
+      setAnulando(null); setMotivo('')
+      cargar()
+    } catch (ex) {
+      alert('No se pudo anular: ' + String(ex?.message || ex).replace(/^[A-Z_]+:\s*/, ''))
+    }
+  }
+
+  // ── Formulario (early-return: la lista no queda montada debajo) ──
+  if (form) {
+    const valor = valorNumerico(form.valor)
+    const modoRef = form.tipo === 'CARTERA_VETERINARIA' ? 'veterinaria' : (form.tipo === 'OTRO' ? null : 'servicio')
+    const pideSoporte = exigeSoporte(form.metodo)
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <button onClick={cerrarForm} className="p-2 -ml-2 rounded-lg text-gray-500"><X size={18} /></button>
+          <div className="font-bold text-gray-900 text-[15px]">Registrar ingreso adicional</div>
+        </div>
+        <div className="rounded-xl px-3 py-2 text-[11px]" style={{ background: '#F0FDFA', color: '#115E59', border: '1px solid #99F6E4' }}>
+          Para plata que <strong>no es del servicio que atendiste</strong>. No cambia el valor ni el pago de ningún servicio:
+          coordinación la revisa en tu cuadre.
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">Valor recibido</label>
+          <input inputMode="numeric" value={form.valor} onChange={e => actualizar({ valor: e.target.value })}
+            placeholder="Ej: 150000"
+            className="w-full px-3 py-3 rounded-xl border text-[18px] font-bold outline-none bg-white" style={{ borderColor: '#E5E7EB' }} />
+          {valor > 0 && <div className="text-[12px] text-gray-500 mt-1">{fmt(valor)}</div>}
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">¿De qué es?</label>
+          <div className="grid grid-cols-2 gap-1.5">
+            {TIPOS_INGRESO.map(t => (
+              <button key={t.key} type="button" onClick={() => actualizar({ tipo: t.key, ref: null })}
+                className="px-2 py-2 rounded-xl text-[12px] font-semibold border text-left"
+                style={form.tipo === t.key
+                  ? { background: '#0F766E', color: '#fff', borderColor: '#0F766E' }
+                  : { background: '#fff', color: '#374151', borderColor: '#E5E7EB' }}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {modoRef && (
+          <div>
+            <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">
+              {modoRef === 'veterinaria' ? '¿Qué veterinaria?' : '¿De qué mascota?'} <span className="font-normal normal-case text-gray-400">(opcional)</span>
+            </label>
+            <BuscadorReferencia modo={modoRef} valor={form.ref} onElegir={r => actualizar({ ref: r })} />
+          </div>
+        )}
+
+        <div>
+          <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">Concepto</label>
+          <textarea rows={3} value={form.concepto} onChange={e => actualizar({ concepto: e.target.value })}
+            placeholder="Quién te pagó y de qué. Ej: la dueña de LUNA pagó el saldo que debía"
+            className="w-full px-3 py-2 rounded-xl border text-[13px] outline-none resize-none bg-white" style={{ borderColor: '#E5E7EB' }} />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">Quién pagó <span className="font-normal normal-case text-gray-400">(opcional)</span></label>
+          <input value={form.pagador || ''} onChange={e => actualizar({ pagador: e.target.value })}
+            className="w-full px-3 py-2.5 rounded-xl border text-[13px] outline-none bg-white" style={{ borderColor: '#E5E7EB' }} />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">Medio de pago</label>
+          <select value={form.metodo} onChange={e => actualizar({ metodo: e.target.value })}
+            className="w-full px-3 py-2.5 rounded-xl border text-[13px] outline-none bg-white" style={{ borderColor: '#E5E7EB' }}>
+            {METODOS_PAGO.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide">
+            Comprobante {pideSoporte
+              ? <span className="text-red-600 normal-case">(obligatorio)</span>
+              : <span className="font-normal normal-case text-gray-400">(opcional en efectivo: foto del recibo que firmaste)</span>}
+          </label>
+          <ComprobanteUploader
+            servicioId={`ingreso_${tecnico.id}`}
+            stashId={form.idem}
+            actualUrl={form.soporteUrl || ''}
+            onSubiendo={setSubiendo}
+            onSubido={async (publicUrl, path) => { actualizar({ soportePath: path, soporteUrl: publicUrl }) }}
+          />
+        </div>
+
+        {err && (
+          <div className="flex items-start gap-2 rounded-xl px-3 py-2 text-[12px]" style={{ background: '#FEF2F2', color: '#B91C1C' }}>
+            <AlertCircle size={14} className="flex-shrink-0 mt-0.5" /> {err}
+          </div>
+        )}
+
+        <button onClick={guardar} disabled={guardando || subiendo}
+          className="w-full py-3 rounded-xl text-[14px] font-bold text-white active:scale-[0.98] transition-transform disabled:opacity-60"
+          style={{ background: '#0F766E' }}>
+          {guardando ? 'Guardando…' : subiendo ? 'Subiendo comprobante…' : `Registrar ${valor > 0 ? fmt(valor) : 'ingreso'}`}
+        </button>
+      </div>
+    )
+  }
+
+  // ── Lista ──
+  const pendientes = (lista || []).filter(i => !i.cuadre_id && i.estado !== 'ANULADO')
+  const efectivoPend = pendientes.filter(i => i.metodo === 'EFECTIVO').reduce((a, i) => a + (Number(i.valor) || 0), 0)
+  return (
+    <div className="space-y-3">
+      <button onClick={abrirForm}
+        className="w-full py-3 rounded-2xl text-[14px] font-bold text-white flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+        style={{ background: '#0F766E' }}>
+        <Plus size={16} /> Registrar ingreso adicional
+      </button>
+      <p className="text-[11px] text-gray-500 px-1">
+        Úsalo cuando te paguen algo que <strong>no es del servicio que estás atendiendo</strong>: un saldo viejo,
+        la cartera de una veterinaria, un abono. No va en el recibo de hoy.
+      </p>
+
+      {okMsg && (
+        <div className="flex items-center gap-2 rounded-xl px-3 py-2 text-[12px] font-semibold" style={{ background: '#DCFCE7', color: '#166534' }}>
+          <CheckCircle size={14} /> {okMsg}
+        </div>
+      )}
+
+      {pendientes.length > 0 && (
+        <div className="rounded-2xl p-3 border bg-white" style={{ borderColor: '#99F6E4' }}>
+          <div className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Por cuadrar</div>
+          <div className="flex items-baseline justify-between mt-0.5">
+            <span className="text-[12px] text-gray-600">{pendientes.length} ingreso{pendientes.length !== 1 ? 's' : ''}</span>
+            <span className="text-[13px] text-gray-700">Efectivo a entregar: <strong className="tabular-nums">{fmt(efectivoPend)}</strong></span>
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between">
+        <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Tus ingresos adicionales</div>
+        <button onClick={cargar} className="text-[11px] font-bold px-2.5 py-1 rounded-lg" style={{ background: '#CCFBF1', color: '#0F766E' }}>↻ Actualizar</button>
+      </div>
+      {listErr && <div className="text-[12px] rounded-xl px-3 py-2" style={{ background: '#FEF3C7', color: '#92400E' }}>{listErr}</div>}
+      {lista === null ? (
+        <div className="text-center py-10 text-gray-400 text-sm">Cargando…</div>
+      ) : lista.length === 0 && !listErr ? (
+        <EmptyState icon="➕" texto="No has registrado ingresos adicionales" sub="Cuando te paguen algo por fuera del servicio, regístralo aquí con su comprobante." />
+      ) : (
+        <div className="space-y-2">
+          {lista.map(ing => {
+            const anulado = ing.estado === 'ANULADO'
+            const ref = referenciaIngreso(ing)
+            return (
+              <div key={ing.id} className="rounded-2xl border bg-white p-3" style={{ borderColor: '#E5E7EB', opacity: anulado ? 0.6 : 1 }}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className={`text-[16px] font-extrabold tabular-nums ${anulado ? 'line-through text-gray-400' : 'text-gray-900'}`}>{fmt(ing.valor)}</div>
+                    <div className="text-[11px] font-bold" style={{ color: ing.metodo === 'EFECTIVO' ? '#15803D' : '#1E40AF' }}>
+                      {ing.metodo} · {etiquetaTipoIngreso(ing.tipo)}
+                    </div>
+                  </div>
+                  <ChipEstadoIngreso ing={ing} />
+                </div>
+                <div className="text-[12px] text-gray-700 mt-1">{ing.concepto}</div>
+                {ref && <div className="text-[11px] text-gray-500 mt-0.5">{ref}</div>}
+                <div className="text-[10px] text-gray-400 mt-1">
+                  {ing.registrado_en ? new Date(ing.registrado_en).toLocaleString('es-CO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+                  {ing.registrado_por && ing.registrado_por !== tecnico.id ? ' · lo registró coordinación' : ''}
+                </div>
+                {anulado && <div className="text-[11px] text-red-600 mt-1">Anulado: {ing.anulado_motivo}</div>}
+                <div className="flex gap-2 mt-2">
+                  {ing.soporte_path && (
+                    <button onClick={() => abrirSoporteIngreso(ing.soporte_path)}
+                      className="flex-1 py-2 rounded-xl text-[12px] font-semibold border text-[#1A5CD8]" style={{ borderColor: '#BFDBFE' }}>
+                      Ver comprobante
+                    </button>
+                  )}
+                  {puedeAnularIngreso(ing, { personalId: tecnico.id }) && anulando !== ing.id && (
+                    <button onClick={() => { setAnulando(ing.id); setMotivo('') }}
+                      className="flex-1 py-2 rounded-xl text-[12px] font-semibold border text-red-600" style={{ borderColor: '#FECACA' }}>
+                      Me equivoqué, anular
+                    </button>
+                  )}
+                </div>
+                {anulando === ing.id && (
+                  <div className="mt-2 space-y-2">
+                    <textarea rows={2} value={motivo} onChange={e => setMotivo(e.target.value)} autoFocus
+                      placeholder="¿Por qué lo anulas? Ej: puse mal el valor"
+                      className="w-full px-3 py-2 rounded-xl border text-[13px] outline-none resize-none" style={{ borderColor: '#FECACA' }} />
+                    <div className="flex gap-2">
+                      <button onClick={() => anular(ing)} className="flex-1 py-2 rounded-xl text-[12px] font-bold text-white" style={{ background: '#DC2626' }}>Anular</button>
+                      <button onClick={() => setAnulando(null)} className="px-4 py-2 rounded-xl text-[12px] font-semibold text-gray-500 border" style={{ borderColor: '#E5E7EB' }}>Cancelar</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -4253,6 +4599,11 @@ function CuadresList({ tecnico, onIrComprobantes }) {
                     <MiLinea label="Recogido (clientes)" val={c.total_cobrado} />
                     <MiLinea label="Digital → empresa" val={c.digital_empresa} />
                     <MiLinea label="Efectivo en tu poder" val={c.efectivo_recibido} />
+                    {/* Los ingresos adicionales ya vienen dentro de lo recogido y
+                        del efectivo; aquí se ven aparte (solo con el detalle cargado). */}
+                    {resumenIngresosCuadre(items[c.id]).n > 0 && (
+                      <MiLinea label="Ingresos adicionales" val={resumenIngresosCuadre(items[c.id]).total} />
+                    )}
                     <div className="flex justify-between text-[12px]">
                       <span className="font-bold text-gray-700">Efectivo a entregar</span>
                       <span className="font-extrabold text-gray-900 tabular-nums">{fmt(c.dinero_a_entregar)}</span>
@@ -4280,6 +4631,13 @@ function CuadresList({ tecnico, onIrComprobantes }) {
                           {it.es_entrega && (
                             <span className="ml-1 text-[9px] font-bold text-indigo-500">
                               COBRÉ AL ENTREGAR {fmt(it.total_cobrado)}
+                            </span>
+                          )}
+                          {/* Ingreso adicional (migr. 244): no gana nada por él, pero
+                              debe ver la plata que se le cuenta. */}
+                          {esFilaIngreso(it) && (
+                            <span className="ml-1 text-[9px] font-bold text-teal-600">
+                              INGRESO {fmt(it.total_cobrado)}{Number(it.efectivo) > 0 ? ' EN EFECTIVO' : ''}
                             </span>
                           )}
                         </span>
@@ -5596,7 +5954,7 @@ async function hidratarRecibos(svcs, tecnicoId) {
   })
 }
 
-function ReciboTab({ tecnico, onCount }) {
+function ReciboTab({ tecnico, onCount, onIngresoAdicional = null }) {
   // El módulo Recibos es independiente del flujo de recogida: consulta la DB
   // directamente (servicios ya recogidos del técnico + sus recibos guardados)
   const [items, setItems]             = useState([])
@@ -5863,6 +6221,24 @@ function ReciboTab({ tecnico, onCount }) {
             {cargando ? 'Cargando…' : '↻ Actualizar'}
           </button>
         </div>
+
+        {/* Plata que NO es de un servicio suyo de hoy (saldo viejo, cartera de una
+            vet, abono): no va en un recibo — inflaría ese servicio. Va aparte,
+            a Mis pagos › Ingresos (migr. 244). */}
+        {onIngresoAdicional && (
+          <button onClick={onIngresoAdicional}
+            className="w-full mb-3 flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left active:scale-[0.99] transition-transform"
+            style={{ background: '#F0FDFA', border: '1px solid #99F6E4' }}>
+            <Plus size={16} className="flex-shrink-0" style={{ color: '#0F766E' }} />
+            <span className="flex-1 text-[12px] font-bold" style={{ color: '#115E59' }}>
+              Registrar ingreso adicional
+              <span className="block text-[11px] font-normal" style={{ color: '#0F766E' }}>
+                ¿Te pagaron un saldo viejo o una cartera? Regístralo aparte, no en este recibo.
+              </span>
+            </span>
+            <span className="text-[16px]" style={{ color: '#0F766E' }}>›</span>
+          </button>
+        )}
 
         {/* Buscador inteligente: mascota, cliente, plan o No. de recibo (sin tildes) */}
         <div className="relative mb-3">

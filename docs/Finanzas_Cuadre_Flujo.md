@@ -386,3 +386,46 @@ esas filas NO se sobreescribe con la del ingreso del servicio (`conFechaRegistro
 
 El mensajero recuperó el tab **Mis pagos** en la app de campo: `cerrar_cuadre` v2 (migración 038)
 exige su confirmación, y sin ese tab gerencia no podría cerrarle el cuadre.
+
+## 5. Ingresos ADICIONALES del técnico (migración 244 · 2026-12-01)
+
+REPORTE ORBIT: el técnico recibe en la calle plata que **no es del servicio que atiende** (el saldo
+viejo de otro servicio, la cartera de una veterinaria, un abono suelto). Antes no tenía dónde quedar:
+metida en el recibo del día inflaba ese servicio (sobrepago o COMPLETO falso); sin registrar, el
+efectivo existía en su bolsillo y en ningún cuadre.
+
+**Dónde se registra**
+- Técnico: *Mis pagos › ➕ Ingresos* (o el botón «Registrar ingreso adicional» arriba de *Recibos*).
+  Valor, tipo (saldo de otro servicio / cartera de veterinaria / abono / otro), concepto, quién pagó,
+  medio de pago y comprobante (con el cargador liviano de campo; el borrador sobrevive a un reinicio
+  de la PWA). Servicio o veterinaria de referencia opcional.
+- Coordinación: panel **Ingresos adicionales** en *Finanzas › Cuadre con técnicos* al elegir el
+  técnico — registrar a su nombre, **validar** (revisé el soporte) y **anular** con motivo.
+
+**Tabla** `tecnico_ingresos_adicionales` (valor > 0, inmutable; se corrige anulando y registrando
+otro). Estados: `REGISTRADO` → `VALIDADO` (o `ANULADO`). `cuadre_id` = el cuadre CERRADO donde quedó.
+Toda escritura va por RPC: `registrar_ingreso_adicional`, `validar_ingreso_adicional`,
+`anular_ingreso_adicional`. Soporte obligatorio para todo lo que no sea EFECTIVO.
+
+**En el cuadre** es una clase de fila propia (`cuadre_items.es_ingreso_adicional` +
+`ingreso_adicional_id`), como el cobro en entrega:
+- **Sin `servicio_id`, a propósito**: con él se mezclaría con la recogida de ese servicio en los mapas
+  por servicio de `generar_cuadre_tecnico`, taparía su fila «sin recibo» y lo daría por cuadrado en la
+  app del técnico. La referencia vive en el ingreso.
+- **Barrido**: entra todo ingreso no anulado con `fecha <= hasta` que no esté en un cuadre CERRADO.
+  Uno registrado tarde no se pierde: cae en el siguiente cuadre.
+- Solo el **EFECTIVO** suma a lo que entrega; lo digital va a `digital_empresa`. Fila cuadrada por
+  construcción, sin transporte, recargos ni pago. No cuenta en `total_servicios`.
+- La pantalla y el PDF muestran «Total recogido (cliente)» **sin** los ingresos y una línea aparte
+  «Ingresos adicionales». `dinero_a_entregar` no cambió de fórmula.
+- En la tabla no se edita su valor, medio, pago, recargo ni lejanía.
+
+**Al cerrar** (trigger `trg_ingresos_adicionales_al_cerrar` sobre `cuadres_tecnico`): sella cada
+ingreso con el cuadre y con quién lo validó — si nadie lo validó antes, quien cerró
+(`validado_al_cerrar = true`). Se **niega** a cerrar si un ingreso del borrador se anuló después de
+generarlo, si ya está en otro cuadre cerrado (borradores solapados) o si la fila no coincide con el
+ingreso: «Actualizar cuadre» y volver a cerrar.
+
+**No toca** `valor_total`, `valor_pagado`, `estado_pago`, recibos ni comprobantes de ningún
+servicio. Si el ingreso es un saldo, coordinación lo aplica en Cartera (el servicio de referencia
+recibe una NOTA en su bitácora avisándolo).

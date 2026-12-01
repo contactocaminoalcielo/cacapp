@@ -315,6 +315,20 @@ Ver [Tenjo_Salidas_Compostaje.md](../../Tenjo_Salidas_Compostaje.md).
 - UNIQUE parcial `(cuadre_id, entrega_id)`: una entrega no entra dos veces al mismo cuadre
 - ⚠️ **Un servicio puede tener DOS filas en el mismo cuadre** (su recogida y su entrega). Todo lo
   que descarte "por servicio" tiene que mirar la clase de fila — ver la cabecera de la migr. 152
+- `cuadre_items.es_ingreso_adicional` bool + `ingreso_adicional_id` uuid →
+  `tecnico_ingresos_adicionales(id)` (**migración 244**): plata que el técnico recibió por fuera de
+  los servicios. **Sin `servicio_id`** a propósito. Entra por barrido (`fecha <= hasta`, no anulado,
+  sin cuadre CERRADO); solo el efectivo suma a lo que entrega. UNIQUE parcial `(cuadre_id,
+  ingreso_adicional_id)`
+- `tecnico_ingresos_adicionales` (**migración 244**): `tecnico_id`, `valor` (>0, ≤ 20 M), `metodo`
+  (los 6 del recibo), `tipo` (SALDO_SERVICIO/CARTERA_VETERINARIA/ABONO/OTRO), `concepto`,
+  `pagador`, `referencia`, `soporte_path` (obligatorio si no es EFECTIVO), `servicio_id` y
+  `aliado_id` solo de referencia, `fecha` (Bogotá, la pone la RPC), `registrado_por/en`, `estado`
+  REGISTRADO/VALIDADO/ANULADO, `validado_por/en`, `validacion_nota`, `validado_al_cerrar`,
+  `anulado_por/en/motivo`, `cuadre_id` (CERRADO, lo escribe el trigger), `idempotency_key`.
+  RLS: lee el técnico lo suyo y coordinación todo; **sin escritura directa** (solo RPCs
+  `registrar_/validar_/anular_ingreso_adicional`). Trigger `trg_ingresos_adicionales_al_cerrar`
+  en `cuadres_tecnico` sella y valida al CERRAR
 - `dinero_a_entregar = efectivo_recibido − total_reconocido − ajustes_manuales` (piso $0).
   Solo el **EFECTIVO** se le atribuye a la persona; lo digital es `digital_empresa`
 

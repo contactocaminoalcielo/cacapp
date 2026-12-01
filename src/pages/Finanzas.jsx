@@ -28,6 +28,9 @@ import ComprasCartera from '@/components/finanzas/ComprasCartera'
 import PagoComisionModal from '@/components/finanzas/PagoComisionModal'
 import HistorialPagosComision from '@/components/finanzas/HistorialPagosComision'
 import { etiquetaViaComision, pendienteComision } from '@/lib/pagoComisionesCalculo'
+import IngresosAdicionalesPanel from '@/components/finanzas/IngresosAdicionales'
+import { esFilaIngreso, resumenIngresosCuadre } from '@/lib/ingresosAdicionales'
+import { abrirSoporteDeIngresoId } from '@/lib/ingresosAdicionalesApi'
 
 // Estado de revisión por mascota. NULL = sin revisar. Solo dos estados:
 //  · VERIFICADO          → saldado, no se debe nada; ese dinero cuenta en Finanzas.
@@ -77,6 +80,7 @@ const CHIPS_ESTADO_CUADRE = [
   { k: 'cancelado',    label: 'Cancelados' },
   { k: 'sin_recibo',   label: 'Sin recibo' },
   { k: 'entrega',      label: 'Cobros en entrega' },
+  { k: 'ingreso',      label: 'Ingresos adicionales' },
   { k: 'fact_mensual', label: 'Fact. mensual' },
   { k: 'lejania',      label: 'Lejanía' },
 ]
@@ -693,6 +697,7 @@ export default function Finanzas() {
         (f.estados.has('cancelado')    && it.es_cancelado) ||
         (f.estados.has('sin_recibo')   && it.sin_recibo) ||
         (f.estados.has('entrega')      && it.es_entrega) ||
+        (f.estados.has('ingreso')      && esFilaIngreso(it)) ||
         (f.estados.has('fact_mensual') && esFactMensual(it)) ||
         (f.estados.has('lejania')      && it.es_lejania)
       if (!match) return false
@@ -1095,8 +1100,11 @@ export default function Finanzas() {
     // Cobro al entregar una COMPRA sin servicio (migr. 204): no tiene
     // servicio_id y su soporte vive en la entrega; la DB ya exige comprobante
     // para un medio digital (entregas_cobro_digital_con_soporte_check).
+    // Igual el ingreso adicional (migr. 244): su soporte vive en el ingreso y
+    // la DB no deja registrarlo sin él si no es efectivo.
     const faltanComprobante = cuadreItems.filter(it =>
       !it.es_cancelado && Number(it.digital) > 0 && !(it.es_entrega && !it.servicio_id)
+      && !esFilaIngreso(it)
       && !comprobantesCuadre.has(it.servicio_id))
     const debenTecnico = cuadreItems.filter(tecnicoDebe)
     const cobrosDeMas = cuadreItems.filter(cobroDeMasSinRevisar)
@@ -1290,6 +1298,17 @@ export default function Finanzas() {
     }
     if (it.conciliacion_resuelta)
       return 'Pendiente ya resuelto: el cobro se gestionó.'
+    // Ingreso adicional (migr. 244): plata que el técnico recibió por fuera del
+    // servicio que atendía. No mueve el pago de ningún servicio; el valor no se
+    // edita aquí (se anula y se registra de nuevo en el panel de arriba).
+    if (esFilaIngreso(it)) {
+      const enEfectivo = (Number(it.efectivo) || 0) > 0
+      return `Ingreso adicional registrado el ${it.fecha || '—'}: ${fmt(it.total_cobrado)} que no es de un servicio de este cuadre. `
+        + (enEfectivo
+            ? 'Es efectivo que tiene en la mano y debe entregar con este cuadre.'
+            : 'Entró directo a la cuenta de la empresa: no le suma a lo que debe entregar.')
+        + ' No cambia el valor ni el pago de ningún servicio: si es un saldo, aplícalo en Cartera.'
+    }
     if (it.es_entrega) {
       const enEfectivo = (Number(it.efectivo) || 0) > 0
       return `Plata que recibió al ENTREGAR, no al recoger: ${fmt(it.total_cobrado)} el ${it.fecha || '—'}. `
@@ -3027,6 +3046,21 @@ export default function Finanzas() {
                     )}
                   </div>
 
+                  {/* ── Ingresos adicionales del técnico (migr. 244): plata que
+                      recibió por fuera del servicio. Se registran, validan y
+                      anulan aquí; entran al cuadre como línea aparte. ── */}
+                  {cuadreTec && (
+                    <IngresosAdicionalesPanel
+                      tecnicoId={cuadreTec}
+                      tecnicoNombre={nombreTecnicoSel(cuadreTec)}
+                      cuadre={cuadreData}
+                      cuadreItems={cuadreItems}
+                      puedeEditar={puedeEditarCuadre}
+                      actorId={personalData?.id || null}
+                      onActualizarCuadre={cuadreData && !cuadreCerrado ? generarCuadre : null}
+                    />
+                  )}
+
                   {/* ── Historial: cuadres anteriores (borradores + cerrados) ── */}
                   {!cuadreData && (
                     <div className="space-y-2">
@@ -3404,8 +3438,21 @@ export default function Finanzas() {
                                           <FileText size={12} />
                                         </button>
                                       )}
+                                      {/* Ingreso adicional: su prueba es el soporte del ingreso, no un recibo. */}
+                                      {esFilaIngreso(it) && (
+                                        <button type="button"
+                                          onClick={async () => {
+                                            if (await abrirSoporteDeIngresoId(it.ingreso_adicional_id)) return
+                                            await showAlert('Este ingreso no tiene soporte adjunto (se registró en efectivo sin foto).', { title: 'Sin soporte' })
+                                          }}
+                                          className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-gray-400 hover:text-teal-700 hover:bg-teal-50 transition-colors flex-shrink-0"
+                                          title="Ver soporte del ingreso">
+                                          <Paperclip size={12} />
+                                        </button>
+                                      )}
                                     </div>
                                     <div className="flex flex-wrap gap-1 mt-0.5">
+                                      {esFilaIngreso(it) && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-teal-100 text-teal-700" title="Plata que el técnico recibió por fuera de los servicios de este cuadre (saldo viejo, cartera de una vet, abono). No mueve el pago de ningún servicio.">INGRESO ADICIONAL</span>}
                                       {it.es_cancelado && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-red-100 text-red-600">CANCELADO</span>}
                                       {it.sin_recibo && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-rose-100 text-rose-700" title="El técnico recogió este servicio pero no generó recibo (no cobró). Pendiente por cobrar.">SIN RECIBO</span>}
                                       {it.es_entrega && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-indigo-100 text-indigo-700" title="Plata que recibió al ENTREGAR, no al recoger. Va fechada el día del cobro y no lleva transporte ni recargos.">COBRO EN ENTREGA</span>}
@@ -3458,7 +3505,10 @@ export default function Finanzas() {
                                       {it.total_cobrado > 0 ? fmt(it.total_cobrado)
                                         : (it.es_cancelado ? '—'
                                           : <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">no cobró</span>)}
-                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_cancelado && (
+                                      {/* Un ingreso adicional no se edita aquí: su valor y su medio
+                                          viven en el ingreso (se anula y se registra otro), o la
+                                          fila diría una cosa y el ingreso otra. El cierre lo exige. */}
+                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_cancelado && !esFilaIngreso(it) && (
                                         <button type="button" onClick={() => setValorRecogidoItem(it)}
                                           className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-gray-400 hover:text-[#1A5CD8] hover:bg-[#EFF6FF] transition-colors"
                                           title="Modificar valor recogido">
@@ -3496,7 +3546,7 @@ export default function Finanzas() {
                                   <td className="px-3 py-2.5 font-semibold text-[#16a34a] tabular-nums">
                                     <div className="flex items-center gap-1.5">
                                       {fmt(it.efectivo)}
-                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_cancelado
+                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_cancelado && !esFilaIngreso(it)
                                         && (Number(it.efectivo) > 0 || Number(it.digital) > 0) && (
                                         <button type="button" onClick={() => setMediosItem(it)}
                                           className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-2 text-[10px] font-bold text-[#1A5CD8] hover:bg-[#DBEAFE] transition-colors whitespace-nowrap"
@@ -3519,7 +3569,9 @@ export default function Finanzas() {
                                         <span className="text-gray-600 font-medium tabular-nums">{fmt(it.digital)}</span>
                                         <div className="flex flex-wrap gap-1">
                                           {(it.medios_pago || []).filter(m => !ES_MEDIO_NO_PLATA.includes(String(m.metodo).toUpperCase()) && String(m.metodo).toUpperCase() !== 'EFECTIVO' && Number(m.monto) > 0).map((m, i) => (
-                                            <button key={i} onClick={() => setComprobanteItem(it)} title="Ver o subir comprobante de pago"
+                                            <button key={i}
+                                              onClick={() => esFilaIngreso(it) ? abrirSoporteDeIngresoId(it.ingreso_adicional_id) : setComprobanteItem(it)}
+                                              title={esFilaIngreso(it) ? 'Ver soporte del ingreso adicional' : 'Ver o subir comprobante de pago'}
                                               className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#EFF6FF] text-[#1E40AF] hover:bg-[#DBEAFE] inline-flex items-center gap-0.5 transition-colors">
                                               <FileText size={9} /> {m.metodo}
                                             </button>
@@ -3555,7 +3607,9 @@ export default function Finanzas() {
                                           `dinero_a_entregar = efectivo − reconocido`, poner algo aquí le
                                           bajaría EN SILENCIO el efectivo que debe entregar, que es el
                                           único número por el que existe su cuadre. */}
-                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_entrega && (
+                                      {/* Ingreso adicional: tampoco (no es un servicio; reconocer algo
+                                          aquí le bajaría el efectivo a entregar). */}
+                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_entrega && !esFilaIngreso(it) && (
                                         <button type="button" onClick={() => setPagoTecnicoItem(it)}
                                           className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-gray-400 hover:text-[#0E7490] hover:bg-[#ECFEFF] transition-colors"
                                           title={it.es_cancelado ? 'Modificar el pago por el viaje cancelado' : 'Modificar el pago al técnico'}>
@@ -3586,7 +3640,7 @@ export default function Finanzas() {
                                       ) : <span className="text-gray-400 tabular-nums">—</span>}
                                       {/* Mismo motivo que el pago: una entrega no lleva recargos, y
                                           reconocerle algo aquí le restaría al efectivo a entregar. */}
-                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_entrega && (
+                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_entrega && !esFilaIngreso(it) && (
                                         <button type="button" onClick={() => setRecargoManualItem(it)}
                                           className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg text-gray-400 hover:text-[#d97706] hover:bg-amber-50 transition-colors"
                                           title="Modificar recargo">
@@ -3604,7 +3658,7 @@ export default function Finanzas() {
                                   {verCol('lejania') && (
                                   <td className="px-3 py-2.5">
                                     <label className={`flex items-center gap-1.5 ${cuadreCerrado ? 'cursor-default' : 'cursor-pointer'}`} title="Marcar lejanía (recargo manual al técnico)">
-                                      <input type="checkbox" checked={!!it.es_lejania} disabled={cuadreCerrado}
+                                      <input type="checkbox" checked={!!it.es_lejania} disabled={cuadreCerrado || esFilaIngreso(it)}
                                         onChange={e => toggleLejania(it, e.target.checked)}
                                         className="w-4 h-4 accent-[#7C3AED] disabled:opacity-40" />
                                       <span className="text-[11px] text-gray-500">{it.es_lejania ? 'Sí' : '—'}</span>
@@ -3642,13 +3696,28 @@ export default function Finanzas() {
                           <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-2">Resumen</p>
                           <FilaTotal label="Total a cobrar (servicios)"
                             hint="Neto: transporte a municipios incluido y comisión ya descontada"
-                            valor={cuadreItems.reduce((a, it) => a + (it.es_cancelado ? 0 : (valorARecoger(it) || 0)), 0)} />
+                            valor={cuadreItems.reduce((a, it) => a + (it.es_cancelado || esFilaIngreso(it) ? 0 : (valorARecoger(it) || 0)), 0)} />
                           {cuadreItems.some(it => Number(it.comision) > 0) && (
                             <FilaTotal label="Comisión veterinarias" info
                               hint="Informativo · ya descontada del total a cobrar (no suma)"
                               valor={cuadreItems.reduce((a, it) => a + (Number(it.comision) || 0), 0)} />
                           )}
-                          <FilaTotal label="Total recogido (cliente)" valor={cuadreData.total_cobrado} />
+                          {/* Los ingresos adicionales (migr. 244) vienen dentro de
+                              total_cobrado/efectivo/digital —así dinero_a_entregar no
+                              cambió de fórmula—, pero se muestran como línea APARTE. */}
+                          {(() => {
+                            const ing = resumenIngresosCuadre(cuadreItems)
+                            return (
+                              <>
+                                <FilaTotal label="Total recogido (cliente)" valor={(Number(cuadreData.total_cobrado) || 0) - ing.total} />
+                                {ing.n > 0 && (
+                                  <FilaTotal label={`Ingresos adicionales (${ing.n})`} color="#0F766E"
+                                    hint={`Fuera de los servicios · efectivo ${fmt(ing.efectivo)} · digital ${fmt(ing.digital)} — ya incluidos abajo`}
+                                    valor={ing.total} />
+                                )}
+                              </>
+                            )
+                          })()}
                           {(() => {
                             const falta = cuadreItems.reduce((a, it) => { const d = diferenciaItem(it); return a + (faltaPlata(it) && d > 0 ? d : 0) }, 0)
                             return falta > 0 ? (
@@ -5277,10 +5346,12 @@ function GuiaCuadreModal({ onClose }) {
             <p>· <strong>FACT. MENSUAL</strong>: la veterinaria paga por factura a fin de mes; el técnico no recoge esa plata. <strong>SIN RECIBO</strong>: hay que cobrar ese servicio; va solo a Conciliaciones.</p>
             <p>· Marca <strong>Lejanía</strong> si la recogida fue lejos (reconocimiento extra al técnico). Solo <strong>efectivo</strong> cuenta como plata en manos del técnico; lo digital ya entró a la empresa.</p>
             <p>· <strong>CANCELADO</strong>: el técnico ya había salido, así que se le reconoce el viaje perdido con la tarifa fija de cancelado. Con el lápiz de <strong>Pago téc.</strong> lo ajustas al viaje real (y también puedes marcarle lejanía, recargo o dejar una nota). No hay cobro al cliente.</p>
+            <p>· <strong>INGRESO ADICIONAL</strong>: plata que el técnico recibió por fuera de los servicios (un saldo viejo, la cartera de una veterinaria, un abono). La registra él desde su app (Mis pagos › Ingresos) o tú en el panel <strong>Ingresos adicionales</strong> de arriba, con su soporte. Entra al cuadre como línea aparte —el efectivo se lo pides, lo digital ya está en la empresa— y <strong>no cambia el valor ni el pago de ningún servicio</strong>: si es un saldo, aplícalo en Cartera. Su valor no se edita en la tabla: se anula (con motivo) y se registra de nuevo, y luego <strong>Actualizar cuadre</strong>.</p>
           </Paso>
           <Paso n={3} titulo="Cerrar el cuadre">
             <p>· Antes de cerrar, el <strong>técnico firma el cuadre desde su app</strong> (Mis pagos › Cuadres — le aparece un aviso apenas la abre): el chip junto al estado te dice si ya firmó, si firmó otra versión (los montos cambiaron después) o si sigue sin firmar. <strong>Sin su firma el cierre queda bloqueado</strong>; solo puedes forzarlo escribiendo un motivo que queda registrado en el cuadre.</p>
             <p>· El botón <strong>Cerrar</strong> congela el cuadre (no se puede editar más). El sistema avisa si falta un comprobante de pago digital o si el técnico debe efectivo sin justificar — puedes cerrar de todas formas, pero revisa primero.</p>
+            <p>· Al cerrar, los ingresos adicionales del cuadre quedan <strong>validados</strong> a tu nombre (si nadie los validó antes) y sellados con el cuadre. Si alguno se anuló después de generar el borrador, el cierre se niega hasta que le des <strong>Actualizar cuadre</strong>.</p>
             <p><strong>Dinero a entregar a gerencia</strong> = efectivo recogido − reconocido al técnico (transporte + recargos + pago por servicio + cancelados) − ajuste manual. Si da negativo, la empresa le queda debiendo al técnico (saldo a favor: se avisa en el siguiente cuadre).</p>
           </Paso>
           <Paso n={4} titulo="Confirmar la entrega del dinero">
@@ -5376,7 +5447,11 @@ async function generarCuadrePDF(c, items, tecnicoNombre) {
       fechaCorta(it.fecha_registro_servicio || it.fecha),
       // El PDF no tiene columna de tipo: la flecha distingue la plata recibida
       // al entregar de la recogida del mismo servicio, que puede ir dos filas más arriba.
-      ((it.es_entrega ? '> ' : '') + (it.mascota_nombre || '—')).slice(0, 18),
+      // El "+" marca un ingreso adicional (migr. 244): plata fuera de los
+      // servicios; su nombre ya dice "Ingreso adicional", aquí se deja el concepto.
+      (esFilaIngreso(it)
+        ? '+ ' + String(it.mascota_nombre || '—').replace(/^Ingreso adicional · /, '')
+        : (it.es_entrega ? '> ' : '') + (it.mascota_nombre || '—')).slice(0, 18),
       (it.ciudad || '—').slice(0, 11),
       (it.veterinaria || '—').slice(0, 18),
       (it.plan_nombre || '—').slice(0, 12),
@@ -5419,13 +5494,19 @@ async function generarCuadrePDF(c, items, tecnicoNombre) {
     y += (bold ? 7 : 5.5) + (lines.length - 1) * (bold ? 5 : 4.5)
   }
   const totalACobrar = items.reduce((a, it) => {
-    if (it.es_cancelado) return a
+    if (it.es_cancelado || esFilaIngreso(it)) return a
     return a + (netoCuadreItem(it) || 0)
   }, 0)
   const totalComision = items.reduce((a, it) => a + (Number(it.comision) || 0), 0)
+  // Ingresos adicionales (migr. 244): dentro de total_cobrado/efectivo/digital,
+  // pero en línea aparte — igual que en la pantalla.
+  const ingresos = resumenIngresosCuadre(items)
   fila('Total a cobrar (neto, transp. incl.)', totalACobrar)
   if (totalComision > 0) fila('Comision veterinarias (informativo)', totalComision)
-  fila('Total recogido (cliente)', c.total_cobrado)
+  fila('Total recogido (cliente)', (Number(c.total_cobrado) || 0) - ingresos.total)
+  if (ingresos.n > 0) {
+    fila(`(+) Ingresos adicionales: ${ingresos.n} (efectivo ${fmt(ingresos.efectivo)} · digital ${fmt(ingresos.digital)})`, ingresos.total)
+  }
   const totalFalta = items.reduce((a, it) => {
     if (it.es_cancelado) return a
     const vr = netoCuadreItem(it)
