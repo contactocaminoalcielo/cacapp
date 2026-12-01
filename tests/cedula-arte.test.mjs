@@ -7,7 +7,27 @@ import {
   numeroId, fechaCorta, encoger, enlaceWhatsApp, carasDe, ARTE,
   limpiarAjustes, arteAjustado, valoresAjustados, clavesDe,
   limpiarFotos, fotoDe, ranuraDe, filtroDe, corteDe,
+  HOJA, hojaDe, nombresPuestos,
 } from '../src/lib/cedulaArte.js'
+
+test('hoja de impresión: solo se escoge el puesto y la media vuelta, nada más', () => {
+  // Por defecto: primer puesto, giro del archivo.
+  const g = hojaDe('grande-frente', null)
+  assert.equal(g.primero, 0); assert.equal(g.giro, 0); assert.deepEqual(g.puestos, HOJA['grande-frente'].puestos)
+  // Abajo y con media vuelta: los mismos dos puestos del archivo, en otro orden.
+  const aj = limpiarAjustes({ hoja: { 'grande-frente': { p: 1, g: 180 }, 'mini-grande-frente': { g: 180 } } })
+  assert.deepEqual(aj, { hoja: { 'grande-frente': { p: 1, g: 180 }, 'mini-grande-frente': { g: 180 } } })
+  const a = hojaDe('grande-frente', aj)
+  assert.deepEqual(a.puestos, [HOJA['grande-frente'].puestos[1], HOJA['grande-frente'].puestos[0]])
+  assert.equal(a.giro, 180)
+  // La mini conserva su giro de lado y suma la media vuelta.
+  assert.equal(hojaDe('mini-grande-frente', aj).giro, 90)
+  // Nada se sale de lo establecido: otro puesto, otro giro o una cara que no existe no entran.
+  assert.equal(limpiarAjustes({ hoja: { 'grande-frente': { p: 2, g: 90 }, 'otra': { p: 1 } } }), null)
+  assert.equal(limpiarAjustes({ hoja: { 'grande-frente': { p: 0, g: 0 } } }), null)
+  assert.deepEqual(nombresPuestos('grande-frente'), ['Arriba', 'Abajo'])
+  assert.deepEqual(nombresPuestos('mini-pequena-frente'), ['Izquierda', 'Derecha'])
+})
 
 test('Nº_ID: con chip es el chip; sin chip, fecha de nacimiento + iniciales', () => {
   // Los dos casos salen de los diseños de ejemplo de David.

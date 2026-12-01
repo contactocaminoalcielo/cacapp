@@ -275,6 +275,7 @@ export async function guardarAjustes(req, res) {
         campos: [ajustes ? 'ajustes de la cédula' : 'ajustes de la cédula (se quitaron)'],
         textos: ajustes?.textos ? Object.keys(ajustes.textos) : [],
         movidos: ajustes?.mover ? Object.entries(ajustes.mover).flatMap(([cara, o]) => Object.keys(o).map(k => `${cara}:${k}`)) : [],
+        ...(ajustes?.hoja ? { hoja: ajustes.hoja } : {}),
       }), req.personal.id])
     await client.query('COMMIT')
     log(MOD, `ajustes en CR-${c.numero}`, ajustes ? 'guardados' : 'quitados')

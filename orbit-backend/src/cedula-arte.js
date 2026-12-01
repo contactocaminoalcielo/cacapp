@@ -234,9 +234,61 @@ export function limpiarAjustes(crudo) {
       ;(mover[cara] ||= {})[clave] = { dx, dy, s, ...extra }
     }
   }
-  const hayTextos = Object.keys(textos).length > 0, hayMover = Object.keys(mover).length > 0
-  if (!hayTextos && !hayMover) return null
-  return { ...(hayTextos ? { textos } : {}), ...(hayMover ? { mover } : {}) }
+  // Dónde va cada cara en su hoja: solo el puesto (0 o 1) y la media vuelta.
+  const hoja = {}
+  for (const [cara, h] of Object.entries(crudo.hoja && typeof crudo.hoja === 'object' ? crudo.hoja : {})) {
+    if (!HOJA[cara] || !h || typeof h !== 'object') continue
+    const p = Number(h.p) === 1 ? 1 : 0, g = Number(h.g) === 180 ? 180 : 0
+    if (p || g) hoja[cara] = { ...(p ? { p } : {}), ...(g ? { g } : {}) }
+  }
+  const hayTextos = Object.keys(textos).length > 0, hayMover = Object.keys(mover).length > 0, hayHoja = Object.keys(hoja).length > 0
+  if (!hayTextos && !hayMover && !hayHoja) return null
+  return { ...(hayTextos ? { textos } : {}), ...(hayMover ? { mover } : {}), ...(hayHoja ? { hoja } : {}) }
+}
+
+// ── La hoja de impresión ────────────────────────────────────────────────────
+// Cada archivo de Illustrator trae DOS puestos. Las medidas están en puntos
+// (1 pt = 1/72 de pulgada), leídas de los .ai: [x0, y0, x1, y1] desde la esquina
+// de arriba a la izquierda de la hoja A4. `giro`: cómo está girada la tarjeta en
+// la hoja (las minis van de lado: el frente se lee de abajo hacia arriba, el
+// reverso al revés).
+// 🪤 El segundo puesto no mide exactamente lo mismo que el primero, ni el
+// reverso lo mismo que el frente: así están los archivos y así se respeta.
+export const HOJA = {
+  'grande-frente':        { giro: 0,   puestos: [[87.5, 25.0, 335.5, 190.0], [86.5, 198.5, 338.0, 361.0]] },
+  'grande-reverso':       { giro: 0,   puestos: [[85.5, 26.5, 339.5, 191.0], [86.0, 199.0, 336.0, 361.0]] },
+  'mini-grande-frente':   { giro: -90, puestos: [[83.0, 198.5, 211.0, 366.5], [213.5, 198.5, 341.5, 366.5]] },
+  'mini-grande-reverso':  { giro: 90,  puestos: [[84.5, 198.0, 212.5, 367.0], [214.0, 198.0, 342.0, 367.0]] },
+  'mini-pequena-frente':  { giro: -90, puestos: [[87.2, 224.2, 183.4, 360.2], [184.0, 224.2, 276.2, 360.2]] },
+  'mini-pequena-reverso': { giro: 90,  puestos: [[146.0, 223.8, 240.0, 359.3], [241.0, 224.5, 334.5, 360.8]] },
+}
+export const HOJA_PT = [595.28, 840.47] // A4 (210 × 296,5 mm, como el PDF)
+
+/**
+ * Dónde se imprime una cara (David, 1-dic-2026: «ordenar y girar… sin dejarme
+ * salir de lo establecido»). Solo se escoge cuál de los dos puestos del archivo
+ * usa la primera copia y si la tarjeta va con media vuelta; el puesto, su
+ * tamaño y su giro de siempre no cambian. Devuelve los puestos en el orden en
+ * que se llenan y el giro total.
+ */
+export function hojaDe(cara, ajustes) {
+  const base = HOJA[cara]
+  if (!base) return null
+  const h = ajustes?.hoja?.[cara] || {}
+  const media = h.g === 180
+  return {
+    puestos: h.p === 1 ? [base.puestos[1], base.puestos[0]] : base.puestos,
+    primero: h.p === 1 ? 1 : 0,
+    media,
+    giro: base.giro + (media ? 180 : 0),
+  }
+}
+
+/** Cómo se llaman los dos puestos de una cara: arriba/abajo o izquierda/derecha. */
+export function nombresPuestos(cara) {
+  const [a, b] = HOJA[cara]?.puestos || []
+  if (!a || !b) return ['Primero', 'Segundo']
+  return Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0]) ? ['Arriba', 'Abajo'] : ['Izquierda', 'Derecha']
 }
 
 /**

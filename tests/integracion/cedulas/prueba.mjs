@@ -290,13 +290,26 @@ paso('Bordes')
   assert.equal(hoja.valores.expedicion, '30/11/2026')
   assert.equal(hoja.valores.nombre, 'LUNA')
   assert.match(hoja.valores.id, /^\d{8}_[A-ZÁÉÍÓÚÑ]{1,2}$/)
-  assert.deepEqual(hoja.hojas, [{ cara: 'grande-frente', cuantas: 1 }, { cara: 'grande-reverso', cuantas: 1 }])
+  assert.deepEqual(hoja.hojas.map(h => [h.cara, h.cuantas, h.primero, h.media]),
+    [['grande-frente', 1, 0, false], ['grande-reverso', 1, 0, false]])
   assert.ok(hoja.html.includes('>LUNA<'))
   // Una hoja lista sale LIMPIA, como el archivo de Illustrator: ni rótulos ni avisos.
   assert.ok(!hoja.html.includes('NO IMPRIMIR') && !hoja.html.includes('CR-'))
   // Y la tarjeta va en el mismo sitio de la A4 que en el archivo (puntos).
   assert.ok(hoja.html.includes('left:87.50pt;top:25.00pt;width:248.00pt;height:165.00pt'))
   ok('hoja de impresión: lee la línea con su producto y sus dos fotos; sale limpia y con la tarjeta en el sitio del archivo original')
+
+  // Ordenar y girar (1-dic): el frente en el puesto de abajo y con media vuelta;
+  // el reverso sigue arriba y derecho. Los puestos son los del archivo, ni uno más.
+  const orden = C.htmlCedulaMascota({ r: { ...fila, ajustes: { hoja: { 'grande-frente': { p: 1, g: 180 } } } },
+    foto: 'data:image/png;base64,AAAA', recortada: true, hoy: '2026-11-30' })
+  const [pagFrente, pagReverso] = orden.html.split('<div class="pag">').slice(1)
+  assert.ok(pagFrente.includes('left:86.50pt;top:198.50pt') && !pagFrente.includes('top:25.00pt'))
+  assert.ok(pagFrente.includes('rotate(180deg)'))
+  assert.ok(pagReverso.includes('left:85.50pt;top:26.50pt') && pagReverso.includes('rotate(0deg)'))
+  // Con media vuelta la grande conserva su tamaño (no se acuesta).
+  assert.ok(pagFrente.includes('width:251.50pt;height:162.50pt'))
+  ok('hoja de impresión: una cara puede ir en el otro puesto del archivo y con media vuelta, sin cambiar de tamaño')
 
   const mini = { ...fila, cedula_tipo: 'COMBO', cantidad: 9, datos_cliente: { ...fila.datos_cliente, 'Tamaño de la mini cédula': ['Raza grande'], 'Número de chip': ['900111'] } }
   const hojaMini = C.htmlCedulaMascota({ r: mini, foto: 'data:image/jpeg;base64,AAAA', recortada: false })

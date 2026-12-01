@@ -20,13 +20,14 @@ import VistaCedula, { NOMBRE_CARA } from '@/components/cedulas/VistaCedula'
 import {
   ARTE, clavesDe, limpiarAjustes, TOPE_MOVER, ESCALA_MIN, ESCALA_MAX, TEXTO_MAX,
   IMAGENES, ranuraDe, BRILLO_MIN, BRILLO_MAX, CORTE_MAX,
+  HOJA, HOJA_PT, hojaDe, nombresPuestos,
 } from '@/lib/cedulaArte'
 import { datosCedula, guardarAjustesCedula, guardarFotoCedula, recortarEnOrbit, NOMBRE_CAMPO } from '@/lib/cedulasOrbit'
 import { descargarCedula, urlFirmada, subirArchivoCompra } from '@/lib/comprasRecordatorios'
 import { compressImage } from '@/lib/imageUtils'
 import {
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Minus, Plus, RotateCcw, Save, FileDown, Loader2, AlertTriangle,
-  Upload, Scissors, Trash2,
+  Upload, Scissors, Trash2, RotateCw,
 } from 'lucide-react'
 
 // Lo que se le puede cortar a una imagen, lado por lado (% de su recuadro).
@@ -43,7 +44,7 @@ const LABEL = 'text-[11px] font-bold text-gray-500 uppercase tracking-wider bloc
 const PASO_MM = 0.25           // lo que mueve un clic o una flecha
 const PASO_TAMANO = 0.02       // 2 % por clic
 const entre = (n, a, b) => Math.min(b, Math.max(a, n))
-const borrador = aj => ({ textos: { ...(aj?.textos || {}) }, mover: JSON.parse(JSON.stringify(aj?.mover || {})) })
+const borrador = aj => ({ textos: { ...(aj?.textos || {}) }, mover: JSON.parse(JSON.stringify(aj?.mover || {})), hoja: { ...(aj?.hoja || {}) } })
 const mmTxt = n => `${Math.abs(n).toFixed(1).replace('.', ',')} mm`
 
 function BotonPaso({ icon: Icon, onClick, title, disabled }) {
@@ -52,6 +53,69 @@ function BotonPaso({ icon: Icon, onClick, title, disabled }) {
       className="w-11 h-11 rounded-lg border border-gray-200 bg-white flex items-center justify-center text-gray-700 hover:border-[#1A5CD8] hover:text-[#1A5CD8] active:scale-95 transition-all disabled:opacity-40">
       <Icon size={16} />
     </button>
+  )
+}
+
+/**
+ * La hoja A4 de una cara, en chiquito, con los DOS puestos de su archivo de
+ * Illustrator. Solo deja escoger en cuál va la tarjeta y darle media vuelta
+ * (David, 1-dic-2026: «sin dejarme salir de lo establecido, solo ordenar y girar»).
+ * La tarjeta se dibuja como sale en el PDF: mismo puesto, mismo giro.
+ */
+function HojaCara({ cara, ajustes, copias, vista, disabled, onPuesto, onGirar }) {
+  const ANCHO = 250, s = ANCHO / HOJA_PT[0]
+  const { primero, media, giro } = hojaDe(cara, ajustes)
+  const nombres = nombresPuestos(cara)
+  const usados = Math.min(2, copias)                 // con 2 o más copias se llenan los dos
+  const enUso = i => (i === primero) || usados > 1
+  return (
+    <div className="rounded-xl border border-gray-200 p-3">
+      <div className={LABEL}>En la hoja de impresión <span className="normal-case font-semibold tracking-normal text-gray-400">· mitad de arriba de la A4</span></div>
+      <div className="flex gap-3 items-start">
+        <div className="relative bg-white border border-gray-300 shadow-sm flex-shrink-0 overflow-hidden"
+          style={{ width: ANCHO, height: HOJA_PT[1] * s * 0.5 }} aria-label="Hoja A4 (mitad de arriba)">
+          {HOJA[cara].puestos.map((p, i) => {
+            const [x0, y0, x1, y1] = p
+            const ancho = giro % 180 ? (y1 - y0) * s : (x1 - x0) * s
+            return (
+              <button key={i} type="button" disabled={disabled} onClick={() => onPuesto(i)}
+                title={`Poner la tarjeta en el puesto de ${nombres[i].toLowerCase()}`}
+                className={`absolute rounded-[2px] transition-colors ${i === primero ? 'ring-2 ring-[#1A5CD8]' : 'border border-dashed border-gray-300 hover:border-[#1A5CD8] hover:bg-blue-50/50'}`}
+                style={{ left: x0 * s, top: y0 * s, width: (x1 - x0) * s, height: (y1 - y0) * s }}>
+                {enUso(i) ? (
+                  <span className="absolute left-1/2 top-1/2 pointer-events-none"
+                    style={{ width: ancho, transform: `translate(-50%,-50%) rotate(${giro}deg)` }}>
+                    {vista}
+                  </span>
+                ) : (
+                  <span className="text-[9px] font-semibold text-gray-400">{nombres[i]}</span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+        <div className="space-y-2 min-w-0">
+          <div className="flex rounded-lg border border-gray-200 overflow-hidden w-fit">
+            {nombres.map((n, i) => (
+              <button key={n} type="button" disabled={disabled} onClick={() => onPuesto(i)} aria-pressed={i === primero}
+                className={`px-2.5 py-1.5 text-[12px] font-semibold ${i === primero ? 'bg-[#1A5CD8] text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+                {n}
+              </button>
+            ))}
+          </div>
+          <button type="button" disabled={disabled} onClick={onGirar} aria-pressed={media}
+            className={`px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border flex items-center gap-1 ${media ? 'bg-blue-50 text-[#1A5CD8] border-[#1A5CD8]' : 'bg-white text-gray-700 border-gray-200 hover:border-[#1A5CD8]'}`}>
+            <RotateCw size={12} /> {media ? 'Con media vuelta' : 'Dar media vuelta'}
+          </button>
+          <p className="text-[11px] text-gray-500 leading-snug">
+            {usados > 1
+              ? `Son ${copias} copias: se llenan los dos puestos; la primera va ${nombres[primero].toLowerCase()}.`
+              : `Va ${nombres[primero].toLowerCase()}${media ? ', al revés' : ''}.`}
+            {' '}El puesto, el tamaño y el giro del archivo no cambian.
+          </p>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -193,6 +257,12 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
     if (ok) conFoto('Quitando…', () => guardarFotoCedula(compraId, itemId, { ranura, quitar: true }))
   }
 
+  /** Puesto (0/1) y media vuelta de la cara abierta en su hoja de impresión. */
+  function cambiarHoja(cambio) {
+    if (bloqueada || !cara) return
+    setAj(p => ({ ...p, hoja: { ...(p.hoja || {}), [cara]: { ...(p.hoja?.[cara] || {}), ...cambio } } }))
+  }
+
   function volverASuSitio(clave) {
     setAj(p => {
       const deCara = { ...(p.mover?.[cara] || {}) }
@@ -242,9 +312,9 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
   }
 
   async function quitarTodo() {
-    const ok = await confirm('La cédula vuelve a como la arma Orbit: se pierden los textos cambiados y lo que se movió. Queda aplicado cuando guardes.',
+    const ok = await confirm('La cédula vuelve a como la arma Orbit: se pierden los textos cambiados, lo que se movió y el puesto escogido en la hoja. Queda aplicado cuando guardes.',
       { title: '¿Quitar todos los ajustes?', confirmLabel: 'Quitar ajustes' })
-    if (ok) { setAj({ textos: {}, mover: {} }); setSel(null) }
+    if (ok) { setAj({ textos: {}, mover: {}, hoja: {} }); setSel(null) }
   }
 
   async function cerrar() {
@@ -285,7 +355,7 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
                 <button key={c} type="button" onClick={() => { setCara(c); setSel(null) }}
                   className={`px-3 py-1.5 rounded-full text-[12px] font-semibold border transition-all ${
                     c === cara ? 'bg-[#1A5CD8] text-white border-[#1A5CD8]' : 'bg-white text-gray-600 border-gray-200 hover:border-[#1A5CD8]/40'}`}>
-                  {NOMBRE_CARA[c]}{aj.mover?.[c] && Object.keys(aj.mover[c]).length > 0 ? ' •' : ''}
+                  {NOMBRE_CARA[c]}{(aj.mover?.[c] && Object.keys(aj.mover[c]).length > 0) || limpio?.hoja?.[c] ? ' •' : ''}
                 </button>
               ))}
             </div>
@@ -305,6 +375,12 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
               <strong className="text-gray-700">El PDF trae {d.hojas} hoja{d.hojas !== 1 ? 's' : ''}, una por cara</strong> y en este orden:{' '}
               {d.caras.map(c => NOMBRE_CARA[c]).join(' → ')}. Baja en el visor del PDF para ver las demás.
             </p>
+            <div className="mt-3">
+              <HojaCara cara={cara} ajustes={aj} copias={Math.max(1, Number(d.cantidad) || 1)} disabled={bloqueada}
+                vista={<VistaCedula cara={cara} valores={d.valores} ajustes={aj} qr={d.qr} imagenes={imagenes} />}
+                onPuesto={i => cambiarHoja({ p: i })}
+                onGirar={() => cambiarHoja({ g: hojaDe(cara, aj).media ? 0 : 180 })} />
+            </div>
             {bloqueada && (
               <p className="mt-2 text-[12px] font-semibold text-red-700 flex items-center gap-1">
                 <AlertTriangle size={13} /> La compra está anulada: la cédula solo se puede mirar.

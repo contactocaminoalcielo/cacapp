@@ -36,7 +36,9 @@ import { enlaceQrPropietario } from '../oferta-posterior-reglas.js'
 import {
   ARTE, carasDe, numeroId, fechaCorta, encoger, enlaceWhatsApp,
   limpiarAjustes, arteAjustado, valoresAjustados, limpiarFotos, fotoDe, filtroDe, corteDe,
+  HOJA, hojaDe,
 } from '../cedula-arte.js'
+export { HOJA }
 
 const STORAGE_BASE = process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -187,35 +189,24 @@ const mm = n => `${Number(n).toFixed(3)}mm`
 // porque es que así los recibe la impresora». Por eso la hoja NO se rediseña:
 // cada tarjeta va en el mismo sitio de la A4, del mismo tamaño y con el mismo
 // giro que en su archivo, y la hoja no lleva nada más (ni marcas ni rótulos).
-//
-// Cada archivo trae DOS puestos. Las medidas están en puntos (1 pt = 1/72 de
-// pulgada), leídas de los .ai: [x0, y0, x1, y1] desde la esquina de arriba a la
-// izquierda de la hoja. `giro`: cómo está girada la tarjeta en la hoja (las
-// minis van de lado: el frente se lee de abajo hacia arriba, el reverso al revés).
-// 🪤 El segundo puesto no mide exactamente lo mismo que el primero, ni el
-// reverso lo mismo que el frente: así están los archivos y así se respeta.
-export const HOJA = {
-  'grande-frente':        { giro: 0,   puestos: [[87.5, 25.0, 335.5, 190.0], [86.5, 198.5, 338.0, 361.0]] },
-  'grande-reverso':       { giro: 0,   puestos: [[85.5, 26.5, 339.5, 191.0], [86.0, 199.0, 336.0, 361.0]] },
-  'mini-grande-frente':   { giro: -90, puestos: [[83.0, 198.5, 211.0, 366.5], [213.5, 198.5, 341.5, 366.5]] },
-  'mini-grande-reverso':  { giro: 90,  puestos: [[84.5, 198.0, 212.5, 367.0], [214.0, 198.0, 342.0, 367.0]] },
-  'mini-pequena-frente':  { giro: -90, puestos: [[87.2, 224.2, 183.4, 360.2], [184.0, 224.2, 276.2, 360.2]] },
-  'mini-pequena-reverso': { giro: 90,  puestos: [[146.0, 223.8, 240.0, 359.3], [241.0, 224.5, 334.5, 360.8]] },
-}
+// Los puestos (`HOJA`) viven en `cedula-arte.js`, para que el editor de Orbit
+// muestre la misma hoja. Lo único que se escoge por cédula (1-dic-2026) es cuál
+// de los dos puestos usa y si va con media vuelta (`hojaDe`).
 const pt = n => `${Number(n).toFixed(2)}pt`
 const PT_A_MM = 25.4 / 72
 
 /** Una cara dentro de su puesto de la hoja. */
-function tarjeta(cara, puesto, v, { foto, recortada, qr, ajustes = null, imagenes = {} }) {
+function tarjeta(cara, puesto, giro, v, { foto, recortada, qr, ajustes = null, imagenes = {} }) {
   // La mini puede llevar su propia foto (combo); si no, la de la cara.
   if (cara.startsWith('mini-') && imagenes.mini?.src) ({ src: foto, recortada } = imagenes.mini)
   // Brillo y corte de cada imagen, tal como se dejaron en Ajustar.
   const retoque = c => { const e = [filtroDe(c) && `filter:${filtroDe(c)}`, corteDe(c) && `clip-path:${corteDe(c)}`].filter(Boolean).join(';'); return e ? ` style="${e}"` : '' }
   // Lo que se movió a mano en esta cédula va encima de las medidas del diseño.
-  const a = arteAjustado(cara, ajustes), { giro } = HOJA[cara]
+  const a = arteAjustado(cara, ajustes)
   const [x0, y0, x1, y1] = puesto
-  // Tamaño de la tarjeta ya derecha: si va girada, su ancho es el alto del puesto.
-  const [w, h] = giro ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0]
+  // Tamaño de la tarjeta ya derecha: si va de lado, su ancho es el alto del puesto
+  // (la media vuelta, 180°, no cambia el tamaño).
+  const [w, h] = giro % 180 ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0]
   const wmm = w * PT_A_MM
   const textos = Object.entries(a.textos).map(([k, p]) => {
     const texto = v[k]
@@ -270,15 +261,18 @@ export function htmlCedulaMascota({ r, foto = null, recortada = false, qr = null
   const aviso = avisos.length
     ? `<div class="ojo">⚠ NO IMPRIMIR TODAVÍA · CR-${esc(r.numero)} · ${esc(v.nombre)} · ${avisos.map(esc).join(' · ')}</div>` : ''
 
+  // Cada cara en su hoja, en el puesto y con el giro que se escogió en Ajustar.
   const hojas = []
   for (const cara of caras) {
-    const { puestos } = HOJA[cara]
+    const { puestos, primero, media } = hojaDe(cara, ajustes)
     for (let i = 0; i < copias; i += puestos.length) {
-      hojas.push({ cara, cuantas: Math.min(puestos.length, copias - i) })
+      hojas.push({ cara, cuantas: Math.min(puestos.length, copias - i), primero, media })
     }
   }
-  const paginas = hojas.map(({ cara, cuantas }) =>
-    `<div class="pag">${aviso}${HOJA[cara].puestos.slice(0, cuantas).map(p => tarjeta(cara, p, v, { foto, recortada, qr, ajustes, imagenes })).join('')}</div>`).join('\n')
+  const paginas = hojas.map(({ cara, cuantas }) => {
+    const { puestos, giro } = hojaDe(cara, ajustes)
+    return `<div class="pag">${aviso}${puestos.slice(0, cuantas).map(p => tarjeta(cara, p, giro, v, { foto, recortada, qr, ajustes, imagenes })).join('')}</div>`
+  }).join('\n')
 
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Cédula ${esc(v.nombre)}</title><style>
 ${FUENTES_CSS}
