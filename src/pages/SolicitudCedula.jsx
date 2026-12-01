@@ -173,6 +173,9 @@ export default function SolicitudCedula({ token = '', vet = false }) {
 
   const producto = id => productos.find(p => p.id === id)
   const subtotal = cedulas.reduce((a, c) => a + (producto(c.recordatorio_id)?.precio || 0) * c.cantidad, 0)
+  // Lo que la veterinaria le cobra a la familia (solo se muestra; no se envía ni se cobra).
+  const publicoDe = c => { const p = producto(c.recordatorio_id); return (p?.precio_publico || p?.precio || 0) * c.cantidad }
+  const totalPublico = cedulas.reduce((a, c) => a + publicoDe(c), 0)
   const envio    = cfg?.valor_envio || 0
   const total    = subtotal + envio
   const ocupado  = Object.keys(subiendo).length > 0
@@ -405,7 +408,7 @@ export default function SolicitudCedula({ token = '', vet = false }) {
             </div>
           ))}
           <div className="px-4 py-2.5 flex items-center justify-between text-[15px] font-bold" style={{ color: TINTA }}>
-            <span>Total</span><span style={{ color: ORO }}>{fmt(resultado?.total)}</span>
+            <span>{esAliado ? 'A ti te queda en' : 'Total'}</span><span style={{ color: ORO }}>{fmt(resultado?.total)}</span>
           </div>
         </div>
         <p className="text-[14px] mt-4 leading-relaxed" style={{ color: APAGADO }}>
@@ -443,7 +446,7 @@ export default function SolicitudCedula({ token = '', vet = false }) {
             <div className="text-[12px] font-bold tracking-[0.18em] uppercase" style={{ color: VERDE }}>Camino al Cielo · Veterinarias aliadas</div>
             <h1 className="text-[23px] font-bold leading-tight mt-1" style={{ color: HONDO }}>Cédulas para tus pacientes</h1>
             <p className="text-[13.5px] mt-1.5" style={{ color: APAGADO }}>
-              Escoge tu veterinaria. Tienes precio de aliado ({cfg.descuento_pct}% de descuento) y las cédulas se entregan en tu establecimiento.
+              Escoge tu veterinaria. Verás el precio al público (el que paga la familia) y, debajo, en cuánto te queda a ti como aliado. Las cédulas se entregan en tu establecimiento.
             </p>
           </div>
           <Tarjeta className="mt-5">
@@ -499,7 +502,7 @@ export default function SolicitudCedula({ token = '', vet = false }) {
             <div>
               <div className="font-bold">{aliado.nombre}</div>
               <div style={{ color: TINTA }}>
-                Precio de aliado ({aliado.descuento_pct}% de descuento). Las cédulas se entregan en el establecimiento
+                El precio grande es el <strong>precio al público</strong>, el que paga la familia; debajo está en cuánto te queda a ti como aliado. Las cédulas se entregan en el establecimiento
                 {aliado.direccion ? `: ${aliado.direccion}${aliado.barrio ? `, ${aliado.barrio}` : ''}` : ''}.
                 {deLista && (
                   <button type="button" onClick={() => setVetElegida(null)} className="cac-foco ml-1 font-semibold underline">Cambiar veterinaria</button>
@@ -537,7 +540,7 @@ export default function SolicitudCedula({ token = '', vet = false }) {
                     <div className="flex-1 min-w-0">
                       <div className="text-[14px] font-bold truncate uppercase" style={{ color: TINTA }}>{c.mascota.nombre || `Cédula ${i + 1}`}</div>
                       <div className="text-[12px] truncate" style={{ color: falta.length ? ORO : APAGADO }}>
-                        {falta.length ? 'Falta completar' : `${p?.nombre || ''}${c.cantidad > 1 ? ` ×${c.cantidad}` : ''} · ${fmt((p?.precio || 0) * c.cantidad)}`}
+                        {falta.length ? 'Falta completar' : `${p?.nombre || ''}${c.cantidad > 1 ? ` ×${c.cantidad}` : ''} · ${esAliado ? `Público ${fmt(publicoDe(c))} · a ti ${fmt((p?.precio || 0) * c.cantidad)}` : fmt((p?.precio || 0) * c.cantidad)}`}
                       </div>
                     </div>
                     <button type="button" onClick={() => { setAbierta(i); setError('') }} aria-label="Editar"
@@ -572,12 +575,17 @@ export default function SolicitudCedula({ token = '', vet = false }) {
                             className="cac-foco text-left rounded-xl border-2 p-3 transition-colors"
                             style={on ? { borderColor: VERDE, background: CLARO } : { borderColor: BORDE, background: 'white' }}>
                             <div className="text-[13.5px] font-bold leading-snug" style={{ color: TINTA }}>{pr.nombre}</div>
-                            <div className="text-[14px] font-bold mt-0.5" style={{ color: ORO }}>
-                              {fmt(pr.precio)}
-                              {esAliado && pr.precio_publico > pr.precio && (
-                                <span className="text-[11.5px] font-normal line-through ml-1.5" style={{ color: APAGADO }}>{fmt(pr.precio_publico)}</span>
-                              )}
-                            </div>
+                            {/* A la veterinaria se le muestra primero el precio al público (el que
+                                debe cobrar) y debajo el suyo, para que no venda al precio de aliado. */}
+                            {esAliado && pr.precio_publico > pr.precio ? (
+                              <>
+                                <div className="text-[10.5px] font-semibold uppercase tracking-wide mt-1" style={{ color: APAGADO }}>Precio al público</div>
+                                <div className="text-[15px] font-bold leading-tight" style={{ color: ORO }}>{fmt(pr.precio_publico)}</div>
+                                <div className="text-[12px] font-semibold mt-0.5" style={{ color: VERDE }}>A ti te queda en {fmt(pr.precio)}</div>
+                              </>
+                            ) : (
+                              <div className="text-[14px] font-bold mt-0.5" style={{ color: ORO }}>{fmt(pr.precio)}</div>
+                            )}
                             {pr.descripcion && <div className="text-[11.5px] mt-1 leading-snug" style={{ color: APAGADO }}>{pr.descripcion}</div>}
                           </button>
                         )
@@ -796,7 +804,7 @@ export default function SolicitudCedula({ token = '', vet = false }) {
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-[13px] font-bold" style={{ color: TINTA }}>
                         {p?.nombre}{v.tamano ? ` · ${v.tamano}` : ''}{c.cantidad > 1 ? ` ×${c.cantidad}` : ''}
-                        <span className="font-semibold" style={{ color: ORO }}> · {fmt((p?.precio || 0) * c.cantidad)}</span>
+                        <span className="font-semibold" style={{ color: ORO }}> · {fmt(esAliado ? publicoDe(c) : (p?.precio || 0) * c.cantidad)}</span>
                       </div>
                       <button type="button" onClick={() => { setAbierta(i); setReviso(false); irA(0) }}
                         className="cac-foco text-[12px] font-bold flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-white" style={{ borderColor: BORDE, color: VERDE }}>
@@ -824,17 +832,22 @@ export default function SolicitudCedula({ token = '', vet = false }) {
                   return (
                     <div key={c.k} className="flex justify-between gap-3">
                       <span className="min-w-0 truncate">{p?.nombre}{c.cantidad > 1 ? ` ×${c.cantidad}` : ''} · <span className="uppercase">{c.mascota.nombre}</span></span>
-                      <span>{fmt((p?.precio || 0) * c.cantidad)}</span>
+                      <span>{fmt(esAliado ? publicoDe(c) : (p?.precio || 0) * c.cantidad)}</span>
                     </div>
                   )
                 })}
                 {!esAliado && envio > 0 && <div className="flex justify-between gap-3" style={{ color: APAGADO }}><span>Envío</span><span>{fmt(envio)}</span></div>}
                 <div className="flex justify-between gap-3 pt-2 mt-1 border-t text-[15px] font-bold" style={{ borderColor: BORDE }}>
-                  <span>Total</span><span style={{ color: ORO }}>{fmt(total)}</span>
+                  <span>{esAliado ? 'Precio al público' : 'Total'}</span><span style={{ color: ORO }}>{fmt(esAliado ? totalPublico : total)}</span>
                 </div>
+                {esAliado && (
+                  <div className="flex justify-between gap-3 text-[14px] font-bold" style={{ color: VERDE }}>
+                    <span>A ti te queda en</span><span>{fmt(total)}</span>
+                  </div>
+                )}
               </div>
               {esAliado
-                ? <p className="text-[12.5px] mt-3" style={{ color: APAGADO }}>Se entrega en {aliado.nombre}. El pago lo coordinamos contigo como aliado.</p>
+                ? <p className="text-[12.5px] mt-3" style={{ color: APAGADO }}>Se entrega en {aliado.nombre}. A la familia se le cobra el precio al público; a nosotros nos pagas tu precio de aliado, que coordinamos contigo.</p>
                 : <p className="text-[12.5px] mt-3" style={{ color: APAGADO }}>Entrega en {entrega.direccion}{entrega.barrio ? `, ${entrega.barrio}` : ''}, {entrega.ciudad} · recibe {entrega.recibe}.</p>}
             </Tarjeta>
 
@@ -904,7 +917,14 @@ export default function SolicitudCedula({ token = '', vet = false }) {
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center gap-3">
           <div className="flex-1 min-w-0 text-[12px] leading-tight" style={{ color: APAGADO }}>
             <div>{cedulas.length} cédula{cedulas.length === 1 ? '' : 's'}{!esAliado && envio > 0 ? ` · Envío ${fmt(envio)}` : ''}</div>
-            <div className="text-[16px] font-bold mt-0.5" style={{ color: TINTA }}>Total {fmt(total)}</div>
+            {esAliado ? (
+              <>
+                <div className="text-[15px] font-bold mt-0.5" style={{ color: TINTA }}>Al público {fmt(totalPublico)}</div>
+                <div className="font-semibold" style={{ color: VERDE }}>A ti te queda en {fmt(total)}</div>
+              </>
+            ) : (
+              <div className="text-[16px] font-bold mt-0.5" style={{ color: TINTA }}>Total {fmt(total)}</div>
+            )}
           </div>
           {paso > 0 && (
             <button type="button" onClick={() => irA(paso - 1)} aria-label="Atrás" className="cac-foco px-3 py-2.5 rounded-xl border text-[13px] font-semibold flex items-center gap-1" style={{ borderColor: BORDE, color: TINTA }}>
