@@ -32,7 +32,7 @@ import {
   User, MapPin, CreditCard, Pencil, Save, MessageSquare, Send,
   Camera, Download, Images, Truck, ArrowRightLeft, UserX,
   Copy, Check, Phone, Gift, Stethoscope, Paperclip, FileText,
-  ImageUp, ImagePlus, History, PawPrint, Zap, Star, CheckCircle2, ImageOff,
+  ImageUp, ImagePlus, History, PawPrint, Zap, Star, CheckCircle2, ImageOff, Sprout,
 } from 'lucide-react'
 import RecibosServicio from '@/components/servicio/RecibosServicio'
 import BitacoraTecnico from '@/components/servicio/BitacoraTecnico'
@@ -652,6 +652,10 @@ export default function Kanban() {
   // Solo las mascotas que llegan de una veterinaria VIP (mismo criterio que
   // pinta la tarjeta de dorado: `esAliadoVip` entiende las formas de v_kanban).
   const [soloVip, setSoloVip] = useState(false)
+  // Solo los Compets con restos cálcicos contratados. `restosOk` = false si la
+  // lista no se pudo leer: el botón lo dice en vez de mostrar el tablero vacío.
+  const [soloRestos, setSoloRestos] = useState(false)
+  const [restosOk,   setRestosOk]   = useState(true)
   const [soloConImagenes, setSoloConImagenes] = useState(false) // solo las familias que ya mandaron las fotos
   const [soloPqr, setSoloPqr] = useState(false)                 // solo las mascotas con alguna PQR registrada
   const [sortField, setSortField]         = useState('fecha_ingreso')
@@ -1551,7 +1555,7 @@ export default function Kanban() {
       if (ids.length) {
         // El resumen conserva todos los estados/tipos, sin bajar cada copia de
         // un mismo recordatorio. Todas las lecturas paginadas tienen orden único.
-        const [tels, items, cfRows, recogRows, recibosRows, recolectaCat, mediosRows, pqrRows, sinRespRows] = await Promise.all([
+        const [tels, items, cfRows, recogRows, recibosRows, recolectaCat, mediosRows, pqrRows, sinRespRows, restosRows] = await Promise.all([
           dbTodo(() => db.from('servicios')
             // `registrado_por` viaja aquí y no en `v_kanban`: la vista no lo
             // expone y esta consulta ya recorre los mismos servicios, así que
@@ -1606,6 +1610,15 @@ export default function Kanban() {
           dbTodo(() => db.from('cierre_sin_fotos')
             .select('servicio_id, enviado_en')
             .eq('estado', 'ENVIADO').order('id'))
+            .catch(() => null),
+          // Compets que contrataron la recuperación y devolución de los restos
+          // cálcicos (migr. 176/205), sin cancelar (migr. 208): alimenta el
+          // filtro «Restos cálcicos». Mismo criterio que la lista de
+          // Producción (`cenizariosRestos`). Si falla, null: el botón avisa.
+          dbTodo(() => db.from('planta_elecciones')
+            .select('servicio_id')
+            .eq('restos_calcicos', true)
+            .neq('estado', 'CANCELADA').order('id'))
             .catch(() => null),
         ])
         const mapa = {}
@@ -1684,6 +1697,8 @@ export default function Kanban() {
           e.tipo = p.tipo   // el orden de la consulta deja arriba la más vieja; gana la última
         })
         const conAdicional = new Set(items.filter(i => i.origen === 'ADICIONAL').map(i => i.servicio_id))
+        const conRestos = restosRows ? new Set(restosRows.map(r => r.servicio_id)) : null
+        setRestosOk(!!restosRows)
         // Ítems de recordatorio por servicio (sin NA) — alimenta el filtro por recordatorio
         const itemsPorSvc = {}
         items.forEach(i => {
@@ -1710,7 +1725,8 @@ export default function Kanban() {
             pqr_tipo:        pqrMap[s.servicio_id]?.tipo ?? null,
             sin_respuesta_en: sinRespuesta.get(s.servicio_id) || null,
             tiene_adicional: conAdicional.has(s.servicio_id),
-            items_rec:       itemsPorSvc[s.servicio_id] || [],
+            restos_calcicos: conRestos ? conRestos.has(s.servicio_id) : false,
+            items_rec:      itemsPorSvc[s.servicio_id] || [],
             nevera_codigo:   s.servicio_id in neveraMap ? neveraMap[s.servicio_id] : undefined,
             hora_recogida:   horaMap[s.servicio_id] || null,
             hora_llegada:    llegadaMap[s.servicio_id] || null,
@@ -2896,6 +2912,9 @@ export default function Kanban() {
     // se leyera `s.aliado_vip` a pelo, el filtro y el dorado de la tarjeta
     // podrían discrepar el día que cambie de dónde sale el dato.
     if (soloVip && !esAliadoVip(s)) return false
+    // Solo los Compets con restos cálcicos. Si la lista no se pudo leer no se
+    // filtra: un tablero vacío diría «nadie los pidió» cuando no se sabe.
+    if (soloRestos && restosOk && !s.restos_calcicos) return false
     // Filtro por recordatorio (y opcionalmente su estado): solo tablero de producción
     if (esVistaProd && filtroRec) {
       const delRec = (s.items_rec || []).filter(i => String(i.recordatorio_id) === String(filtroRec) && i.estado !== 'NA')
@@ -2913,6 +2932,10 @@ export default function Kanban() {
     }
     return true
   })
+
+  // Cuántas tarjetas del tablero actual llevan restos cálcicos, sin importar
+  // los demás filtros: el número del botón no puede depender de «Solo hoy».
+  const nRestos = servicios.filter(s => COLUMNAS.includes(s.estado) && s.restos_calcicos).length
 
   const sorted = [...filtrados].sort((a, b) => {
     const va = a[sortField] ?? '', vb = b[sortField] ?? ''
@@ -2938,6 +2961,7 @@ export default function Kanban() {
     if (soloPqr && !(s.pqr_n > 0))                                setSoloPqr(false)
     if (soloAnticipados && !esCompostajeAnticipado(s))            setSoloAnticipados(false)
     if (soloVip && !esAliadoVip(s))                               setSoloVip(false)
+    if (soloRestos && !s.restos_calcicos)                         setSoloRestos(false)
     // Los filtros del Historial esconden igual que los de siempre: si el
     // servicio no los cumple, se apagan para que la tarjeta no desaparezca al
     // cerrar el detalle.
@@ -3541,6 +3565,33 @@ export default function Kanban() {
           >
             <Star size={13} style={{ color: soloVip ? '#fff' : VIP_ORO.estrella, fill: soloVip ? '#fff' : VIP_ORO.estrella }} />
             VIP
+          </button>
+
+          {/* Solo los Compets que contrataron la recuperación y devolución de
+              los restos cálcicos (REPORTE ORBIT 2026-12-01). Al encenderlo se
+              apaga «Solo hoy»: casi ninguno ingresó hoy y el tablero saldría
+              vacío, que es justo lo que no se quiere. */}
+          <button
+            onClick={() => {
+              const next = !soloRestos
+              setSoloRestos(next)
+              if (next) setSoloHoy(false)
+            }}
+            title={!restosOk
+              ? 'No se pudo leer la lista de restos cálcicos — recarga en un momento'
+              : soloRestos
+                ? 'Mostrando solo los Compets con restos cálcicos — clic para ver todos'
+                : 'Mostrar solo los Compets que contrataron la recuperación y devolución de los restos cálcicos'}
+            className={`flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-bold border transition-all ${soloRestos ? 'text-white border-transparent shadow-sm' : 'text-gray-600 bg-white border-gray-200 hover:bg-gray-50'}`}
+            style={soloRestos ? { background: '#92400E' } : {}}
+          >
+            <Sprout size={13} />
+            Restos cálcicos
+            {!restosOk ? (
+              <AlertTriangle size={12} className={soloRestos ? 'text-white' : 'text-[#B42318]'} />
+            ) : nRestos > 0 && (
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${soloRestos ? 'bg-white/25' : 'bg-[#FEF3C7] text-[#92400E]'}`}>{nRestos}</span>
+            )}
           </button>
 
           {/* Puerta a los filtros del Historial. Plegados por defecto: son cinco
