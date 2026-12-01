@@ -4,7 +4,7 @@ CREATE FUNCTION public.fn_hoy_bogota() RETURNS date LANGUAGE sql STABLE AS
   $$ SELECT (now() AT TIME ZONE 'America/Bogota')::date $$;
 CREATE TABLE roles_personal (id int PRIMARY KEY, nombre text);
 CREATE TABLE personal (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), nombre text, apellido text, activo boolean DEFAULT true, rol_principal_id int);
-CREATE TABLE clientes (id_cliente uuid PRIMARY KEY DEFAULT gen_random_uuid(), nombre text, apellido text, cedula_nit text, whatsapp text, telefono text, email text, direccion text, ciudad text, tipo_cliente text, notas text);
+CREATE TABLE clientes (id_cliente uuid PRIMARY KEY DEFAULT gen_random_uuid(), nombre text NOT NULL, apellido text NOT NULL, cedula_nit text, whatsapp text, telefono text, email text, direccion text, ciudad text, tipo_cliente text, notas text);
 CREATE TABLE especies (id serial PRIMARY KEY, nombre text);
 CREATE TABLE mascotas (id_mascota uuid PRIMARY KEY DEFAULT gen_random_uuid(), nombre text, especie_id int, raza text, sexo text CHECK (sexo IN ('Macho','Hembra')), tamano text NOT NULL, peso_kg numeric NOT NULL, cliente_id uuid REFERENCES clientes(id_cliente), fallecida boolean, fecha_fallecimiento date, fecha_nacimiento date, notas text);
 CREATE TABLE planes (id serial PRIMARY KEY, codigo text, nombre text);

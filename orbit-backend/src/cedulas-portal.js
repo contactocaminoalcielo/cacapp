@@ -325,8 +325,11 @@ export async function crearPedidoCedulas({ payload = {}, contexto = {} }) {
 
     for (let i = 0; i < cedulas.length; i++) {
       const c = cedulas[i]
+      // La veterinaria escribe el nombre completo del responsable en un solo campo:
+      // primera palabra = nombre, el resto = apellido (clientes.apellido es NOT NULL).
+      const [nom, ...ape] = String(c.responsable?.nombre || '').trim().split(/\s+/)
       const cliente = duenoFamilia || await resolverClientePublico(client,
-        { nombre: c.responsable.nombre, whatsapp: c.responsable.whatsapp, telefono: c.responsable.telefono2 }, notaCliente)
+        { nombre: nom, apellido: ape.join(' '), whatsapp: c.responsable.whatsapp, telefono: c.responsable.telefono2 }, notaCliente)
       const mascota = await resolverMascota(client, c.mascota, cliente.id_cliente)
       // El envío se cobra una vez por pedido: va en la primera compra.
       const envioCompra = i === 0 ? valorEnvio : 0

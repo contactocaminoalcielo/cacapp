@@ -198,6 +198,9 @@ const [ali] = await q(`SELECT id_aliado FROM aliados WHERE token_acceso = $1`, [
   assert.equal(compras.length, 2)
   assert.ok(compras.every(c => c.origen === 'CEDULA_ALIADO' && c.aliado_id === ali.id_aliado && Number(c.valor_envio) === 0))
   assert.notEqual(compras[0].cliente_id, compras[1].cliente_id)
+  // La veterinaria escribe el nombre completo en un campo: se parte en nombre y apellido (NOT NULL).
+  const [marta] = await q(`SELECT nombre, apellido FROM clientes WHERE id_cliente = $1`, [compras[1].cliente_id])
+  assert.deepEqual([marta.nombre, marta.apellido], ['MARTA', 'DÍAZ'])
   assert.ok(compras.every(c => c.pago_cliente.modo === 'ALIADO'))
   assert.equal(compras[0].entrega.direccion, 'Cra 10 # 20-30'); assert.equal(compras[0].entrega.recibe, 'Clínica Patitas')
   assert.match(compras[0].entrega.indicaciones, /establecimiento/)
@@ -458,7 +461,7 @@ paso('Bordes')
   const bV = (await P.abrirBorradorCedulas({ token: '' })).body.borrador
   const deLista = aliado_id => ({ borrador: bV, token: null, aliado_id, autorizacion: AUT, confirmo_datos: true,
     cedulas: [{ recordatorio_id: GRANDE, cantidad: 1, foto_url: foto(bV, 'rex'), mascota: mascota('rex'),
-      responsable: { nombre: 'pedro gil', whatsapp: '3154443322' } }] })
+      responsable: { nombre: 'pedro', whatsapp: '3154443322' } }] }) // un solo nombre: apellido vacío, no null
   const [inactiva] = await q(`SELECT id_aliado FROM aliados WHERE nombre = 'Vet Inactiva'`)
   assert.equal((await P.crearPedidoCedulas({ payload: deLista(inactiva.id_aliado) })).status, 404)
   assert.equal((await P.crearPedidoCedulas({ payload: deLista('no-es-un-id') })).status, 404)

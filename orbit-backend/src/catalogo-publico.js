@@ -106,7 +106,8 @@ export async function resolverClientePublico(client, p, nota = 'Cliente del cat�
   const { rows: [c] } = await client.query(
     `INSERT INTO public.clientes (nombre, apellido, cedula_nit, whatsapp, telefono, email, ciudad, tipo_cliente, notas)
      VALUES ($1,$2,$3,$4,$5,$6,$7,'NORMAL',$8) RETURNING *`,
-    [nombre.toUpperCase(), (t(p?.apellido, 80) || '').toUpperCase() || null,
+    // apellido es NOT NULL: sin apellido va vacío, nunca null.
+    [nombre.toUpperCase(), (t(p?.apellido, 80) || '').toUpperCase(),
      notaCedula ? null : cedula, whatsapp, soloDigitos(p?.telefono).slice(0, 25) || null,
      t(p?.email, 120), t(p?.ciudad, 60) || 'Bogotá',
      [nota, notaCedula].filter(Boolean).join(' ')]

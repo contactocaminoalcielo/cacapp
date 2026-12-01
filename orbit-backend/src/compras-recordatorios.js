@@ -527,7 +527,8 @@ async function resolverCliente(client, cliente) {
        (nombre, apellido, cedula_nit, whatsapp, telefono, telefono2, email, direccion, ciudad, tipo_cliente, notas)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
      RETURNING *`,
-    [nombre.toUpperCase(), (t(n.apellido, 80) || '').toUpperCase() || null, cedula, whatsapp,
+    // apellido es NOT NULL: sin apellido va vacío, nunca null.
+    [nombre.toUpperCase(), (t(n.apellido, 80) || '').toUpperCase(), cedula, whatsapp,
      t(n.telefono, 25), t(n.telefono2, 25), t(n.email, 120), (t(n.direccion, 200) || '')?.toUpperCase() || null,
      t(n.ciudad, 60) || 'Bogotá', tipo, notas]
   )
