@@ -170,21 +170,47 @@ export function rotuloOrigen(origen, conCedula = false) {
  */
 export async function descargarCedula(compraId, itemId, fotoPath) {
   const foto = fotoPath ? await urlFirmada(fotoPath, 300) : null
-  // Las fotos que coordinación cargó desde Ajustar (migr. 230) viven en el
-  // bucket privado: se firman TODAS aquí y viajan como { ruta: URL firmada }.
-  // Si esa consulta falla (backend viejo), el PDF sale como antes.
-  const firmadas = {}
+  const firmadas = await firmarFotosCedula(compraId, itemId)
+  const blob = await orbitApiBlob('/pdf/cedula-mascota', { method: 'POST', body: { compra_id: compraId, item_id: itemId, foto, firmadas } })
+  bajarBlob(blob, `Cedula_${compraId.slice(0, 6)}.pdf`)
+}
+
+/**
+ * Las fotos que coordinación cargó desde Ajustar (migr. 230) viven en el bucket
+ * privado: se firman TODAS aquí y viajan como { ruta: URL firmada }. Si esa
+ * consulta falla (backend viejo), el PDF sale como antes.
+ */
+async function firmarFotosCedula(compraId, itemId, firmadas = {}) {
   try {
     const d = await orbitApi(`/cedulas/${compraId}/items/${itemId}`)
     const rutas = Object.values(d.fotos || {}).flatMap(f => [f?.original, f?.recorte]).filter(p => p && !/^https?:\/\//i.test(p))
-    await Promise.all(rutas.map(async p => { const u = await urlFirmada(p, 300); if (u) firmadas[p] = u }))
+    await Promise.all(rutas.map(async p => { const u = await urlFirmada(p, 600); if (u) firmadas[p] = u }))
   } catch { /* sin fotos privadas */ }
-  const blob = await orbitApiBlob('/pdf/cedula-mascota', { method: 'POST', body: { compra_id: compraId, item_id: itemId, foto, firmadas } })
+  return firmadas
+}
+
+function bajarBlob(blob, nombre) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
-  a.href = url; a.download = `Cedula_${compraId.slice(0, 6)}.pdf`
+  a.href = url; a.download = nombre
   document.body.appendChild(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
+/**
+ * Varias cédulas en un solo PDF, con las hojas llenas (2 grandes o 4 minis por
+ * hoja). El backend pasa a En proceso las que estaban Pendiente. `items`:
+ * [{ compra_id, item_id }] en el orden en que se quieren en la hoja.
+ * Si a alguna le falta algo, lanza con el mensaje que dice cuál.
+ */
+export async function descargarTandaCedulas(items) {
+  const firmadas = {}
+  for (let i = 0; i < items.length; i += 4) {
+    await Promise.all(items.slice(i, i + 4).map(it => firmarFotosCedula(it.compra_id, it.item_id, firmadas)))
+  }
+  const blob = await orbitApiBlob('/cedulas/tanda', { method: 'POST', body: { items, firmadas } })
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
+  bajarBlob(blob, `Cedulas_tanda_${hoy}_${items.length}.pdf`)
 }
 
 /** Certificado de entrega de la compra (CR-n), con el mismo diseño del servicio. */

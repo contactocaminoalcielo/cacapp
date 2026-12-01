@@ -113,7 +113,7 @@ import {
 import { verCatalogo, abrirBorrador, crearCompraPublica } from './catalogo-publico.js'
 import { verFormularioCedulas, abrirBorradorCedulas, crearPedidoCedulas, recortarFotoCedula, recortarInterno } from './cedulas-portal.js'
 // 🪤 `guardarAjustes` a secas ya es de evidencias (arriba): este entra con otro nombre.
-import { listarCedulas, datosCedula, guardarAjustes as guardarAjustesCedula, guardarFotos as guardarFotosCedula } from './cedulas-orbit.js'
+import { listarCedulas, datosCedula, guardarAjustes as guardarAjustesCedula, guardarFotos as guardarFotosCedula, imprimirTanda as imprimirTandaCedulas } from './cedulas-orbit.js'
 
 const app = express()
 
@@ -260,6 +260,8 @@ app.post('/compras-recordatorios/entregas/:entregaId/completar', requireAuth,
 app.get('/cedulas',                                   requireAuth, rolComprasL, listarCedulas)
 app.get('/cedulas/:compraId/items/:itemId',           requireAuth, rolComprasL, datosCedula)
 app.post('/cedulas/:compraId/items/:itemId/ajustes',  requireAuth, rolComprasL, guardarAjustesCedula)
+// Varias cédulas en un PDF (hojas llenas); las Pendiente pasan a En proceso.
+app.post('/cedulas/tanda', requireAuth, requireRol('COORDINADOR', 'ADMIN', 'PRODUCTOR'), imprimirTandaCedulas)
 // Fotos de la cédula desde Ajustar (migr. 230): cambiar una ranura y «recortar de
 // nuevo». El recorte recibe la foto en crudo y devuelve el PNG; lo sube el navegador.
 app.post('/cedulas/:compraId/items/:itemId/fotos',    requireAuth, rolComprasL, guardarFotosCedula)

@@ -34,6 +34,8 @@ await pg.exec(sql('migrations/209_condolencias.sql'))
 await pg.exec(sql('migrations/210_oferta_posterior_ventas.sql'))
 await pg.exec(`
   ALTER TABLE recordatorios ADD COLUMN recolecta_tecnico boolean DEFAULT false;
+  -- Como en producción (Producción estampa el inicio al salir de PENDIENTE).
+  ALTER TABLE compra_recordatorio_items ADD COLUMN fecha_inicio_prod date;
   CREATE TABLE aliados (id_aliado uuid PRIMARY KEY DEFAULT gen_random_uuid(), nombre text, ciudad text, localidad text,
     barrio text, direccion text, horario text, whatsapp text, telefono text, token_acceso text,
     estado text NOT NULL DEFAULT 'activo', activo boolean DEFAULT true);
@@ -291,7 +293,7 @@ paso('Bordes')
   assert.equal(hoja.valores.nombre, 'LUNA')
   assert.match(hoja.valores.id, /^\d{8}_[A-ZÁÉÍÓÚÑ]{1,2}$/)
   assert.deepEqual(hoja.hojas.map(h => [h.cara, h.cuantas, h.primero, h.media]),
-    [['grande-frente', 1, 0, false], ['grande-reverso', 1, 0, false]])
+    [['grande-frente', 1, 0, false], ['grande-reverso', 1, 1, false]])
   assert.ok(hoja.html.includes('>LUNA<'))
   // Una hoja lista sale LIMPIA, como el archivo de Illustrator: ni rótulos ni avisos.
   assert.ok(!hoja.html.includes('NO IMPRIMIR') && !hoja.html.includes('CR-'))
@@ -299,28 +301,68 @@ paso('Bordes')
   assert.ok(hoja.html.includes('left:87.50pt;top:25.00pt;width:248.00pt;height:165.00pt'))
   ok('hoja de impresión: lee la línea con su producto y sus dos fotos; sale limpia y con la tarjeta en el sitio del archivo original')
 
+  // Sin ajustes, el reverso cae en el puesto contrario al del frente (al voltear
+  // la hoja se invierten, David 1-dic).
+  const [, , pagReversoNormal] = hoja.html.split('<div class="pag">')
+  assert.ok(pagReversoNormal.includes('left:86.00pt;top:199.00pt') && !pagReversoNormal.includes('top:26.50pt'))
   // Ordenar y girar (1-dic): el frente en el puesto de abajo y con media vuelta;
-  // el reverso sigue arriba y derecho. Los puestos son los del archivo, ni uno más.
-  const orden = C.htmlCedulaMascota({ r: { ...fila, ajustes: { hoja: { 'grande-frente': { p: 1, g: 180 } } } },
+  // el reverso lo sigue: arriba y también con media vuelta. Los puestos son los del archivo, ni uno más.
+  const orden = C.htmlCedulaMascota({ r: { ...fila, ajustes: { hoja: { 'grande-frente': { p: 1, g: 180 }, 'grande-reverso': { p: 1 } } } },
     foto: 'data:image/png;base64,AAAA', recortada: true, hoy: '2026-11-30' })
   const [pagFrente, pagReverso] = orden.html.split('<div class="pag">').slice(1)
   assert.ok(pagFrente.includes('left:86.50pt;top:198.50pt') && !pagFrente.includes('top:25.00pt'))
   assert.ok(pagFrente.includes('rotate(180deg)'))
-  assert.ok(pagReverso.includes('left:85.50pt;top:26.50pt') && pagReverso.includes('rotate(0deg)'))
+  assert.ok(pagReverso.includes('left:85.50pt;top:26.50pt') && pagReverso.includes('rotate(180deg)'))
   // Con media vuelta la grande conserva su tamaño (no se acuesta).
   assert.ok(pagFrente.includes('width:251.50pt;height:162.50pt'))
-  ok('hoja de impresión: una cara puede ir en el otro puesto del archivo y con media vuelta, sin cambiar de tamaño')
+  ok('hoja de impresión: el frente puede ir en el otro puesto y con media vuelta; el reverso lo sigue solo, sin cambiar de tamaño')
 
   const mini = { ...fila, cedula_tipo: 'COMBO', cantidad: 9, datos_cliente: { ...fila.datos_cliente, 'Tamaño de la mini cédula': ['Raza grande'], 'Número de chip': ['900111'] } }
   const hojaMini = C.htmlCedulaMascota({ r: mini, foto: 'data:image/jpeg;base64,AAAA', recortada: false })
   assert.deepEqual(hojaMini.caras, ['grande-frente', 'grande-reverso', 'mini-grande-frente', 'mini-grande-reverso'])
   assert.equal(hojaMini.copias, 4); assert.equal(hojaMini.valores.id, '900111')
   assert.ok(hojaMini.html.includes('NO IMPRIMIR TODAVÍA') && hojaMini.html.includes('FOTO SIN RECORTAR') && hojaMini.html.includes('SIN QR'))
-  // Dos tarjetas por hoja, como los archivos: 4 copias = 2 hojas por cara; las minis van giradas.
-  assert.equal(hojaMini.hojas.length, 8); assert.ok(hojaMini.hojas.every(h => h.cuantas === 2))
+  // Dos grandes o cuatro minis por hoja: 4 copias = 2 hojas por cara de la grande y 1 por cara de la mini.
+  assert.deepEqual(hojaMini.hojas.map(h => [h.cara, h.cuantas]), [['grande-frente', 2], ['grande-frente', 2], ['grande-reverso', 2], ['grande-reverso', 2],
+    ['mini-grande-frente', 4], ['mini-grande-reverso', 4]])
   assert.ok(hojaMini.html.includes('rotate(-90deg)') && hojaMini.html.includes('rotate(90deg)'))
   assert.deepEqual(Object.keys(C.HOJA).sort(), ['grande-frente', 'grande-reverso', 'mini-grande-frente', 'mini-grande-reverso', 'mini-pequena-frente', 'mini-pequena-reverso'])
-  ok('hoja de impresión: combo con la mini del tamaño pedido, dos por hoja y giradas, chip como Nº_ID, y aviso de NO IMPRIMIR si falta el recorte o el QR')
+  ok('hoja de impresión: combo con la mini del tamaño pedido, 2 grandes o 4 minis por hoja y giradas, chip como Nº_ID, y aviso de NO IMPRIMIR si falta el recorte o el QR')
+
+  // ── Impresión por tanda (1-dic) ──
+  const lista = (r, extra = {}) => ({ r, foto: 'data:image/png;base64,AAAA', recortada: true, qr: '<svg></svg>', imagenes: {}, ...extra })
+  const toby = { ...fila, item_id: 'i-toby', mascota: 'Toby', cedula_tipo: 'MINI', cantidad: 1, datos_cliente: { ...fila.datos_cliente, 'Tamaño de la mini cédula': ['Raza pequeña'] } }
+  const max = { ...fila, item_id: 'i-max', mascota: 'Max', cedula_tipo: 'COMBO', cantidad: 2, datos_cliente: { ...fila.datos_cliente, 'Tamaño de la mini cédula': ['Raza pequeña'] },
+    ajustes: { hoja: { 'mini-pequena-frente': { p: 3, g: 180 } } } }
+  const tanda = C.htmlTanda([lista(fila, { imagenes: { huella: { src: 'data:image/png;base64,PATALUNA' } } }), lista(toby),
+    lista(max, { imagenes: { huella: { src: 'data:image/png;base64,PATAMAX' } } })], '2026-12-01')
+  assert.deepEqual(tanda.problemas, [])
+  // Grandes con grandes (Luna + 2 de Max = 2 hojas), las 3 minis pequeñas juntas en 1 hoja; cada frente seguido de su reverso.
+  assert.deepEqual(tanda.hojas.map(h => [h.cara, h.mascotas.join('+')]), [
+    ['grande-frente', 'LUNA+MAX'], ['grande-reverso', 'LUNA+MAX'], ['grande-frente', 'MAX'], ['grande-reverso', 'MAX'],
+    ['mini-pequena-frente', 'TOBY+MAX+MAX'], ['mini-pequena-reverso', 'TOBY+MAX+MAX']])
+  const pags = tanda.html.split('<div class="pag">').slice(1)
+  assert.equal(pags.length, 6)
+  // Hoja 1: Luna arriba y Max abajo; en su reverso, invertidos (Luna abajo, Max arriba).
+  const puestos = pag => pag.split('class="puesto"').slice(1)
+  const [fLuna, fMax] = puestos(pags[0]), [rLuna, rMax] = puestos(pags[1])
+  assert.ok(fLuna.includes('top:25.00pt') && fLuna.includes('>LUNA<') && fMax.includes('top:198.50pt') && fMax.includes('>MAX<'))
+  assert.ok(rLuna.includes('top:199.00pt') && rLuna.includes('PATALUNA') && rMax.includes('top:26.50pt') && rMax.includes('PATAMAX'))
+  // Las minis: 3 de 4 puestos; el puesto escogido para Max sola no manda en la tanda, su media vuelta sí.
+  const minis = pags[4].split('class="puesto"').slice(1)
+  assert.equal(minis.length, 3)
+  assert.ok(minis[0].includes('rotate(-90deg)') && minis[1].includes('rotate(90deg)') && minis[2].includes('rotate(90deg)'))
+  assert.ok(minis[0].includes('left:87.20pt;top:50.70pt') && minis[2].includes('left:87.20pt;top:224.20pt'))
+  // En el reverso de las minis, la primera (Toby, arriba a la izquierda) cae abajo a la derecha.
+  assert.ok(pags[5].split('class="puesto"')[1].includes('left:241.00pt;top:224.50pt'))
+  assert.ok(!tanda.html.includes('NO IMPRIMIR') && !tanda.html.includes('CR-'))
+  ok('tanda: junta grandes con grandes y minis con minis (2 y 4 por hoja), cada reverso detrás de su frente y con la media vuelta de cada una')
+
+  const mala = C.htmlTanda([lista(fila), lista(toby, { recortada: false }), lista({ ...max, anulada_en: new Date() })], '2026-12-01')
+  assert.equal(mala.html, null)
+  assert.deepEqual(mala.problemas.map(p => [p.mascota, p.avisos.length]), [['TOBY', 1], ['MAX', 1]])
+  assert.match(mala.problemas[0].avisos[0], /SIN RECORTAR/); assert.match(mala.problemas[1].avisos[0], /ANULADA/)
+  ok('tanda: si a una le falta algo (foto sin recortar, compra anulada), no sale nada y se dice cuál')
 
   assert.equal(await C.qrDelPropietario('6015551234'), null)
   ok('hoja de impresión: un fijo no genera QR')
@@ -406,6 +448,24 @@ paso('Bordes')
   assert.equal((await listar({})).resumen.por_hacer, 5)
   await pg.query(`UPDATE compras_recordatorios SET anulada_en = NULL WHERE id = $1`, [bRec])
   ok('editor: una línea que no existe o una compra anulada no se ajusta; la anulada sale de las cifras')
+
+  // Tanda impresa: las Pendiente pasan a En proceso; una Lista o de compra anulada no se toca.
+  const [l2, l3] = (await listar({})).cedulas.filter(c => c.item_id !== lin.id)
+  await pg.query(`UPDATE compra_recordatorio_items SET estado = 'LISTO' WHERE id = $1`, [l2.item_id])
+  await pg.query(`UPDATE compras_recordatorios SET anulada_en = now() WHERE id = $1`, [l3.compra_id])
+  assert.equal(await O.marcarEnProceso([lin.id, l2.item_id, l3.item_id], coord.id), 1)
+  const estados = Object.fromEntries((await q(`SELECT id, estado, fecha_inicio_prod FROM compra_recordatorio_items WHERE id = ANY($1::uuid[])`, [[lin.id, l2.item_id, l3.item_id]])).map(r => [r.id, r]))
+  assert.equal(estados[lin.id].estado, 'EN_PROCESO'); assert.ok(estados[lin.id].fecha_inicio_prod)
+  assert.equal(estados[l2.item_id].estado, 'LISTO'); assert.equal(estados[l3.item_id].estado, 'PENDIENTE')
+  const [evT] = await q(`SELECT detalle, por FROM compra_recordatorio_eventos WHERE item_id = $1 AND tipo = 'ESTADO_ITEM'`, [lin.id])
+  assert.deepEqual([evT.detalle.de, evT.detalle.a, evT.detalle.motivo, evT.por], ['PENDIENTE', 'EN_PROCESO', 'impresa en tanda', coord.id])
+  assert.equal(await O.marcarEnProceso([lin.id], coord.id), 0)
+  let rt = resp(); await O.imprimirTanda({ body: { items: [] }, personal: { id: coord.id } }, rt); assert.equal(rt.codigo, 400)
+  rt = resp(); await O.imprimirTanda({ body: { items: Array.from({ length: 21 }, () => ({ compra_id: crypto.randomUUID(), item_id: crypto.randomUUID() })) }, personal: { id: coord.id } }, rt)
+  assert.equal(rt.codigo, 400); assert.match(rt.cuerpo.error, /Máximo 20/)
+  await pg.query(`UPDATE compra_recordatorio_items SET estado = 'PENDIENTE', fecha_inicio_prod = NULL WHERE id = ANY($1::uuid[])`, [[lin.id, l2.item_id]])
+  await pg.query(`UPDATE compras_recordatorios SET anulada_en = NULL WHERE id = $1`, [l3.compra_id])
+  ok('tanda: al imprimir, las Pendiente pasan a En proceso con su fecha y su bitácora; las Listas y las anuladas no se tocan; máximo 20')
 
   // ── Las demás fotos: huella, QR y otra foto para la mini (migr. 230) ──
   const [linKira] = await q(`SELECT i.id, i.compra_id, i.cedula_fotos FROM compra_recordatorio_items i JOIN compras_recordatorios c ON c.id = i.compra_id JOIN mascotas m ON m.id_mascota = c.mascota_id WHERE m.nombre = 'KIRA'`)

@@ -7,7 +7,7 @@ import {
   numeroId, fechaCorta, encoger, enlaceWhatsApp, carasDe, ARTE,
   limpiarAjustes, arteAjustado, valoresAjustados, clavesDe,
   limpiarFotos, fotoDe, ranuraDe, filtroDe, corteDe,
-  HOJA, hojaDe, nombresPuestos,
+  HOJA, hojaDe, nombresPuestos, puestoReverso, hojasDe,
 } from '../src/lib/cedulaArte.js'
 
 test('hoja de impresión: solo se escoge el puesto y la media vuelta, nada más', () => {
@@ -25,8 +25,38 @@ test('hoja de impresión: solo se escoge el puesto y la media vuelta, nada más'
   // Nada se sale de lo establecido: otro puesto, otro giro o una cara que no existe no entran.
   assert.equal(limpiarAjustes({ hoja: { 'grande-frente': { p: 2, g: 90 }, 'otra': { p: 1 } } }), null)
   assert.equal(limpiarAjustes({ hoja: { 'grande-frente': { p: 0, g: 0 } } }), null)
+  assert.equal(limpiarAjustes({ hoja: { 'mini-grande-frente': { p: 4 } } }), null)
+  // El reverso no se escoge: lo que venga para él se ignora.
+  assert.equal(limpiarAjustes({ hoja: { 'grande-reverso': { p: 1, g: 180 } } }), null)
   assert.deepEqual(nombresPuestos('grande-frente'), ['Arriba', 'Abajo'])
-  assert.deepEqual(nombresPuestos('mini-pequena-frente'), ['Izquierda', 'Derecha'])
+  assert.deepEqual(nombresPuestos('mini-pequena-frente'), ['Arriba izquierda', 'Arriba derecha', 'Abajo izquierda', 'Abajo derecha'])
+})
+
+test('hoja de impresión: 2 grandes o 4 minis por hoja; el reverso va en el puesto contrario y con la misma media vuelta', () => {
+  assert.equal(HOJA['grande-frente'].puestos.length, 2)
+  for (const c of ['mini-grande-frente', 'mini-grande-reverso', 'mini-pequena-frente', 'mini-pequena-reverso']) {
+    const ps = HOJA[c].puestos
+    assert.equal(ps.length, 4, c)
+    // La fila de abajo es la de los .ai; la de arriba, igual pero subida; nada se monta.
+    for (const [arriba, abajo] of [[ps[0], ps[2]], [ps[1], ps[3]]]) {
+      assert.equal(arriba[0], abajo[0]); assert.equal(arriba[2], abajo[2])
+      assert.equal(+(arriba[3] - arriba[1]).toFixed(1), +(abajo[3] - abajo[1]).toFixed(1))
+    }
+    assert.ok(ps[0][3] < ps[2][1] && ps[0][1] > 0, `${c}: las filas no se pisan y caben en la hoja`)
+    assert.ok(ps[0][2] <= ps[1][0], `${c}: las columnas no se pisan`)
+  }
+  // Por defecto: el frente en el primer puesto y el reverso en el último.
+  assert.deepEqual(hojaDe('grande-reverso', null).indices, [1, 0])
+  assert.deepEqual(hojaDe('mini-pequena-frente', null).indices, [0, 1, 2, 3])
+  assert.deepEqual(hojaDe('mini-pequena-reverso', null).indices, [3, 2, 1, 0])
+  // Frente abajo a la derecha y con media vuelta → reverso arriba a la izquierda, también con media vuelta.
+  const aj = limpiarAjustes({ hoja: { 'mini-grande-frente': { p: 3, g: 180 } } })
+  assert.equal(hojaDe('mini-grande-frente', aj).primero, 3)
+  assert.equal(hojaDe('mini-grande-reverso', aj).primero, 0)
+  assert.equal(hojaDe('mini-grande-reverso', aj).giro, 270)
+  assert.equal(puestoReverso(2, 0), 1); assert.equal(puestoReverso(4, 1), 2)
+  // Hojas: una cara con 3 copias = 2 hojas en la grande, 1 en la mini.
+  assert.equal(hojasDe(['grande-frente', 'grande-reverso', 'mini-grande-frente', 'mini-grande-reverso'], 3), 6)
 })
 
 test('Nº_ID: con chip es el chip; sin chip, fecha de nacimiento + iniciales', () => {

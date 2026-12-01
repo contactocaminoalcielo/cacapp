@@ -8,7 +8,8 @@
 // Qué sale: las hojas A4 IGUALES a los archivos de Illustrator — cada tarjeta
 // en el mismo sitio, del mismo tamaño y con el mismo giro, sin marcas ni
 // rótulos («así los recibe la impresora», David 30-nov-2026). Una hoja por
-// cara (frente y reverso aparte, grande y mini aparte), dos tarjetas por hoja.
+// cara (frente y reverso aparte, grande y mini aparte): dos grandes o cuatro
+// minis por hoja. Varias cédulas juntas: `htmlTanda`, al final.
 //
 // De dónde sale cada cosa:
 // - El fondo: `orbit-backend/pdf/cedulas/*.webp`, el diseño sin datos a 600 dpi
@@ -36,7 +37,7 @@ import { enlaceQrPropietario } from '../oferta-posterior-reglas.js'
 import {
   ARTE, carasDe, numeroId, fechaCorta, encoger, enlaceWhatsApp,
   limpiarAjustes, arteAjustado, valoresAjustados, limpiarFotos, fotoDe, filtroDe, corteDe,
-  HOJA, hojaDe,
+  HOJA, hojaDe, tarjetaDe, puestoReverso,
 } from '../cedula-arte.js'
 export { HOJA }
 
@@ -190,8 +191,9 @@ const mm = n => `${Number(n).toFixed(3)}mm`
 // cada tarjeta va en el mismo sitio de la A4, del mismo tamaño y con el mismo
 // giro que en su archivo, y la hoja no lleva nada más (ni marcas ni rótulos).
 // Los puestos (`HOJA`) viven en `cedula-arte.js`, para que el editor de Orbit
-// muestre la misma hoja. Lo único que se escoge por cédula (1-dic-2026) es cuál
-// de los dos puestos usa y si va con media vuelta (`hojaDe`).
+// muestre la misma hoja. Lo único que se escoge por cédula (1-dic-2026) es en
+// qué puesto va el frente y si va con media vuelta; el reverso lo sigue solo
+// (`hojaDe`). Grandes: 2 por hoja; minis: 4.
 const pt = n => `${Number(n).toFixed(2)}pt`
 const PT_A_MM = 25.4 / 72
 
@@ -231,7 +233,9 @@ function tarjeta(cara, puesto, giro, v, { foto, recortada, qr, ajustes = null, i
     : ''
   return `<div class="puesto" style="left:${pt(x0)};top:${pt(y0)};width:${pt(x1 - x0)};height:${pt(y1 - y0)}">` +
     `<div class="t" style="width:${pt(w)};height:${pt(h)};transform:translate(-50%,-50%) rotate(${giro}deg)">` +
-    `<img class="fondo" src="${FONDOS[cara] || ''}" alt="">${pata}${caja}${codigo}${textos}</div></div>`
+    // El fondo va UNA vez en el estilo (`documento`), no en cada tarjeta: una
+    // tanda de 20 llevaba el mismo diseño de 600 dpi repetido decenas de veces.
+    `<div class="fondo f-${cara}"></div>${pata}${caja}${codigo}${textos}</div></div>`
 }
 
 /**
@@ -252,12 +256,7 @@ export function htmlCedulaMascota({ r, foto = null, recortada = false, qr = null
 
   // Solo se escribe algo fuera de las tarjetas cuando la hoja NO está lista
   // para imprimir; una hoja buena sale limpia, como el archivo de Illustrator.
-  const avisos = [
-    foto && !recortada ? 'FOTO SIN RECORTAR: falta dejar solo la carita' : '',
-    imagenes.mini?.src && !imagenes.mini.recortada && caras.some(c => c.startsWith('mini-')) ? 'FOTO DE LA MINI SIN RECORTAR' : '',
-    !foto ? 'SIN FOTO' : '',
-    caras.some(c => ARTE[c].qr) && !qr && !imagenes.qr?.src ? 'SIN QR: el número de contacto no es un celular válido' : '',
-  ].filter(Boolean)
+  const avisos = avisosDe({ caras, foto, recortada, qr, imagenes })
   const aviso = avisos.length
     ? `<div class="ojo">⚠ NO IMPRIMIR TODAVÍA · CR-${esc(r.numero)} · ${esc(v.nombre)} · ${avisos.map(esc).join(' · ')}</div>` : ''
 
@@ -274,7 +273,22 @@ export function htmlCedulaMascota({ r, foto = null, recortada = false, qr = null
     return `<div class="pag">${aviso}${puestos.slice(0, cuantas).map(p => tarjeta(cara, p, giro, v, { foto, recortada, qr, ajustes, imagenes })).join('')}</div>`
   }).join('\n')
 
-  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Cédula ${esc(v.nombre)}</title><style>
+  return { numero: numeroCedula(r), html: documento(`Cédula ${v.nombre}`, paginas), caras, copias, hojas, valores: v }
+}
+
+/** Lo que le falta a una cédula para poder imprimirse. Vacío = lista. */
+export function avisosDe({ caras, foto, recortada, qr, imagenes = {} }) {
+  return [
+    foto && !recortada ? 'FOTO SIN RECORTAR: falta dejar solo la carita' : '',
+    imagenes.mini?.src && !imagenes.mini.recortada && caras.some(c => c.startsWith('mini-')) ? 'FOTO DE LA MINI SIN RECORTAR' : '',
+    !foto ? 'SIN FOTO' : '',
+    caras.some(c => ARTE[c].qr) && !qr && !imagenes.qr?.src ? 'SIN QR: el número de contacto no es un celular válido' : '',
+  ].filter(Boolean)
+}
+
+/** El documento completo: las páginas A4 con su letra y sus estilos. */
+function documento(titulo, paginas) {
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(titulo)}</title><style>
 ${FUENTES_CSS}
 ${LETRA ? `@font-face{font-family:'Cedula';font-style:normal;font-weight:400;src:url(${LETRA}) format('woff2')}` : ''}
 @page { size: A4; margin: 0; }
@@ -285,7 +299,8 @@ html, body { margin: 0; padding: 0; }
 .ojo { position: absolute; left: 12mm; bottom: 10mm; font: 800 9px/1.4 'Nunito', Arial, sans-serif; color: #B42318; }
 .puesto { position: absolute; }
 .t { position: absolute; left: 50%; top: 50%; font-family: 'Cedula', 'Source Sans 3', 'Liberation Sans', Arial, sans-serif; color: #000; }
-.fondo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.fondo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: center / 100% 100% no-repeat; }
+${Object.entries(FONDOS).filter(([c, src]) => src && paginas.includes(`f-${c}"`)).map(([c, src]) => `.f-${c} { background-image: url(${src}); }`).join('\n')}
 .tx { position: absolute; white-space: nowrap; line-height: 1.2; }
 .foto { position: absolute; }
 .foto img { width: 100%; height: 100%; display: block; object-fit: contain; object-position: 50% 100%; }
@@ -300,8 +315,6 @@ html, body { margin: 0; padding: 0; }
 </style></head><body>
 ${paginas}
 </body></html>`
-
-  return { numero: numeroCedula(r), html, caras, copias, hojas, valores: v }
 }
 
 /**
@@ -336,7 +349,18 @@ export async function cedulaMascotaPdf({ compraId, itemId, foto, firmadas = null
   }
   const r = await cargarCedula(compraId, itemId)
   if (!r) { const e = new Error('No existe esa línea en esa compra'); e.status = 404; throw e }
-  // Primero la carita ya recortada; si no hay (o no se pudo bajar), la foto original.
+  const { html, numero } = htmlCedulaMascota(await prepararCedula(r, firmadas, foto))
+  const pdf = await renderPdf({ html, formato: 'A4' })
+  const archivo = `Cedula_${String(r.mascota || 'mascota').replace(/[^\w.-]+/g, '_')}_${numero}.pdf`
+  return { pdf, archivo }
+}
+
+/**
+ * Una cédula lista para la hoja: sus fotos ya bajadas y su QR.
+ * Primero la carita ya recortada; si no hay (o no se pudo bajar), la original.
+ * `fotoSuelta`: la URL firmada que mandaban las compras viejas (una sola foto).
+ */
+async function prepararCedula(r, firmadas = null, fotoSuelta = null) {
   const fotos = fotosDeLaLinea(r)
   // Una ranura ya bajada: { src, recortada } o null. Si el recorte no baja, la original.
   const bajar = async f => {
@@ -347,13 +371,91 @@ export async function cedulaMascotaPdf({ compraId, itemId, foto, firmadas = null
     return ori ? { src: ori, recortada: false } : null
   }
   const [cara, mini, huella, qrFoto] = await Promise.all([bajar(fotos.cara), bajar(fotos.mini), bajar(fotos.huella), bajar(fotos.qr)])
-  // `foto`: la URL firmada suelta que mandaban las compras viejas (una sola foto).
-  const img = cara?.src || (await resolverFoto(foto)), recortada = !!cara?.recortada
-  const { html, numero } = htmlCedulaMascota({
-    r, foto: img, recortada, qr: await qrDelPropietario(contactoDelQr(r)),
+  const foto = cara?.src || (await resolverFoto(fotoSuelta))
+  return {
+    r, foto, recortada: !!cara?.recortada, qr: await qrDelPropietario(contactoDelQr(r)),
     imagenes: { mini, huella, qr: qrFoto },
-  })
-  const pdf = await renderPdf({ html, formato: 'A4' })
-  const archivo = `Cedula_${String(r.mascota || 'mascota').replace(/[^\w.-]+/g, '_')}_${numero}.pdf`
-  return { pdf, archivo }
+  }
+}
+
+// ── Impresión por tanda ─────────────────────────────────────────────────────
+// David (1-dic-2026): imprimir varias cédulas juntas, con las hojas llenas de
+// mascotas distintas. La plantilla de la impresora lleva 2 grandes o 4 minis.
+// Reglas:
+// - Cada copia de cada tarjeta ocupa un puesto. Las grandes van con las grandes
+//   y cada tamaño de mini con el suyo (un combo reparte su grande y su mini).
+// - Los puestos se llenan en el orden de la tanda; el puesto escogido en Ajustar
+//   para una cédula sola no aplica aquí (la hoja es de todas). La media vuelta
+//   de cada cédula sí se respeta.
+// - Cada hoja de frente va seguida de su reverso, con cada mascota en el puesto
+//   que le cae al voltear la hoja (`puestoReverso`).
+// - Solo entra lo que está LISTO para imprimir: si a una le falta algo, no sale
+//   nada y se dice cuál y por qué (una hoja de PVC mal impresa se pierde).
+export const MAX_TANDA = 20
+const ORDEN_TARJETAS = ['grande', 'mini-grande', 'mini-pequena']
+
+/**
+ * El HTML de la tanda. `cedulas`: [{ r, foto, recortada, qr, imagenes }] (lo que
+ * devuelve `prepararCedula`), en el orden en que se imprimen.
+ * Devuelve { html, hojas, problemas }; con problemas no hay html.
+ */
+export function htmlTanda(cedulas, hoy = hoyBogota()) {
+  const grupos = Object.fromEntries(ORDEN_TARJETAS.map(t => [t, []]))
+  const problemas = []
+  for (const c of cedulas) {
+    const ajustes = limpiarAjustes(c.r.ajustes)
+    const v = valoresAjustados(valoresCedula(c.r, hoy), ajustes)
+    const tipo = ['GRANDE', 'MINI', 'COMBO'].includes(c.r.cedula_tipo) ? c.r.cedula_tipo : 'GRANDE'
+    const caras = carasDe(tipo, v.tamano)
+    const avisos = c.r.anulada_en ? ['LA COMPRA ESTÁ ANULADA'] : avisosDe({ caras, foto: c.foto, recortada: c.recortada, qr: c.qr, imagenes: c.imagenes })
+    if (avisos.length) { problemas.push({ numero: c.r.numero, mascota: v.nombre, item_id: c.r.item_id, avisos }); continue }
+    const copias = Math.min(MAX_COPIAS, Math.max(1, Number(c.r.cantidad) || 1))
+    for (const t of new Set(caras.map(tarjetaDe))) {
+      for (let k = 0; k < copias; k++) grupos[t].push({ c, v, ajustes })
+    }
+  }
+  if (problemas.length) return { html: null, hojas: [], problemas }
+
+  const paginas = [], hojas = []
+  for (const t of ORDEN_TARJETAS) {
+    const unidades = grupos[t]
+    const n = HOJA[`${t}-frente`].puestos.length
+    for (let i = 0; i < unidades.length; i += n) {
+      const juntas = unidades.slice(i, i + n)
+      for (const lado of ['frente', 'reverso']) {
+        const cara = `${t}-${lado}`
+        const tarjetas = juntas.map((u, k) => {
+          const puesto = HOJA[cara].puestos[lado === 'reverso' ? puestoReverso(n, k) : k]
+          const { giro } = hojaDe(cara, u.ajustes)
+          return tarjeta(cara, puesto, giro, u.v, { foto: u.c.foto, recortada: u.c.recortada, qr: u.c.qr, ajustes: u.ajustes, imagenes: u.c.imagenes || {} })
+        }).join('')
+        paginas.push(`<div class="pag">${tarjetas}</div>`)
+        hojas.push({ cara, mascotas: juntas.map(u => u.v.nombre) })
+      }
+    }
+  }
+  return { html: documento(`Cédulas · tanda de ${cedulas.length}`, paginas.join('\n')), hojas, problemas }
+}
+
+/**
+ * Arma el PDF de una tanda. `items`: [{ compra_id, item_id }] en orden.
+ * Devuelve { pdf, archivo, hojas } o { problemas } si alguna no está lista.
+ */
+export async function tandaPdf({ items, firmadas = null }) {
+  const filas = []
+  for (const it of items) {
+    const r = UUID.test(String(it?.compra_id || '')) && UUID.test(String(it?.item_id || ''))
+      ? await cargarCedula(it.compra_id, it.item_id) : null
+    if (!r) { const e = new Error('Una de las cédulas ya no existe. Recarga la lista.'); e.status = 404; throw e }
+    filas.push(r)
+  }
+  // Las fotos se bajan de a cuatro cédulas, para no ahogar el storage.
+  const cedulas = []
+  for (let i = 0; i < filas.length; i += 4) {
+    cedulas.push(...await Promise.all(filas.slice(i, i + 4).map(r => prepararCedula(r, firmadas))))
+  }
+  const t = htmlTanda(cedulas)
+  if (t.problemas.length) return { problemas: t.problemas }
+  const pdf = await renderPdf({ html: t.html, formato: 'A4' })
+  return { pdf, archivo: `Cedulas_tanda_${hoyBogota()}_${cedulas.length}.pdf`, hojas: t.hojas }
 }

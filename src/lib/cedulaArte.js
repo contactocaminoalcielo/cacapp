@@ -234,11 +234,14 @@ export function limpiarAjustes(crudo) {
       ;(mover[cara] ||= {})[clave] = { dx, dy, s, ...extra }
     }
   }
-  // Dónde va cada cara en su hoja: solo el puesto (0 o 1) y la media vuelta.
+  // Dónde va cada tarjeta en su hoja: solo el puesto y la media vuelta, y solo
+  // del FRENTE (el reverso lo sigue solo, ver `hojaDe`).
   const hoja = {}
   for (const [cara, h] of Object.entries(crudo.hoja && typeof crudo.hoja === 'object' ? crudo.hoja : {})) {
-    if (!HOJA[cara] || !h || typeof h !== 'object') continue
-    const p = Number(h.p) === 1 ? 1 : 0, g = Number(h.g) === 180 ? 180 : 0
+    if (!HOJA[cara] || esReverso(cara) || !h || typeof h !== 'object') continue
+    const n = HOJA[cara].puestos.length
+    const p = Number.isInteger(Number(h.p)) && Number(h.p) > 0 && Number(h.p) < n ? Number(h.p) : 0
+    const g = Number(h.g) === 180 ? 180 : 0
     if (p || g) hoja[cara] = { ...(p ? { p } : {}), ...(g ? { g } : {}) }
   }
   const hayTextos = Object.keys(textos).length > 0, hayMover = Object.keys(mover).length > 0, hayHoja = Object.keys(hoja).length > 0
@@ -247,48 +250,77 @@ export function limpiarAjustes(crudo) {
 }
 
 // ── La hoja de impresión ────────────────────────────────────────────────────
-// Cada archivo de Illustrator trae DOS puestos. Las medidas están en puntos
-// (1 pt = 1/72 de pulgada), leídas de los .ai: [x0, y0, x1, y1] desde la esquina
-// de arriba a la izquierda de la hoja A4. `giro`: cómo está girada la tarjeta en
-// la hoja (las minis van de lado: el frente se lee de abajo hacia arriba, el
-// reverso al revés).
+// La plantilla de la impresora lleva DOS grandes o CUATRO minis por hoja (David,
+// 1-dic-2026: «imagínate la plantilla de las grandes si no que la separas en 4»).
+// Las medidas están en puntos (1 pt = 1/72 de pulgada), leídas de los .ai:
+// [x0, y0, x1, y1] desde la esquina de arriba a la izquierda de la hoja A4, en
+// orden de lectura (arriba antes que abajo, izquierda antes que derecha).
+// `giro`: cómo está girada la tarjeta en la hoja (las minis van de lado: el
+// frente se lee de abajo hacia arriba, el reverso al revés).
+// 🪤 Los .ai de las minis solo traen la fila de ABAJO (el puesto de abajo de la
+// grande, partido en dos). La fila de arriba es esa misma, subida lo que hay
+// entre los dos puestos de la grande en su archivo (173,5 pt el frente, 172,5 el
+// reverso). ⏳ Sin probar en papel al escribir esto.
 // 🪤 El segundo puesto no mide exactamente lo mismo que el primero, ni el
 // reverso lo mismo que el frente: así están los archivos y así se respeta.
+const conFilaDeArriba = (fila, sube) => [...fila.map(([x0, y0, x1, y1]) => [x0, +(y0 - sube).toFixed(1), x1, +(y1 - sube).toFixed(1)]), ...fila]
 export const HOJA = {
   'grande-frente':        { giro: 0,   puestos: [[87.5, 25.0, 335.5, 190.0], [86.5, 198.5, 338.0, 361.0]] },
   'grande-reverso':       { giro: 0,   puestos: [[85.5, 26.5, 339.5, 191.0], [86.0, 199.0, 336.0, 361.0]] },
-  'mini-grande-frente':   { giro: -90, puestos: [[83.0, 198.5, 211.0, 366.5], [213.5, 198.5, 341.5, 366.5]] },
-  'mini-grande-reverso':  { giro: 90,  puestos: [[84.5, 198.0, 212.5, 367.0], [214.0, 198.0, 342.0, 367.0]] },
-  'mini-pequena-frente':  { giro: -90, puestos: [[87.2, 224.2, 183.4, 360.2], [184.0, 224.2, 276.2, 360.2]] },
-  'mini-pequena-reverso': { giro: 90,  puestos: [[146.0, 223.8, 240.0, 359.3], [241.0, 224.5, 334.5, 360.8]] },
+  'mini-grande-frente':   { giro: -90, puestos: conFilaDeArriba([[83.0, 198.5, 211.0, 366.5], [213.5, 198.5, 341.5, 366.5]], 173.5) },
+  'mini-grande-reverso':  { giro: 90,  puestos: conFilaDeArriba([[84.5, 198.0, 212.5, 367.0], [214.0, 198.0, 342.0, 367.0]], 172.5) },
+  'mini-pequena-frente':  { giro: -90, puestos: conFilaDeArriba([[87.2, 224.2, 183.4, 360.2], [184.0, 224.2, 276.2, 360.2]], 173.5) },
+  'mini-pequena-reverso': { giro: 90,  puestos: conFilaDeArriba([[146.0, 223.8, 240.0, 359.3], [241.0, 224.5, 334.5, 360.8]], 172.5) },
 }
 export const HOJA_PT = [595.28, 840.47] // A4 (210 × 296,5 mm, como el PDF)
 
+export const esReverso = cara => String(cara).endsWith('-reverso')
+/** La cara de frente de una tarjeta: el reverso sigue lo que se escoja en ella. */
+export const frenteDe = cara => String(cara).replace(/-reverso$/, '-frente')
+/** La tarjeta (grande, mini-grande o mini-pequena) a la que pertenece una cara. */
+export const tarjetaDe = cara => String(cara).replace(/-(frente|reverso)$/, '')
+
+/**
+ * En qué puesto del reverso cae la tarjeta que va en el puesto `i` del frente.
+ * Al voltear la hoja los puestos se INVIERTEN (David, 1-dic-2026: «No, se
+ * invierte»): el primero del frente es el último del reverso. Con las cuatro
+ * minis eso cambia de fila y de columna.
+ */
+export const puestoReverso = (n, i) => n - 1 - i
+
 /**
  * Dónde se imprime una cara (David, 1-dic-2026: «ordenar y girar… sin dejarme
- * salir de lo establecido»). Solo se escoge cuál de los dos puestos del archivo
- * usa la primera copia y si la tarjeta va con media vuelta; el puesto, su
- * tamaño y su giro de siempre no cambian. Devuelve los puestos en el orden en
- * que se llenan y el giro total.
+ * salir de lo establecido»). En el FRENTE se escoge en qué puesto del archivo va
+ * la primera copia y si la tarjeta va con media vuelta; el puesto, su tamaño y
+ * su giro de siempre no cambian. El REVERSO no se escoge: va en el puesto que le
+ * corresponde al voltear la hoja y con la misma media vuelta, para que cada
+ * reverso caiga detrás de su frente.
+ * Devuelve los puestos en el orden en que se llenan (`indices`: cuáles son).
  */
 export function hojaDe(cara, ajustes) {
   const base = HOJA[cara]
   if (!base) return null
-  const h = ajustes?.hoja?.[cara] || {}
+  const n = base.puestos.length
+  const h = ajustes?.hoja?.[frenteDe(cara)] || {}
+  const p = Number.isInteger(h.p) && h.p > 0 && h.p < n ? h.p : 0
   const media = h.g === 180
-  return {
-    puestos: h.p === 1 ? [base.puestos[1], base.puestos[0]] : base.puestos,
-    primero: h.p === 1 ? 1 : 0,
-    media,
-    giro: base.giro + (media ? 180 : 0),
-  }
+  const orden = [p, ...[...Array(n).keys()].filter(i => i !== p)]
+  const indices = esReverso(cara) ? orden.map(i => puestoReverso(n, i)) : orden
+  return { puestos: indices.map(i => base.puestos[i]), indices, primero: indices[0], media, giro: base.giro + (media ? 180 : 0) }
 }
 
-/** Cómo se llaman los dos puestos de una cara: arriba/abajo o izquierda/derecha. */
+/** Cómo se llaman los puestos de una cara: arriba/abajo, izquierda/derecha o los cuatro. */
 export function nombresPuestos(cara) {
-  const [a, b] = HOJA[cara]?.puestos || []
+  const ps = HOJA[cara]?.puestos || []
+  if (ps.length === 4) return ['Arriba izquierda', 'Arriba derecha', 'Abajo izquierda', 'Abajo derecha']
+  const [a, b] = ps
   if (!a || !b) return ['Primero', 'Segundo']
   return Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0]) ? ['Arriba', 'Abajo'] : ['Izquierda', 'Derecha']
+}
+
+/** Cuántas hojas salen de un juego de caras con tantas copias (una hoja por cara y por cada `n` copias). */
+export function hojasDe(caras, copias) {
+  return (caras || []).reduce((s, c) => s + Math.ceil(Math.max(1, copias) / (HOJA[c]?.puestos.length || 2)), 0)
 }
 
 /**

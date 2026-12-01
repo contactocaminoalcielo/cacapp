@@ -11,6 +11,8 @@
 //     ajustes guardados: lo que necesita el editor para mostrarla.
 //   · `guardarAjustes` — mover/agrandar un dato, la foto o el QR, o cambiar un
 //     texto, de UNA cédula. El arte no se toca.
+//   · `imprimirTanda`  — un solo PDF con varias cédulas (hojas llenas) y las
+//     que estaban Pendiente pasan a En proceso (David, 1-dic-2026).
 //
 // Qué NO hay aquí, a propósito: cobrar. El pago sigue siendo el de Compras de
 // recordatorios (`registrarPago`), con su trigger y su bitácora; este módulo
@@ -18,9 +20,9 @@
 import { pool, log } from './db.js'
 import { HttpError, t } from './compras-recordatorios-reglas.js'
 import {
-  cargarCedula, valoresCedula, qrDelPropietario, fotosDeLaLinea, contactoDelQr,
+  cargarCedula, valoresCedula, qrDelPropietario, fotosDeLaLinea, contactoDelQr, tandaPdf, MAX_TANDA,
 } from './pdf-plantillas/cedula-mascota.js'
-import { carasDe, limpiarAjustes, limpiarFotos } from './cedula-arte.js'
+import { carasDe, limpiarAjustes, limpiarFotos, hojasDe } from './cedula-arte.js'
 
 const STORAGE_BASE = process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/'
 const RANURAS = ['cara', 'mini', 'huella', 'qr']
@@ -155,7 +157,7 @@ export async function leerCedula(compraId, itemId) {
     ajustes: limpiarAjustes(r.ajustes),
     // Por ranura: { cara, mini?, huella?, qr? }, cada una { original?, recorte? }.
     fotos: fotosDeLaLinea(r),
-    hojas: carasDe(tipo, valores.tamano).length * Math.ceil(Math.min(4, Math.max(1, Number(r.cantidad) || 1)) / 2),
+    hojas: hojasDe(carasDe(tipo, valores.tamano), Math.min(4, Math.max(1, Number(r.cantidad) || 1))),
     // El QR ya con el número corregido, si se corrigió. null = no es un celular válido.
     qr: await qrDelPropietario(contactoDelQr(r)),
   }
@@ -286,6 +288,68 @@ export async function guardarAjustes(req, res) {
     log(MOD, 'guardarAjustes', e.message)
     if (e.code === '42703') return res.status(503).json({ error: 'Falta aplicar la migración 229 (ajustes de la cédula).' })
     res.status(500).json({ error: 'No se pudieron guardar los ajustes' })
+  } finally {
+    client.release()
+  }
+}
+
+/**
+ * POST /cedulas/tanda — { items: [{ compra_id, item_id }], firmadas? }
+ * Un solo PDF con varias cédulas, las hojas llenas (2 grandes o 4 minis por
+ * hoja). Si sale bien, las que estaban PENDIENTE pasan a EN_PROCESO, con su
+ * fila en la bitácora de cada compra; las que ya iban más adelante no se tocan.
+ * Si a alguna le falta algo para imprimirse, no sale nada (422) y se dice cuál.
+ */
+export async function imprimirTanda(req, res) {
+  const vistos = new Set()
+  const items = (Array.isArray(req.body?.items) ? req.body.items : [])
+    .filter(it => esUuid(it?.compra_id) && esUuid(it?.item_id) && !vistos.has(it.item_id) && vistos.add(it.item_id))
+  if (!items.length) return res.status(400).json({ error: 'Escoge al menos una cédula.' })
+  if (items.length > MAX_TANDA) return res.status(400).json({ error: `Máximo ${MAX_TANDA} cédulas por tanda.` })
+  try {
+    const t = await tandaPdf({ items, firmadas: req.body?.firmadas })
+    if (t.problemas) {
+      const lista = t.problemas.map(p => `CR-${p.numero} ${p.mascota}: ${p.avisos.join(', ').toLowerCase()}`).join(' · ')
+      return res.status(422).json({ error: `Estas cédulas todavía no se pueden imprimir. Quítalas de la tanda o arréglalas en Ajustar. ${lista}`, problemas: t.problemas })
+    }
+    const marcadas = await marcarEnProceso(items.map(it => it.item_id), req.personal.id)
+    log(MOD, `tanda de ${items.length} cédulas (${t.hojas.length} hojas); ${marcadas} pasaron a EN_PROCESO`)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `inline; filename="${t.archivo}"`)
+    res.setHeader('X-Archivo', t.archivo)
+    res.setHeader('X-Marcadas', String(marcadas))
+    res.send(t.pdf)
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ error: e.message })
+    log(MOD, 'imprimirTanda', e.message)
+    res.status(500).json({ error: 'No se pudo generar la tanda: ' + e.message })
+  }
+}
+
+/** PENDIENTE → EN_PROCESO (con la fecha de inicio y su evento). Devuelve cuántas cambiaron. */
+export async function marcarEnProceso(itemIds, porId) {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const { rows } = await client.query(
+      `UPDATE public.compra_recordatorio_items i SET
+         estado = 'EN_PROCESO',
+         fecha_inicio_prod = COALESCE(i.fecha_inicio_prod, public.fn_hoy_bogota())
+        FROM public.compras_recordatorios c
+       WHERE c.id = i.compra_id AND c.anulada_en IS NULL
+         AND i.id = ANY($1::uuid[]) AND i.estado = 'PENDIENTE'
+       RETURNING i.id, i.compra_id, i.nombre`, [itemIds])
+    for (const it of rows) {
+      await client.query(
+        `INSERT INTO public.compra_recordatorio_eventos (compra_id, item_id, tipo, detalle, por)
+         VALUES ($1, $2, 'ESTADO_ITEM', $3, $4)`,
+        [it.compra_id, it.id, JSON.stringify({ de: 'PENDIENTE', a: 'EN_PROCESO', item: it.nombre, motivo: 'impresa en tanda' }), porId])
+    }
+    await client.query('COMMIT')
+    return rows.length
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw e
   } finally {
     client.release()
   }

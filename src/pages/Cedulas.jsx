@@ -26,14 +26,40 @@ import { useAuth } from '@/contexts/AuthContext'
 import { fmt, petEmoji } from '@/lib/utils'
 import { listarCedulas, NOMBRE_TIPO } from '@/lib/cedulasOrbit'
 import {
-  cargarCatalogos, descargarCedula, ESTADOS_ITEM, ESTADO_ITEM_META, ESTADO_PAGO, textoPagoDeclarado,
+  cargarCatalogos, descargarCedula, descargarTandaCedulas, ESTADOS_ITEM, ESTADO_ITEM_META, ESTADO_PAGO, textoPagoDeclarado,
 } from '@/lib/comprasRecordatorios'
+import { carasDe, tarjetaDe, HOJA } from '@/lib/cedulaArte'
 import { ModalDetalle } from '@/pages/ComprasRecordatorios'
 import EditorCedula from '@/components/cedulas/EditorCedula'
-import { Search, Loader2, CreditCard, PackageCheck, Wallet, Building2, SlidersHorizontal, FileDown, X } from 'lucide-react'
+import { Search, Loader2, CreditCard, PackageCheck, Wallet, Building2, SlidersHorizontal, FileDown, X, Printer } from 'lucide-react'
 
 const fecha = ts => ts ? new Date(ts).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
 const saldoDe = c => Math.max(0, Number(c.total) - Number(c.valor_pagado))
+
+// ── Impresión por tanda (David, 1-dic-2026) ──
+const MAX_TANDA = 20  // el mismo tope del backend
+/** Por qué una cédula no puede entrar a la tanda; null = sí puede. */
+function porQueNo(c) {
+  if (c.anulada_en) return 'La compra está anulada'
+  if (c.estado_item === 'ENTREGADO') return 'Ya se entregó'
+  if (c.fotos === 0) return 'Le falta la foto'
+  if (!c.recortada) return 'Le falta recortar la foto (Ajustar)'
+  return null
+}
+/** Cuántas hojas salen: grandes de a 2 y cada tamaño de mini de a 4, frente y reverso. */
+function hojasDeTanda(cedulas) {
+  const puestos = {}
+  for (const c of cedulas) {
+    const copias = Math.min(4, Math.max(1, Number(c.cantidad) || 1))
+    for (const t of new Set(carasDe(c.cedula_tipo || 'GRANDE', c.tamano || '').map(tarjetaDe))) puestos[t] = (puestos[t] || 0) + copias
+  }
+  const hojas = Object.entries(puestos).map(([t, n]) => [t, Math.ceil(n / HOJA[`${t}-frente`].puestos.length) * 2])
+  return {
+    total: hojas.reduce((s, [, h]) => s + h, 0),
+    grandes: puestos.grande || 0,
+    minis: (puestos['mini-grande'] || 0) + (puestos['mini-pequena'] || 0),
+  }
+}
 
 function Pastilla({ estado }) {
   const m = ESTADO_ITEM_META[estado] || ESTADO_ITEM_META.PENDIENTE
@@ -44,7 +70,7 @@ function Pastilla({ estado }) {
 }
 
 export default function Cedulas() {
-  const { alert: showAlert } = useConfirm()
+  const { alert: showAlert, confirm } = useConfirm()
   const { personalData } = useAuth()
   const esCoordinador = personalData?.rol === 'ADMIN' || personalData?.rol === 'COORDINADOR'
 
@@ -64,6 +90,10 @@ export default function Cedulas() {
   const [editar, setEditar]       = useState(null)   // { compraId, itemId, titulo }
   const [bajando, setBajando]     = useState(null)   // item_id del PDF en curso
   const [enlaceCopiado, setEnlaceCopiado] = useState(false)
+  // La tanda: las filas marcadas, en el orden en que se marcaron (así van en la hoja).
+  // Se guardan las filas enteras para que la cuenta de hojas no cambie al filtrar.
+  const [tanda, setTanda]         = useState([])
+  const [imprimiendo, setImprimiendo] = useState(false)
   const debounceRef = useRef(null)
 
   useEffect(() => { cargarCatalogos().then(c => setPersonal(c.personal)).catch(() => {}) }, [])
@@ -91,6 +121,32 @@ export default function Cedulas() {
     try { await descargarCedula(c.compra_id, c.item_id, null) }
     catch (e) { await showAlert(e.message, { title: 'No se pudo generar la cédula' }) }
     finally { setBajando(null) }
+  }
+
+  const enTanda = id => tanda.some(t => t.item_id === id)
+  const marcar = c => setTanda(t => t.some(x => x.item_id === c.item_id) ? t.filter(x => x.item_id !== c.item_id) : [...t, c])
+  const elegibles = cedulas.filter(c => !porQueNo(c))
+  const todasMarcadas = elegibles.length > 0 && elegibles.every(c => enTanda(c.item_id))
+  const marcarTodas = () => setTanda(t => todasMarcadas
+    ? t.filter(x => !elegibles.some(c => c.item_id === x.item_id))
+    : [...t, ...elegibles.filter(c => !t.some(x => x.item_id === c.item_id))])
+  const cuenta = hojasDeTanda(tanda)
+
+  async function imprimirTanda() {
+    const pendientes = tanda.filter(c => c.estado_item === 'PENDIENTE').length
+    const ok = await confirm(
+      `Sale un solo PDF con ${cuenta.total} hoja${cuenta.total !== 1 ? 's' : ''}: las grandes de a 2 y las minis de a 4, cada frente seguido de su reverso.` +
+      (pendientes ? ` ${pendientes === 1 ? 'La que está Pendiente pasa' : `Las ${pendientes} que están Pendiente pasan`} a En proceso.` : ''),
+      { title: `¿Imprimir ${tanda.length} cédula${tanda.length !== 1 ? 's' : ''} juntas?`, confirmLabel: 'Descargar PDF' })
+    if (!ok) return
+    setImprimiendo(true)
+    try {
+      await descargarTandaCedulas(tanda.map(c => ({ compra_id: c.compra_id, item_id: c.item_id })))
+      setTanda([])
+      await cargar()
+    } catch (e) {
+      await showAlert(e.message, { title: 'No se pudo armar la tanda' })
+    } finally { setImprimiendo(false) }
   }
 
   const hayFiltro = q || estado || pago || quien || aliado
@@ -187,22 +243,54 @@ export default function Cedulas() {
           </div>
         )}
 
+        {/* Tanda: varias cédulas en un solo PDF, con las hojas llenas */}
+        {tanda.length > 0 ? (
+          <div className="sticky top-2 z-10 rounded-2xl border border-[#1A5CD8]/30 bg-blue-50/95 backdrop-blur px-3 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 shadow-sm">
+            <Printer size={16} className="text-[#1A5CD8]" />
+            <div className="text-[13px] text-gray-800 min-w-0">
+              <strong>{tanda.length} cédula{tanda.length !== 1 ? 's' : ''}</strong> para imprimir juntas
+              {' · '}<strong>{cuenta.total} hoja{cuenta.total !== 1 ? 's' : ''}</strong>
+              <span className="text-gray-500">
+                {cuenta.grandes > 0 && ` · ${cuenta.grandes} grande${cuenta.grandes !== 1 ? 's' : ''} (2 por hoja)`}
+                {cuenta.minis > 0 && ` · ${cuenta.minis} mini${cuenta.minis !== 1 ? 's' : ''} (4 por hoja)`}
+              </span>
+              {tanda.length > MAX_TANDA && <div className="text-[12px] font-semibold text-red-700">Máximo {MAX_TANDA} por tanda: quita {tanda.length - MAX_TANDA}.</div>}
+            </div>
+            <div className="ml-auto flex gap-1.5">
+              <Button variant="ghost" size="sm" onClick={() => setTanda([])} disabled={imprimiendo}><X size={12} /> Quitar selección</Button>
+              <Button size="sm" onClick={imprimirTanda} disabled={imprimiendo || tanda.length > MAX_TANDA}>
+                {imprimiendo ? <Loader2 size={12} className="animate-spin" /> : <Printer size={12} />} Imprimir juntas
+              </Button>
+            </div>
+          </div>
+        ) : cedulas.length > 0 && (
+          <p className="text-[11px] text-gray-500 -mt-2">
+            Para imprimir varias juntas, márcalas en la casilla de la izquierda: salen en un solo PDF con las hojas llenas
+            (2 grandes o 4 minis por hoja) y las que estén Pendiente pasan a En proceso.
+          </p>
+        )}
+
         {/* Lista */}
         <TableWrap>
           <Table>
             <thead>
               <tr>
+                <Th className="w-8">
+                  <input type="checkbox" checked={todasMarcadas} onChange={marcarTodas} disabled={!elegibles.length}
+                    aria-label="Marcar todas las que se pueden imprimir" title="Marcar todas las que se pueden imprimir"
+                    className="h-4 w-4 accent-[#1A5CD8] cursor-pointer" />
+                </Th>
                 <Th>#</Th><Th>Fecha</Th><Th>Mascota</Th><Th>Cédula</Th><Th>La pidió</Th>
                 <Th>Estado</Th><Th>Pago</Th><Th className="text-right">Acciones</Th>
               </tr>
             </thead>
             <tbody>
               {loading && cedulas.length === 0 && (
-                <tr><Td colSpan={8} className="text-center text-gray-400 py-10">
+                <tr><Td colSpan={9} className="text-center text-gray-400 py-10">
                   <Loader2 size={16} className="inline animate-spin mr-2" />Cargando…</Td></tr>
               )}
               {!loading && cedulas.length === 0 && (
-                <tr><Td colSpan={8} className="text-center text-gray-400 py-10">
+                <tr><Td colSpan={9} className="text-center text-gray-400 py-10">
                   {hayFiltro ? 'Ninguna cédula coincide con el filtro.'
                     : 'Todavía no hay cédulas. Llegan solas cuando alguien llena el formulario (botones «Enlace particulares» y «Enlace veterinarias»).'}
                 </Td></tr>
@@ -210,8 +298,15 @@ export default function Cedulas() {
               {cedulas.map(c => {
                 const saldo = saldoDe(c), anulada = !!c.anulada_en
                 const pagoMeta = ESTADO_PAGO[c.estado_pago] || { label: c.estado_pago, variant: 'gray' }
+                const noPuede = porQueNo(c), marcada = enTanda(c.item_id)
                 return (
-                  <Tr key={c.item_id} onClick={() => setVerCompra(c.compra_id)} className={anulada ? 'opacity-60' : ''}>
+                  <Tr key={c.item_id} onClick={() => setVerCompra(c.compra_id)} className={`${anulada ? 'opacity-60' : ''} ${marcada ? 'bg-blue-50/60' : ''}`}>
+                    <Td onClick={e => e.stopPropagation()}>
+                      <input type="checkbox" checked={marcada} disabled={!!noPuede && !marcada} onChange={() => marcar(c)}
+                        aria-label={`Imprimir en la tanda: ${c.mascota_nombre}`}
+                        title={noPuede ? `No se puede imprimir todavía: ${noPuede}` : marcada ? `Va de ${tanda.findIndex(t => t.item_id === c.item_id) + 1}.ª en la tanda` : 'Agregar a la tanda'}
+                        className="h-4 w-4 accent-[#1A5CD8] cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" />
+                    </Td>
                     <Td className="font-mono text-[12px] text-gray-500 whitespace-nowrap">CR-{c.numero}</Td>
                     <Td className="text-[12px] text-gray-500 whitespace-nowrap">{fecha(c.created_at)}</Td>
                     <Td className="text-[13px] font-semibold text-gray-900 whitespace-nowrap">{petEmoji(c.especie_nombre)} {c.mascota_nombre}</Td>

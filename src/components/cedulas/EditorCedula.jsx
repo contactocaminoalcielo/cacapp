@@ -20,7 +20,7 @@ import VistaCedula, { NOMBRE_CARA } from '@/components/cedulas/VistaCedula'
 import {
   ARTE, clavesDe, limpiarAjustes, TOPE_MOVER, ESCALA_MIN, ESCALA_MAX, TEXTO_MAX,
   IMAGENES, ranuraDe, BRILLO_MIN, BRILLO_MAX, CORTE_MAX,
-  HOJA, HOJA_PT, hojaDe, nombresPuestos,
+  HOJA, HOJA_PT, hojaDe, nombresPuestos, esReverso, frenteDe,
 } from '@/lib/cedulaArte'
 import { datosCedula, guardarAjustesCedula, guardarFotoCedula, recortarEnOrbit, NOMBRE_CAMPO } from '@/lib/cedulasOrbit'
 import { descargarCedula, urlFirmada, subirArchivoCompra } from '@/lib/comprasRecordatorios'
@@ -57,17 +57,22 @@ function BotonPaso({ icon: Icon, onClick, title, disabled }) {
 }
 
 /**
- * La hoja A4 de una cara, en chiquito, con los DOS puestos de su archivo de
- * Illustrator. Solo deja escoger en cuál va la tarjeta y darle media vuelta
- * (David, 1-dic-2026: «sin dejarme salir de lo establecido, solo ordenar y girar»).
+ * La hoja A4 de una cara, en chiquito, con los puestos de la plantilla de la
+ * impresora (2 grandes o 4 minis). En el FRENTE deja escoger en cuál va la
+ * tarjeta y darle media vuelta (David, 1-dic-2026: «sin dejarme salir de lo
+ * establecido, solo ordenar y girar»). El REVERSO solo se muestra: va en el
+ * puesto que le cae al voltear la hoja, con la misma media vuelta.
  * La tarjeta se dibuja como sale en el PDF: mismo puesto, mismo giro.
  */
 function HojaCara({ cara, ajustes, copias, vista, disabled, onPuesto, onGirar }) {
   const ANCHO = 250, s = ANCHO / HOJA_PT[0]
-  const { primero, media, giro } = hojaDe(cara, ajustes)
+  const { primero, media, giro, indices } = hojaDe(cara, ajustes)
   const nombres = nombresPuestos(cara)
-  const usados = Math.min(2, copias)                 // con 2 o más copias se llenan los dos
-  const enUso = i => (i === primero) || usados > 1
+  const n = HOJA[cara].puestos.length
+  const reverso = esReverso(cara)
+  const usados = Math.min(n, copias)                 // cada copia ocupa un puesto
+  const enUso = i => indices.slice(0, usados).includes(i)
+  const bloqueado = disabled || reverso
   return (
     <div className="rounded-xl border border-gray-200 p-3">
       <div className={LABEL}>En la hoja de impresión <span className="normal-case font-semibold tracking-normal text-gray-400">· mitad de arriba de la A4</span></div>
@@ -78,9 +83,9 @@ function HojaCara({ cara, ajustes, copias, vista, disabled, onPuesto, onGirar })
             const [x0, y0, x1, y1] = p
             const ancho = giro % 180 ? (y1 - y0) * s : (x1 - x0) * s
             return (
-              <button key={i} type="button" disabled={disabled} onClick={() => onPuesto(i)}
-                title={`Poner la tarjeta en el puesto de ${nombres[i].toLowerCase()}`}
-                className={`absolute rounded-[2px] transition-colors ${i === primero ? 'ring-2 ring-[#1A5CD8]' : 'border border-dashed border-gray-300 hover:border-[#1A5CD8] hover:bg-blue-50/50'}`}
+              <button key={i} type="button" disabled={bloqueado} onClick={() => onPuesto(i)}
+                title={reverso ? nombres[i] : `Poner la tarjeta en el puesto de ${nombres[i].toLowerCase()}`}
+                className={`absolute rounded-[2px] transition-colors ${i === primero ? 'ring-2 ring-[#1A5CD8]' : `border border-dashed border-gray-300 ${bloqueado ? '' : 'hover:border-[#1A5CD8] hover:bg-blue-50/50'}`}`}
                 style={{ left: x0 * s, top: y0 * s, width: (x1 - x0) * s, height: (y1 - y0) * s }}>
                 {enUso(i) ? (
                   <span className="absolute left-1/2 top-1/2 pointer-events-none"
@@ -88,30 +93,40 @@ function HojaCara({ cara, ajustes, copias, vista, disabled, onPuesto, onGirar })
                     {vista}
                   </span>
                 ) : (
-                  <span className="text-[9px] font-semibold text-gray-400">{nombres[i]}</span>
+                  <span className="text-[8px] leading-tight font-semibold text-gray-400 px-0.5">{nombres[i]}</span>
                 )}
               </button>
             )
           })}
         </div>
         <div className="space-y-2 min-w-0">
-          <div className="flex rounded-lg border border-gray-200 overflow-hidden w-fit">
-            {nombres.map((n, i) => (
-              <button key={n} type="button" disabled={disabled} onClick={() => onPuesto(i)} aria-pressed={i === primero}
-                className={`px-2.5 py-1.5 text-[12px] font-semibold ${i === primero ? 'bg-[#1A5CD8] text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
-                {n}
+          {reverso ? (
+            <p className="text-[12px] text-gray-600 leading-snug">
+              <strong className="text-gray-800">El reverso va solo:</strong> al voltear la hoja los puestos se invierten,
+              así que va {nombres[primero].toLowerCase()}{media ? ' y con media vuelta' : ''}, justo detrás de su frente.
+              Para moverlo, cambia el puesto o la media vuelta en la pestaña del frente.
+            </p>
+          ) : (
+            <>
+              <div className={`rounded-lg border border-gray-200 overflow-hidden w-fit ${n === 4 ? 'grid grid-cols-2' : 'flex'}`}>
+                {nombres.map((nom, i) => (
+                  <button key={nom} type="button" disabled={disabled} onClick={() => onPuesto(i)} aria-pressed={i === primero}
+                    className={`px-2.5 py-1.5 text-[12px] font-semibold ${i === primero ? 'bg-[#1A5CD8] text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+                    {nom}
+                  </button>
+                ))}
+              </div>
+              <button type="button" disabled={disabled} onClick={onGirar} aria-pressed={media}
+                className={`px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border flex items-center gap-1 ${media ? 'bg-blue-50 text-[#1A5CD8] border-[#1A5CD8]' : 'bg-white text-gray-700 border-gray-200 hover:border-[#1A5CD8]'}`}>
+                <RotateCw size={12} /> {media ? 'Con media vuelta' : 'Dar media vuelta'}
               </button>
-            ))}
-          </div>
-          <button type="button" disabled={disabled} onClick={onGirar} aria-pressed={media}
-            className={`px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border flex items-center gap-1 ${media ? 'bg-blue-50 text-[#1A5CD8] border-[#1A5CD8]' : 'bg-white text-gray-700 border-gray-200 hover:border-[#1A5CD8]'}`}>
-            <RotateCw size={12} /> {media ? 'Con media vuelta' : 'Dar media vuelta'}
-          </button>
+            </>
+          )}
           <p className="text-[11px] text-gray-500 leading-snug">
             {usados > 1
-              ? `Son ${copias} copias: se llenan los dos puestos; la primera va ${nombres[primero].toLowerCase()}.`
+              ? `Son ${copias} copias: ocupan ${usados} de los ${n} puestos; la primera va ${nombres[primero].toLowerCase()}.`
               : `Va ${nombres[primero].toLowerCase()}${media ? ', al revés' : ''}.`}
-            {' '}El puesto, el tamaño y el giro del archivo no cambian.
+            {' '}El puesto, el tamaño y el giro del archivo no cambian. Al imprimir varias juntas, el orden lo pone la tanda.
           </p>
         </div>
       </div>
@@ -257,9 +272,9 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
     if (ok) conFoto('Quitando…', () => guardarFotoCedula(compraId, itemId, { ranura, quitar: true }))
   }
 
-  /** Puesto (0/1) y media vuelta de la cara abierta en su hoja de impresión. */
+  /** Puesto y media vuelta de la tarjeta en su hoja de impresión (se guarda en su frente). */
   function cambiarHoja(cambio) {
-    if (bloqueada || !cara) return
+    if (bloqueada || !cara || esReverso(cara)) return
     setAj(p => ({ ...p, hoja: { ...(p.hoja || {}), [cara]: { ...(p.hoja?.[cara] || {}), ...cambio } } }))
   }
 
@@ -355,7 +370,7 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
                 <button key={c} type="button" onClick={() => { setCara(c); setSel(null) }}
                   className={`px-3 py-1.5 rounded-full text-[12px] font-semibold border transition-all ${
                     c === cara ? 'bg-[#1A5CD8] text-white border-[#1A5CD8]' : 'bg-white text-gray-600 border-gray-200 hover:border-[#1A5CD8]/40'}`}>
-                  {NOMBRE_CARA[c]}{(aj.mover?.[c] && Object.keys(aj.mover[c]).length > 0) || limpio?.hoja?.[c] ? ' •' : ''}
+                  {NOMBRE_CARA[c]}{(aj.mover?.[c] && Object.keys(aj.mover[c]).length > 0) || limpio?.hoja?.[frenteDe(c)] ? ' •' : ''}
                 </button>
               ))}
             </div>
