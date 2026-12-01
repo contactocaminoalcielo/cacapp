@@ -71,7 +71,12 @@ la solicitud antes de «Crear servicio», Registro al elegir la vet y «¿Referi
 - El saldo es SOLO del servicio (plan + recategorizaciones): `saldoPlan` del reparto por concepto
   (`pagoAdicionalesCalculo`). Recordatorios/adicionales NO entran. Se deriva de
   `valor_total − valor_pagado`, no de `estado_pago`.
-- Facturación mensual: lo del mes en curso se muestra aparte («por facturar») y no sube el nivel.
+- Facturación mensual: lo del mes en curso, y el mes anterior hasta el día 10 inclusive
+  (`DIAS_GRACIA_FACTURACION`), se muestra aparte («por facturar») y no sube el nivel. A domicilio
+  (`comision_descontada=false`, valor bruto) la vet debe el NETO: se resta `comision_aliado − comision_pagada`.
+- Servicios `es_alcaldia = true` excluidos (PROVISIONAL, hasta confirmar quién los paga). Sin cálculo por
+  concepto un servicio no se cuenta y el aviso dice «no se pudo calcular todo»; pagos sin concepto en un
+  servicio con adicionales → nota «confirmar el saldo».
 - No coincide a propósito con «Saldo pendiente por veterinaria» de Finanzas › Cartera, que suma todo el saldo de los
   servicios de canal ALIADO (incluye adicionales y lo que debe el propietario).
 

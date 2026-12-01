@@ -43,7 +43,7 @@ function FilaServicio({ s, onAbrir }) {
             {s.mascotas?.nombre || 'Mascota'} <span className="font-normal text-gray-500">· {s.planes?.nombre || 'Plan'}</span>
           </div>
           <div className="text-[10px] text-gray-500 truncate">
-            Ingresó {fmtD(s.fecha_ingreso)}{s.motivo ? ` · ${s.motivo}` : ''}
+            Ingresó {fmtD(s.fecha_ingreso)}{s.motivo ? ` · ${s.motivo}` : ''}{s.pagosSinConcepto ? ' · ⚠ pagos sin concepto' : ''}
           </div>
         </div>
         <span className="text-[11px] font-bold text-gray-900 shrink-0">{fmt(s.saldoVet)}</span>
@@ -90,19 +90,33 @@ export default function AlertaCarteraVet({ aliadoId, nombre = '', accion = 'acep
 
   const enCurso = resumen.cantidadEnCurso > 0 && (
     <span>
-      {' '}En el mes en curso lleva {plural(resumen.cantidadEnCurso, 'servicio', 'servicios')} por facturar ({fmt(resumen.saldoEnCurso)}); eso no es mora.
+      {' '}Además lleva {plural(resumen.cantidadEnCurso, 'servicio', 'servicios')} de facturación mensual aún por facturar ({fmt(resumen.saldoEnCurso)}); eso no es mora.
+    </span>
+  )
+  // Notas de duda: nunca se esconden detrás de un «al día».
+  const notas = (resumen.incompletos > 0 || resumen.hayPagosSinConcepto) && (
+    <span className="block mt-1 font-semibold">
+      {resumen.incompletos > 0 && <>⚠ No se pudo calcular todo: {plural(resumen.incompletos, 'servicio quedó', 'servicios quedaron')} sin revisar; confírmalo en Finanzas. </>}
+      {resumen.hayPagosSinConcepto && <>⚠ Hay pagos sin concepto: confirmar el saldo.</>}
     </span>
   )
 
   if (resumen.nivel === NIVEL_CARTERA.NINGUNO) return (
-    <p className={`flex items-start gap-1.5 text-[11px] text-emerald-700 ${className}`}>
-      <CheckCircle2 size={12} className="mt-px shrink-0" />
-      <span>{nombre || 'La veterinaria'} está al día: sin servicios pendientes de pago.{enCurso}</span>
+    <p className={`flex items-start gap-1.5 text-[11px] ${resumen.incompletos > 0 ? 'text-amber-700' : 'text-emerald-700'} ${className}`}>
+      {resumen.incompletos > 0
+        ? <AlertTriangle size={12} className="mt-px shrink-0" />
+        : <CheckCircle2 size={12} className="mt-px shrink-0" />}
+      <span>
+        {resumen.incompletos > 0
+          ? `${nombre || 'La veterinaria'}: sin servicios pendientes entre los que se pudieron revisar.`
+          : `${nombre || 'La veterinaria'} está al día: sin servicios pendientes de pago.`}
+        {enCurso}{notas}
+      </span>
     </p>
   )
 
   const e = ESTILO[resumen.nivel]
-  const lista = [...resumen.pendientes, ...resumen.enCurso.map(s => ({ ...s, motivo: `${s.motivo ? `${s.motivo} · ` : ''}mes en curso` }))]
+  const lista = [...resumen.pendientes, ...resumen.enCurso.map(s => ({ ...s, motivo: `${s.motivo ? `${s.motivo} · ` : ''}por facturar` }))]
   return (
     <div className={`rounded-xl overflow-hidden ${className}`} style={{ background: e.bg, border: `1px solid ${e.borde}` }}>
       <button type="button" onClick={() => setAbierto(v => !v)}
@@ -114,7 +128,7 @@ export default function AlertaCarteraVet({ aliadoId, nombre = '', accion = 'acep
           </p>
           <p className="text-[11px] mt-0.5" style={{ color: e.suave }}>
             Revisa antes de {accion}. No bloquea: el equipo decide si lo autoriza.
-            {' '}El saldo es solo de servicios (plan y recategorizaciones), sin recordatorios ni adicionales.{enCurso}
+            {' '}El saldo es solo de servicios (plan y recategorizaciones), sin recordatorios ni adicionales.{enCurso}{notas}
           </p>
         </div>
         <span className="text-[11px] font-semibold shrink-0 flex items-center gap-0.5" style={{ color: e.suave }}>

@@ -9,39 +9,45 @@ import { db, dbIn, dbTodo } from '@/lib/supabase'
 import { FECHA_CORTE } from '@/lib/constants'
 import { hoyLocalISO } from '@/lib/utils'
 import { cargarPagoServicios } from '@/lib/pagoAdicionales'
-import { resumirCarteraVet, UMBRAL_SALDO, CARTERA_VACIA } from '@/lib/carteraVetCalculo'
+import { agruparCarteraVets, UMBRAL_SALDO, CARTERA_VACIA } from '@/lib/carteraVetCalculo'
 
 export { NIVEL_CARTERA, CARTERA_VACIA } from '@/lib/carteraVetCalculo'
 
-const COLS_DETALLE = 'id, aliado_origen_id, estado, estado_pago, fecha_ingreso, valor_total, valor_pagado, comision_descontada, ' +
+const COLS_DETALLE = 'id, aliado_origen_id, estado, estado_pago, fecha_ingreso, valor_total, valor_pagado, ' +
+  'comision_descontada, comision_aliado, comision_pagada, es_alcaldia, ' +
   'mascotas ( nombre ), planes ( nombre ), aliados:aliado_origen_id ( nombre, modalidad_comision )'
+
+// Mismo tamaño de lote que `dbIn`: más ids revientan la URL (414).
+const LOTE = 60
 
 /**
  * Cartera pendiente de varias veterinarias a la vez.
- * @returns {Promise<Record<string, ReturnType<typeof resumirCarteraVet>>>} por id_aliado
- *          (toda vet pedida trae su resumen, vacío si no debe nada)
+ * @returns {Promise<Record<string, object>>} por id_aliado (toda vet pedida trae su
+ *          resumen, vacío si no debe nada) — ver resumirCarteraVet
  */
 export async function cargarCarteraVets(aliadoIds) {
   const ids = [...new Set((aliadoIds || []).filter(Boolean))]
   if (!ids.length) return {}
 
   // 1. Todo lo de esas vets desde el corte, con lo mínimo para saber si tiene saldo.
-  //    `dbTodo` porque el servidor corta en 1000 sin avisar, y PostgREST no compara dos
-  //    columnas: el saldo (valor_total − valor_pagado) se mira aquí, NO con la marca
-  //    `estado_pago` (un COMPLETO puede tener saldo si el valor subió después).
-  const base = await dbTodo(() => db.from('servicios')
-    .select('id, valor_total, valor_pagado')
-    .in('aliado_origen_id', ids)
-    .neq('estado', 'CANCELADO')
-    .gte('fecha_ingreso', FECHA_CORTE)
-    .order('fecha_ingreso', { ascending: true })
-    .order('id', { ascending: true }))
+  //    Por lotes de vets (URL) y cada lote con `dbTodo` (el servidor corta en 1000 sin
+  //    avisar). PostgREST no compara dos columnas: el saldo (valor_total − valor_pagado)
+  //    se mira aquí, NO con la marca `estado_pago` (un COMPLETO puede tener saldo).
+  const base = []
+  for (let i = 0; i < ids.length; i += LOTE) {
+    const lote = ids.slice(i, i + LOTE)
+    base.push(...await dbTodo(() => db.from('servicios')
+      .select('id, valor_total, valor_pagado')
+      .in('aliado_origen_id', lote)
+      .neq('estado', 'CANCELADO')
+      .gte('fecha_ingreso', FECHA_CORTE)
+      .order('fecha_ingreso', { ascending: true })
+      .order('id', { ascending: true })))
+  }
   const conSaldo = base
     .filter(s => (Number(s.valor_total) || 0) - (Number(s.valor_pagado) || 0) >= UMBRAL_SALDO)
     .map(s => s.id)
-
-  const out = Object.fromEntries(ids.map(id => [id, CARTERA_VACIA]))
-  if (!conSaldo.length) return out
+  if (!conSaldo.length) return Object.fromEntries(ids.map(id => [id, CARTERA_VACIA]))
 
   // 2. Solo los que deben algo: el detalle, sus recibos y el reparto por concepto
   //    (el mismo cálculo de la carta de entrega y Producción, migr. 216/217).
@@ -50,16 +56,7 @@ export async function cargarCarteraVets(aliadoIds) {
     dbIn('recibos_tecnico', 'servicio_id, tipo, created_at, estado, pago_aplicado', 'servicio_id', conSaldo),
     cargarPagoServicios(conSaldo),
   ])
-  const recibosPor = {}
-  for (const r of recibos) if (r.estado !== 'ANULADO') (recibosPor[r.servicio_id] ||= []).push(r)
-
-  const filasPor = {}
-  for (const svc of svcs) {
-    (filasPor[svc.aliado_origen_id] ||= []).push({ svc, pago: pagos[svc.id] || null, recibos: recibosPor[svc.id] || [] })
-  }
-  const hoy = hoyLocalISO()
-  for (const id of ids) out[id] = resumirCarteraVet(filasPor[id] || [], { hoy, corte: FECHA_CORTE })
-  return out
+  return agruparCarteraVets({ ids, svcs, recibos, pagos, hoy: hoyLocalISO(), corte: FECHA_CORTE })
 }
 
 /** Cartera de una sola veterinaria (vacía si no se pide ninguna). */

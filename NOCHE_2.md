@@ -36,9 +36,23 @@ Un servicio es «pendiente de pago de la veterinaria» si cumple TODO:
 5. Se deriva de `valor_total − valor_pagado`, **nunca de la marca `estado_pago`**: un COMPLETO con saldo
    (valor subió después de cobrar = recategorización) SÍ cuenta.
 6. Saldo < **$1.000** = redondeo, no cuenta.
-7. **Facturación mensual del MES EN CURSO**: aún no se ha facturado → se muestra aparte («en el mes en
-   curso lleva N servicios por facturar ($X); eso no es mora») y **no sube el nivel**. Los de meses ya
-   cerrados sí cuentan.
+7. **Facturación mensual: lo aún no facturado no es mora** → el mes en curso, y el **mes ANTERIOR hasta
+   el día 10 inclusive** (`DIAS_GRACIA_FACTURACION = 10`, decisión del coordinador: el día 1 todo el mes
+   cerrado saldría 🔴 en falso), se muestran aparte («por facturar; eso no es mora») y **no suben el
+   nivel**. Desde el día 11 el mes anterior ya cuenta. Fechas locales (`hoyLocalISO` + aritmética de
+   texto, sin UTC).
+8. **Facturación mensual recogida a domicilio**: `comision_descontada = false` y `valor_total` en BRUTO,
+   pero la vet de facturación mensual debe el NETO (migr. 020). Se resta `comision_aliado −
+   comision_pagada` (migr. 166) del saldo, nunca por debajo de 0. Motivo: «neto sin comisión».
+9. **Alcaldía excluida (PROVISIONAL)**: los servicios con `servicios.es_alcaldia = true` (migr. 199) no
+   cuentan, porque los paga la Alcaldía y no la clínica. **Hasta que David confirme quién paga** esos
+   servicios; si los paga la vet, se quita una línea en `clasificarServicioCartera`.
+10. **Sin el cálculo por concepto** de un servicio, no se cuenta con el saldo completo (colaría
+    adicionales): se salta y el aviso dice «No se pudo calcular todo… confírmalo en Finanzas»; nunca un
+    «al día» en verde.
+11. **Pagos sin concepto** (abonos fuera del recibo) en un servicio que además tiene adicionales: el saldo
+    del plan puede estar mal repartido → nota «⚠ Hay pagos sin concepto: confirmar el saldo» en el aviso
+    y en la fila. Sin adicionales, un abono sin concepto es un abono al plan y no genera duda.
 
 ⚠️ **No coincide a propósito** con «Saldo pendiente por veterinaria» de Finanzas › Cartera: esa tarjeta
 suma TODO el saldo de los servicios de canal ALIADO (incluye adicionales y lo que debe el propietario).
@@ -46,15 +60,19 @@ Si quieres que Finanzas muestre también este número «solo servicios, lo que d
 reutilizar `cargarCarteraVets` allí (no lo toqué: fuera del encargo).
 
 ## Archivos
-- `src/lib/carteraVetCalculo.js` (nuevo, puro): `clasificarServicioCartera`, `resumirCarteraVet`, `nivelCartera`.
-- `src/lib/carteraVet.js` (nuevo): `cargarCarteraVets(ids)` / `cargarCarteraVet(id)` — `dbTodo` (corte de 1000)
-  con columnas mínimas, filtra saldo en memoria, y solo de los que deben trae detalle + recibos +
-  `cargarPagoServicios` (por `dbIn`).
+- `src/lib/carteraVetCalculo.js` (nuevo, puro): `clasificarServicioCartera`, `resumirCarteraVet`,
+  `agruparCarteraVets` (descarta recibos ANULADOS y agrupa por vet), `mesesPorFacturar`, `nivelCartera`.
+- `src/lib/carteraVet.js` (nuevo): `cargarCarteraVets(ids)` / `cargarCarteraVet(id)` — vets por lotes de 60
+  (URL) y cada lote con `dbTodo` (corte de 1000), columnas mínimas, filtra saldo en memoria, y solo de los
+  que deben trae detalle + recibos + `cargarPagoServicios` (por `dbIn`). La lectura doble de
+  `servicios`/`recibos_tecnico` (la mía + la de `cargarPagoServicios`) se dejó: quitarla obligaba a tocar
+  el cargador compartido de la carta de entrega; son pocas filas (solo los que deben).
 - `src/components/servicio/AlertaCarteraVet.jsx` (nuevo): aviso + `ChipCarteraVet`. La ficha se carga perezosa.
-- `src/pages/Kanban.jsx`: chip en la tarjeta de solicitud (se relee solo cuando cambia el conjunto de vets),
+- `src/pages/Kanban.jsx`: chip en la tarjeta de solicitud (se relee cuando cambia el conjunto de vets y, si
+  no, a lo sumo cada 10 min y SOLO con la pestaña visible — ver `lentitud_pestanas_ocultas_kanban`),
   aviso en la revisión de la solicitud y en «¿Referido por una veterinaria?».
 - `src/pages/Registro.jsx`: aviso al elegir la vet.
-- `tests/cartera-vet.test.mjs` (nuevo, 15 pruebas).
+- `tests/cartera-vet.test.mjs` (nuevo, 20 pruebas).
 - `docs/Orbit_Context/MODULES/VETERINARIAS.md`: sección de la regla.
 
 ## Despliegue (en orden)
@@ -88,13 +106,13 @@ no la recategoricen a MARKETING.
 - **FACTURACIÓN MENSUAL con recibo CLIENTE**: aquí cuenta como deuda de la vet (tu regla de la 068), pero
   `pagoAdicionalesCalculo` (carta de entrega / mensajero) en ese caso le atribuye el plan al PROPIETARIO.
   Si hay casos así, una de las dos está mal; no toqué la de entrega. ¿Cuál es la correcta?
-- **Mes en curso de facturación mensual** fuera del nivel: si prefieres que también cuente, es una línea
-  en `clasificarServicioCartera` (regla 5).
+- **Alcaldía**: excluida de forma PROVISIONAL (regla 9). ¿Quién paga los servicios `es_alcaldia`?
+- **Gracia de facturación**: 10 días para el mes anterior (constante `DIAS_GRACIA_FACTURACION`).
 - **Umbral $1.000**: si quieres $0 exacto, es la constante `UMBRAL_SALDO`.
-- Desamparado / Alcaldía: cuentan como cualquier servicio de la vet si ella paga el plan y hay saldo.
+- Desamparado SIN Alcaldía: cuenta como cualquier servicio de la vet si ella paga el plan y hay saldo.
 - Rendimiento: una consulta mínima por vet (todo desde el corte) + detalle solo de los que deben. En la
   columna de Solicitudes se lee una vez por conjunto de vets, no en cada refresco realtime.
-- `node --test tests/*.test.mjs`: 138/141; las 3 que fallan son `pool-ia.test.mjs`
+- `node --test tests/*.test.mjs`: 143/146; las 3 que fallan son `pool-ia.test.mjs`
   (`vm.SourceTextModule`, necesita `--experimental-vm-modules`) y fallan igual en `origin/main`.
 
 ## Cómo probarlo mañana
@@ -102,6 +120,6 @@ no la recategoricen a MARKETING.
 2. Registro › elegir esa vet → aviso 🟡/🔴 con cantidad y saldo; «Ver cuáles» → abrir la ficha.
    Comparar el saldo con la ficha: debe ser el saldo del servicio SIN los adicionales.
 3. Con una solicitud pendiente de esa vet en el Kanban: chip en la tarjeta y aviso al abrirla.
-4. Una vet al día → línea verde «está al día». Una vet de facturación mensual con servicios de diciembre →
+4. Una vet al día → línea verde «está al día». Una vet de facturación mensual con servicios de diciembre (o de noviembre, hasta el 10-dic) →
    «por facturar», sin subir el nivel.
 5. Un servicio particular › Financiero › «¿Referido por una veterinaria?» → elegir la vet → aviso.

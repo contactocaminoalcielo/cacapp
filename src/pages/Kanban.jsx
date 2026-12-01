@@ -46,6 +46,9 @@ import ModalPreparaEntrega from '@/components/delivery/ModalPreparaEntrega'
 import { ModalReemplazarFoto, ModalHistorialFotos, ModalAgregarFoto } from '@/components/imagenes/FotosDelCliente'
 import { LocalidadSelect } from '@/components/ui/localidad-select'
 
+// Relectura del chip de cartera en las tarjetas de Solicitudes (solo pestaña visible).
+const CARTERA_SOL_REFRESCO_MS = 10 * 60 * 1000
+
 // ── Descarga directa de imágenes ──────────────────────────────────────────────
 // Las URLs del storage son cross-origin: el atributo `download` de un <a> se
 // ignora entre orígenes distintos (solo abriría la imagen). Por eso se baja el
@@ -831,9 +834,20 @@ export default function Kanban() {
     setSolicitudes(data || [])
   }
 
-  // La cartera se vuelve a leer solo cuando cambia el CONJUNTO de vets con
-  // solicitudes (la llave es el texto de sus ids), no en cada refresco realtime.
+  // La cartera se vuelve a leer cuando cambia el CONJUNTO de vets con solicitudes
+  // (la llave es el texto de sus ids), no en cada refresco realtime; y si nada
+  // cambia, a lo sumo cada 10 min y SOLO con la pestaña a la vista: las pestañas
+  // ocultas recargando ya saturaron el servidor (lentitud_pestanas_ocultas_kanban
+  // en memory/). El modal de la solicitud igual la relee fresca al abrirse.
   const vetsConSolicitud = [...new Set(solicitudes.map(s => s.aliado_id).filter(Boolean))].sort().join(',')
+  const [carteraSolTick, setCarteraSolTick] = useState(0)
+  useEffect(() => {
+    if (!vetsConSolicitud) return
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') setCarteraSolTick(n => n + 1)
+    }, CARTERA_SOL_REFRESCO_MS)
+    return () => clearInterval(t)
+  }, [vetsConSolicitud])
   useEffect(() => {
     let vivo = true
     if (!vetsConSolicitud) { setCarteraSol({}); return }
@@ -841,7 +855,7 @@ export default function Kanban() {
       .then(r => { if (vivo) setCarteraSol(r) })
       .catch(err => console.error('[Kanban] cartera de las vets con solicitud:', err))   // best-effort: el modal la vuelve a revisar
     return () => { vivo = false }
-  }, [vetsConSolicitud])
+  }, [vetsConSolicitud, carteraSolTick])
 
   async function cargarAfiliaciones() {
     const { data } = await db.from('aliados')
