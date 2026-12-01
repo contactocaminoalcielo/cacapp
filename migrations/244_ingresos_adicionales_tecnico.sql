@@ -24,10 +24,19 @@
 --   4. RPCs `registrar_ingreso_adicional`, `validar_ingreso_adicional`,
 --      `anular_ingreso_adicional`. Todas las escrituras pasan por ellas: la
 --      tabla no tiene políticas de INSERT/UPDATE/DELETE para el navegador.
---   5. Trigger al CERRAR un cuadre: sella cada ingreso con el cuadre y con
---      quién lo validó (si nadie lo validó antes, quien cerró el cuadre), y se
---      niega a cerrar si un ingreso del borrador fue anulado después de
---      generarlo, si ya está en otro cuadre cerrado o si su fila no cuadra.
+--   5. Trigger al CERRAR un cuadre: bloquea las filas de los ingresos (carrera
+--      con anular o con otro cierre), sella cada uno con el cuadre y con quién
+--      lo validó, y se niega a cerrar si un ingreso del borrador fue anulado
+--      después de generarlo, si ya está en otro cuadre cerrado, si su fila no
+--      cuadra o si hay uno NO efectivo sin validar. Solo los de EFECTIVO se
+--      validan solos al cerrar (a nombre de quien cierra: recibe la plata en
+--      la mano); los digitales los valida coordinación antes, a un clic.
+--   6. Trigger BEFORE UPDATE en cuadre_items: una fila de ingreso no admite
+--      cambios de dinero (lejanía, pago, recargo, medios, valor recogido) aunque
+--      se llame a las RPC de lápiz de la 191 por la API.
+--   7. Al registrar un saldo/abono de un servicio que ESE técnico aún no ha
+--      cuadrado, la RPC no guarda a la primera: devuelve una advertencia de
+--      doble conteo y la pantalla pide confirmación (p_confirmar_advertencia).
 --
 -- 🔑 LO QUE NO TOCA (pedido explícito): `servicios.valor_total`,
 -- `valor_pagado`, `estado_pago`, recibos, medios ni comprobantes de NINGÚN
@@ -158,7 +167,10 @@ CREATE OR REPLACE FUNCTION public.registrar_ingreso_adicional(
   p_pagador         text    DEFAULT NULL,
   p_referencia      text    DEFAULT NULL,
   p_idempotency_key uuid    DEFAULT NULL,
-  p_actor_id        uuid    DEFAULT NULL
+  p_actor_id        uuid    DEFAULT NULL,
+  -- Segunda llamada, después de que la pantalla mostró la advertencia de
+  -- posible doble conteo y la persona dijo «sí, registrarlo igual».
+  p_confirmar_advertencia boolean DEFAULT false
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -172,9 +184,13 @@ DECLARE
   v_concepto text := btrim(COALESCE(p_concepto, ''));
   v_valor    numeric := round(COALESCE(p_valor, 0));
   v_soporte  text := NULLIF(btrim(COALESCE(p_soporte_path, '')), '');
+  -- Única carpeta válida del soporte: la que usan la app del técnico
+  -- (ComprobanteUploader con servicioId = 'ingreso_<id>') y el panel de Finanzas.
+  v_prefijo  text := 'comprobantes/ingreso_' || p_tecnico_id::text || '/';
   v_row      public.tecnico_ingresos_adicionales%ROWTYPE;
   v_nombre   text;
   v_fmt      text;
+  v_adv      text;
 BEGIN
   -- Desde el navegador: el técnico solo registra a su nombre; coordinación,
   -- a nombre de cualquiera. El actor es SIEMPRE la sesión (migr. 191).
@@ -199,6 +215,12 @@ BEGIN
       IF v_row.tecnico_id IS DISTINCT FROM p_tecnico_id THEN
         RAISE EXCEPTION 'IDEMPOTENCIA_AJENA: esa llave ya se usó para otro técnico';
       END IF;
+      -- Misma llave con OTRO valor o medio no es un reintento: devolver el
+      -- viejo en silencio haría creer que quedó registrado lo nuevo.
+      IF v_row.valor <> v_valor OR v_row.metodo <> v_metodo THEN
+        RAISE EXCEPTION 'IDEMPOTENCIA_CONFLICTO: ya se registró un ingreso de $ % en % con este formulario. Revisa la lista antes de registrar otro.',
+          replace(to_char(v_row.valor, 'FM999G999G999'), ',', '.'), v_row.metodo;
+      END IF;
       RETURN jsonb_build_object('id', v_row.id, 'ya_existia', true, 'estado', v_row.estado,
                                 'valor', v_row.valor, 'fecha', v_row.fecha);
     END IF;
@@ -222,11 +244,42 @@ BEGIN
   IF v_metodo <> 'EFECTIVO' AND v_soporte IS NULL THEN
     RAISE EXCEPTION 'SOPORTE_REQUERIDO: un pago % necesita el comprobante adjunto', v_metodo;
   END IF;
+  -- El soporte tiene que estar en la carpeta de ESTE técnico: no vale apuntar
+  -- al comprobante de otro servicio u otra persona como "prueba".
+  IF v_soporte IS NOT NULL AND left(v_soporte, length(v_prefijo)) <> v_prefijo THEN
+    RAISE EXCEPTION 'SOPORTE_INVALIDO: el comprobante debe subirse desde la pantalla de ingresos adicionales';
+  END IF;
   IF p_servicio_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.servicios WHERE id = p_servicio_id) THEN
     RAISE EXCEPTION 'SERVICIO_INVALIDO: el servicio de referencia no existe';
   END IF;
   IF p_aliado_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.aliados WHERE id_aliado = p_aliado_id) THEN
     RAISE EXCEPTION 'ALIADO_INVALIDO: la veterinaria de referencia no existe';
+  END IF;
+
+  -- Doble conteo por mal uso: un "saldo" (o abono) de un servicio que ESTE
+  -- técnico todavía no ha cuadrado —tiene un recibo suyo fuera de todo cuadre
+  -- CERRADO, o es suyo y aún no tiene recibo— probablemente va en ese recibo.
+  -- Registrarlo aquí también lo contaría dos veces. No se rechaza (puede ser
+  -- real), pero la primera llamada devuelve la advertencia SIN guardar y la
+  -- pantalla la muestra antes de confirmar.
+  IF p_servicio_id IS NOT NULL AND v_tipo IN ('SALDO_SERVICIO','ABONO') THEN
+    IF EXISTS (
+         SELECT 1 FROM public.recibos_tecnico r
+          WHERE r.servicio_id = p_servicio_id AND r.tecnico_id = p_tecnico_id)
+       AND NOT EXISTS (
+         SELECT 1 FROM public.cuadre_items ci JOIN public.cuadres_tecnico c ON c.id = ci.cuadre_id
+          WHERE ci.servicio_id = p_servicio_id AND ci.recibo_id IS NOT NULL AND c.estado = 'CERRADO')
+    THEN
+      v_adv := 'SERVICIO_SIN_CUADRAR';
+    ELSIF NOT EXISTS (SELECT 1 FROM public.recibos_tecnico r WHERE r.servicio_id = p_servicio_id)
+      AND (EXISTS (SELECT 1 FROM public.servicios s WHERE s.id = p_servicio_id AND s.tecnico_id = p_tecnico_id)
+           OR EXISTS (SELECT 1 FROM public.recogidas rg WHERE rg.servicio_id = p_servicio_id AND rg.tecnico_id = p_tecnico_id))
+    THEN
+      v_adv := 'SERVICIO_SIN_RECIBO';
+    END IF;
+    IF v_adv IS NOT NULL AND NOT COALESCE(p_confirmar_advertencia, false) THEN
+      RETURN jsonb_build_object('requiere_confirmacion', true, 'advertencia', v_adv);
+    END IF;
   END IF;
 
   -- `fecha` va EXPLÍCITA (hoy en Bogotá): un NULL explícito no cae al DEFAULT
@@ -253,14 +306,40 @@ BEGIN
       p_servicio_id, 'NOTA',
       'Ingreso adicional: ' || COALESCE(NULLIF(v_nombre, ''), 'el técnico') || ' recibió ' || v_fmt
         || ' (' || v_metodo || ') por fuera del recibo. Concepto: ' || left(v_concepto, 300)
-        || '. NO se aplicó al pago de este servicio: si corresponde, regístralo en Finanzas › Cartera.'
+        || '. NO se aplicó al pago de este servicio. Pendiente de validación por coordinación:'
+        || ' no lo apliques en Cartera hasta que esté validado (llegará otra nota).'
         || ' Entra al cuadre del técnico como ingreso adicional.',
       v_actor
     );
   END IF;
 
   RETURN jsonb_build_object('id', v_row.id, 'ya_existia', false, 'estado', v_row.estado,
-                            'valor', v_row.valor, 'fecha', v_row.fecha);
+                            'valor', v_row.valor, 'fecha', v_row.fecha,
+                            'advertencia', v_adv);
+END;
+$function$;
+
+-- Nota en el servicio de REFERENCIA cuando el ingreso queda VALIDADO (a mano o
+-- al cerrar el cuadre): solo entonces se invita a aplicarlo en Cartera.
+CREATE OR REPLACE FUNCTION public.nota_ingreso_validado(p_ingreso_id uuid, p_actor uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $function$
+DECLARE
+  v_row public.tecnico_ingresos_adicionales%ROWTYPE;
+BEGIN
+  SELECT * INTO v_row FROM public.tecnico_ingresos_adicionales WHERE id = p_ingreso_id;
+  IF NOT FOUND OR v_row.servicio_id IS NULL THEN RETURN; END IF;
+  INSERT INTO public.novedades_servicio (servicio_id, tipo_novedad, descripcion, registrado_por)
+  VALUES (
+    v_row.servicio_id, 'NOTA',
+    'Ingreso adicional VALIDADO: $ ' || replace(to_char(v_row.valor, 'FM999G999G999'), ',', '.')
+      || ' (' || v_row.metodo || ') del ' || to_char(v_row.fecha, 'DD/MM/YYYY')
+      || '. Si corresponde a este servicio, ya puedes aplicarlo en Finanzas › Cartera.',
+    p_actor
+  );
 END;
 $function$;
 
@@ -306,6 +385,8 @@ BEGIN
     validado_en     = now(),
     validacion_nota = NULLIF(left(btrim(COALESCE(p_nota, '')), 500), '')
   WHERE id = p_ingreso_id;
+
+  PERFORM public.nota_ingreso_validado(p_ingreso_id, v_actor);
 
   RETURN jsonb_build_object('id', p_ingreso_id, 'estado', 'VALIDADO', 'ya_validado', false);
 END;
@@ -398,13 +479,15 @@ DO $$
 DECLARE f text;
 BEGIN
   FOREACH f IN ARRAY ARRAY[
-    'registrar_ingreso_adicional(uuid, numeric, text, text, text, text, uuid, uuid, text, text, uuid, uuid)',
+    'registrar_ingreso_adicional(uuid, numeric, text, text, text, text, uuid, uuid, text, text, uuid, uuid, boolean)',
     'validar_ingreso_adicional(uuid, text, uuid)',
     'anular_ingreso_adicional(uuid, text, uuid)'] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC, anon', f);
     EXECUTE format('GRANT EXECUTE ON FUNCTION public.%s TO authenticated, service_role, orbit_backend', f);
   END LOOP;
 END $$;
+-- Interna: solo la llaman las funciones de arriba y el trigger (como dueño).
+REVOKE ALL ON FUNCTION public.nota_ingreso_validado(uuid, uuid) FROM PUBLIC, anon, authenticated;
 
 -- ── 7. Al CERRAR un cuadre: sellar los ingresos (y frenar si algo no cuadra) ─
 -- Trigger y no un cambio a `cerrar_cuadre`: así no se reescribe la RPC de
@@ -417,9 +500,28 @@ SECURITY DEFINER
 SET search_path = public
 AS $function$
 DECLARE
-  v_txt text;
+  v_txt       text;
+  v_esperados int;
+  v_sellados  int;
+  v_auto      uuid[];
 BEGIN
   IF NEW.estado IS DISTINCT FROM 'CERRADO' OR OLD.estado IS NOT DISTINCT FROM 'CERRADO' THEN
+    RETURN NEW;
+  END IF;
+
+  -- 🔒 Carrera anular↔cerrar (y dos cierres de borradores solapados): se toman
+  -- las filas de los ingresos ANTES de revisarlas. Quien llegue segundo espera,
+  -- y en READ COMMITTED las consultas de abajo ya ven lo que hizo el primero:
+  -- si anularon, el cierre se niega; si cerró otro cuadre, también.
+  PERFORM 1 FROM public.tecnico_ingresos_adicionales
+   WHERE id IN (SELECT ci.ingreso_adicional_id FROM public.cuadre_items ci
+                 WHERE ci.cuadre_id = NEW.id AND ci.ingreso_adicional_id IS NOT NULL)
+   FOR UPDATE;
+
+  SELECT count(*) INTO v_esperados
+    FROM public.cuadre_items ci
+   WHERE ci.cuadre_id = NEW.id AND ci.ingreso_adicional_id IS NOT NULL;
+  IF v_esperados = 0 THEN
     RETURN NEW;
   END IF;
 
@@ -453,8 +555,27 @@ BEGIN
     RAISE EXCEPTION 'INGRESO_DESCUADRADO: la fila de un ingreso adicional no coincide con lo registrado (%). Dale «Actualizar cuadre»; para cambiar el valor, anula el ingreso y regístralo de nuevo.', v_txt;
   END IF;
 
-  -- Sello: cuadre + quién lo validó. Si nadie lo validó antes, lo valida quien
-  -- cierra (cerrar es dar por buena la plata que el técnico entrega).
+  -- Lo que NO es efectivo no pasa por la mano de gerencia: alguien tiene que
+  -- haber mirado el comprobante contra la cuenta. Sin validar, no se cierra.
+  SELECT string_agg('$ ' || replace(to_char(i.valor, 'FM999G999G999'), ',', '.')
+                    || ' ' || i.metodo || ' (' || left(i.concepto, 40) || ')', '; ')
+    INTO v_txt
+  FROM public.cuadre_items ci
+  JOIN public.tecnico_ingresos_adicionales i ON i.id = ci.ingreso_adicional_id
+  WHERE ci.cuadre_id = NEW.id AND i.metodo <> 'EFECTIVO' AND i.estado = 'REGISTRADO';
+  IF v_txt IS NOT NULL THEN
+    RAISE EXCEPTION 'INGRESO_DIGITAL_SIN_VALIDAR: valida primero estos ingresos adicionales (revisa el comprobante contra la cuenta) en el panel «Ingresos adicionales»: %', v_txt;
+  END IF;
+
+  -- Los de efectivo sin validar quedan validados por quien cierra: cerrar es
+  -- recibir esa plata en la mano. Se guardan para avisar en su servicio.
+  SELECT COALESCE(array_agg(i.id), ARRAY[]::uuid[]) INTO v_auto
+  FROM public.cuadre_items ci
+  JOIN public.tecnico_ingresos_adicionales i ON i.id = ci.ingreso_adicional_id
+  WHERE ci.cuadre_id = NEW.id AND i.estado = 'REGISTRADO';
+
+  -- Sello: cuadre + quién lo validó. El filtro repite las condiciones: si algo
+  -- cambió entre las revisiones y aquí, el conteo no da y el cierre se cae.
   UPDATE public.tecnico_ingresos_adicionales i SET
     cuadre_id          = NEW.id,
     estado             = 'VALIDADO',
@@ -462,7 +583,14 @@ BEGIN
     validado_por       = COALESCE(i.validado_por, NEW.cerrado_por),
     validado_en        = COALESCE(i.validado_en, COALESCE(NEW.cerrado_en, now()))
   FROM public.cuadre_items ci
-  WHERE ci.cuadre_id = NEW.id AND ci.ingreso_adicional_id = i.id;
+  WHERE ci.cuadre_id = NEW.id AND ci.ingreso_adicional_id = i.id
+    AND i.estado <> 'ANULADO' AND i.cuadre_id IS NULL;
+  GET DIAGNOSTICS v_sellados = ROW_COUNT;
+  IF v_sellados <> v_esperados THEN
+    RAISE EXCEPTION 'INGRESO_CAMBIO_AL_CERRAR: se esperaban % ingresos adicionales y se sellaron %; alguno se anuló o se cerró en otro cuadre al mismo tiempo. Dale «Actualizar cuadre» y vuelve a cerrarlo.', v_esperados, v_sellados;
+  END IF;
+
+  PERFORM public.nota_ingreso_validado(x, NEW.cerrado_por) FROM unnest(v_auto) AS x;
 
   RETURN NEW;
 END;
@@ -474,6 +602,56 @@ DROP TRIGGER IF EXISTS trg_ingresos_adicionales_al_cerrar ON public.cuadres_tecn
 CREATE TRIGGER trg_ingresos_adicionales_al_cerrar
   AFTER UPDATE OF estado ON public.cuadres_tecnico
   FOR EACH ROW EXECUTE FUNCTION public.fn_ingresos_adicionales_al_cerrar();
+
+-- ── 7 bis. Defensa en el servidor: las filas de ingreso no se editan ────────
+-- La UI ya oculta los lápices en esas filas, pero las 5 RPC de la 191
+-- (set_cuadre_item_lejania / _pago_servicio / _recargo_manual / _medios /
+-- _valor_recogido) las aceptarían por la API. En vez de redefinirlas, este
+-- trigger rechaza cualquier cambio de dinero en una fila de ingreso. Revisión,
+-- notas y conciliación (set_cuadre_item_revision / _conciliacion) siguen libres.
+CREATE OR REPLACE FUNCTION public.fn_cuadre_item_ingreso_inmutable()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $function$
+BEGIN
+  IF OLD.es_ingreso_adicional AND (
+       NEW.es_ingreso_adicional        IS DISTINCT FROM OLD.es_ingreso_adicional
+    OR NEW.ingreso_adicional_id        IS DISTINCT FROM OLD.ingreso_adicional_id
+    OR NEW.total_cobrado               IS DISTINCT FROM OLD.total_cobrado
+    OR NEW.efectivo                    IS DISTINCT FROM OLD.efectivo
+    OR NEW.digital                     IS DISTINCT FROM OLD.digital
+    OR NEW.cruce_comision              IS DISTINCT FROM OLD.cruce_comision
+    OR NEW.medios_pago                 IS DISTINCT FROM OLD.medios_pago
+    OR NEW.medios_pago_original        IS DISTINCT FROM OLD.medios_pago_original
+    OR NEW.medios_editado_en           IS DISTINCT FROM OLD.medios_editado_en
+    OR NEW.valor_recogido_original     IS DISTINCT FROM OLD.valor_recogido_original
+    OR NEW.valor_recogido_editado_en   IS DISTINCT FROM OLD.valor_recogido_editado_en
+    OR NEW.es_lejania                  IS DISTINCT FROM OLD.es_lejania
+    OR NEW.recargo_aplicado            IS DISTINCT FROM OLD.recargo_aplicado
+    OR NEW.recargo_manual_original     IS DISTINCT FROM OLD.recargo_manual_original
+    OR NEW.recargo_manual_editado_en   IS DISTINCT FROM OLD.recargo_manual_editado_en
+    OR NEW.pago_servicio               IS DISTINCT FROM OLD.pago_servicio
+    OR NEW.pago_servicio_original      IS DISTINCT FROM OLD.pago_servicio_original
+    OR NEW.pago_servicio_editado_en    IS DISTINCT FROM OLD.pago_servicio_editado_en
+    OR NEW.transporte_reconocido       IS DISTINCT FROM OLD.transporte_reconocido
+    OR NEW.valor_a_cobrar              IS DISTINCT FROM OLD.valor_a_cobrar
+    OR NEW.valor_a_recoger             IS DISTINCT FROM OLD.valor_a_recoger
+  ) THEN
+    RAISE EXCEPTION 'INGRESO_NO_EDITABLE: una fila de ingreso adicional no se edita en el cuadre. Anula el ingreso (con motivo), regístralo de nuevo y dale «Actualizar cuadre».';
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.fn_cuadre_item_ingreso_inmutable() FROM PUBLIC, anon;
+
+DROP TRIGGER IF EXISTS trg_cuadre_item_ingreso_inmutable ON public.cuadre_items;
+CREATE TRIGGER trg_cuadre_item_ingreso_inmutable
+  BEFORE UPDATE ON public.cuadre_items
+  FOR EACH ROW WHEN (OLD.es_ingreso_adicional)
+  EXECUTE FUNCTION public.fn_cuadre_item_ingreso_inmutable();
+
 
 -- ── 8. generar_cuadre_tecnico: la de la 204 + ingresos adicionales ──────────
 CREATE OR REPLACE FUNCTION public.generar_cuadre_tecnico(p_tecnico_id uuid, p_desde date, p_hasta date, p_actor_id uuid DEFAULT NULL::uuid, p_ajustes_manuales numeric DEFAULT 0, p_ajustes_motivo text DEFAULT NULL::text)
@@ -561,7 +739,7 @@ BEGIN
   -- por servicio_id — sin el filtro, la corrección manual hecha sobre una se le
   -- aplicaría a la otra. Las de entrega llevan su propio mapa (v_prev_ent).
   SELECT
-    COALESCE(array_agg(ci.servicio_id) FILTER (WHERE ci.es_lejania AND NOT ci.es_entrega), ARRAY[]::uuid[]),
+    COALESCE(array_agg(ci.servicio_id) FILTER (WHERE ci.es_lejania AND NOT ci.es_entrega AND ci.servicio_id IS NOT NULL), ARRAY[]::uuid[]),
     COALESCE(jsonb_object_agg(ci.servicio_id::text, jsonb_build_object(
       'obs', ci.observaciones, 'estado', ci.estado_conciliacion,
       'via', ci.conciliacion_via, 'resuelta', ci.conciliacion_resuelta,
@@ -609,8 +787,10 @@ BEGIN
 
   -- Migr. 244: las de los INGRESOS ADICIONALES, por ingreso. Esas filas no
   -- tienen servicio_id (a propósito: ver el lazo de abajo), así que ya quedan
-  -- fuera de v_prev; sin este mapa, regenerar borraría la nota, el estado de
-  -- revisión o la reclasificación del medio que coordinación les puso.
+  -- fuera de v_prev; sin este mapa, regenerar borraría la nota o el estado de
+  -- revisión que coordinación les puso. (Los campos de medios se copian por
+  -- simetría con v_prev_ent, pero hoy el trigger trg_cuadre_item_ingreso_inmutable
+  -- impide reclasificarlos: siempre llegan vacíos.)
   SELECT COALESCE(jsonb_object_agg(ci.ingreso_adicional_id::text, jsonb_build_object(
       'obs', ci.observaciones, 'estado', ci.estado_conciliacion,
       'via', ci.conciliacion_via, 'resuelta', ci.conciliacion_resuelta,
@@ -1231,7 +1411,8 @@ NOTIFY pgrst, 'reload schema';
 
 COMMIT;
 
--- 🪤 ORDEN: migración → frontend (git push). No hay backend en este cambio.
+-- 🪤 ORDEN: migración → frontend (git push). El backend solo cambia `cuadres-ia.js`
+-- (opcional: afina el análisis IA) y no depende del orden; sin él nada se rompe.
 --
 -- ── Ensayo SIN tocar nada (recomendado antes de aplicar) ────────────────────
 -- Esta migración trae COMMIT: un ROLLBACK externo NO la deshace
@@ -1252,7 +1433,10 @@ COMMIT;
 -- SELECT count(*) FROM public.cuadre_items WHERE es_ingreso_adicional;                    -- 0
 -- SELECT proname FROM pg_proc WHERE proname IN ('registrar_ingreso_adicional',
 --   'validar_ingreso_adicional','anular_ingreso_adicional','fn_ingresos_adicionales_al_cerrar');  -- 4
--- SELECT tgname FROM pg_trigger WHERE tgname = 'trg_ingresos_adicionales_al_cerrar';      -- 1
+-- SELECT tgname FROM pg_trigger WHERE tgname IN ('trg_ingresos_adicionales_al_cerrar',
+--   'trg_cuadre_item_ingreso_inmutable');                                                   -- 2
+-- Ensayo extra (con ROLLBACK): un ingreso NEQUI en un borrador → cerrar debe fallar con
+-- INGRESO_DIGITAL_SIN_VALIDAR; set_cuadre_item_pago_servicio sobre su fila → INGRESO_NO_EDITABLE.
 -- SELECT has_table_privilege('orbit_backend', 'public.tecnico_ingresos_adicionales', 'SELECT');  -- t
 -- SELECT has_table_privilege('authenticated', 'public.tecnico_ingresos_adicionales', 'INSERT');  -- f
 -- Regenerar un BORRADOR cualquiera: mismas cifras (todavía no hay ingresos).
@@ -1261,7 +1445,10 @@ COMMIT;
 --   BEGIN;
 --     DROP TRIGGER IF EXISTS trg_ingresos_adicionales_al_cerrar ON public.cuadres_tecnico;
 --     DROP FUNCTION IF EXISTS public.fn_ingresos_adicionales_al_cerrar();
---     DROP FUNCTION IF EXISTS public.registrar_ingreso_adicional(uuid, numeric, text, text, text, text, uuid, uuid, text, text, uuid, uuid);
+--     DROP TRIGGER IF EXISTS trg_cuadre_item_ingreso_inmutable ON public.cuadre_items;
+--     DROP FUNCTION IF EXISTS public.fn_cuadre_item_ingreso_inmutable();
+--     DROP FUNCTION IF EXISTS public.nota_ingreso_validado(uuid, uuid);
+--     DROP FUNCTION IF EXISTS public.registrar_ingreso_adicional(uuid, numeric, text, text, text, text, uuid, uuid, text, text, uuid, uuid, boolean);
 --     DROP FUNCTION IF EXISTS public.validar_ingreso_adicional(uuid, text, uuid);
 --     DROP FUNCTION IF EXISTS public.anular_ingreso_adicional(uuid, text, uuid);
 --     -- volver a correr la definición de generar_cuadre_tecnico de la migración 204

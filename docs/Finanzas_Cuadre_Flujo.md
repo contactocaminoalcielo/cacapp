@@ -420,12 +420,18 @@ Toda escritura va por RPC: `registrar_ingreso_adicional`, `validar_ingreso_adici
   «Ingresos adicionales». `dinero_a_entregar` no cambió de fórmula.
 - En la tabla no se edita su valor, medio, pago, recargo ni lejanía.
 
-**Al cerrar** (trigger `trg_ingresos_adicionales_al_cerrar` sobre `cuadres_tecnico`): sella cada
-ingreso con el cuadre y con quién lo validó — si nadie lo validó antes, quien cerró
-(`validado_al_cerrar = true`). Se **niega** a cerrar si un ingreso del borrador se anuló después de
-generarlo, si ya está en otro cuadre cerrado (borradores solapados) o si la fila no coincide con el
-ingreso: «Actualizar cuadre» y volver a cerrar.
+**Al cerrar** (trigger `trg_ingresos_adicionales_al_cerrar` sobre `cuadres_tecnico`): bloquea las filas
+de los ingresos (carrera con anular o con otro cierre), sella cada uno con el cuadre y con quién lo
+validó. Los de **EFECTIVO** sin validar quedan validados por quien cierra (`validado_al_cerrar`); los
+**no efectivo** tienen que estar validados por coordinación antes (panel, un clic) o el cierre se niega
+nombrándolos. También se niega si un ingreso del borrador se anuló después de generarlo, si ya está en
+otro cuadre cerrado o si la fila no coincide con el ingreso: «Actualizar cuadre» y volver a cerrar.
+
+**Defensas extra:** las filas de ingreso no admiten cambios de dinero en `cuadre_items` (trigger
+`trg_cuadre_item_ingreso_inmutable`, aunque se llamen las RPC de lápiz por la API); el soporte debe
+estar en `comprobantes/ingreso_<tecnico_id>/`; un saldo/abono de un servicio que ese técnico aún no ha
+cuadrado pide confirmación antes de guardarse (posible doble conteo con su recibo).
 
 **No toca** `valor_total`, `valor_pagado`, `estado_pago`, recibos ni comprobantes de ningún
-servicio. Si el ingreso es un saldo, coordinación lo aplica en Cartera (el servicio de referencia
-recibe una NOTA en su bitácora avisándolo).
+servicio. Si el ingreso es un saldo, coordinación lo aplica en Cartera una vez VALIDADO (el servicio de referencia
+recibe una NOTA al registrarlo —«no lo apliques todavía»— y otra al validarse).

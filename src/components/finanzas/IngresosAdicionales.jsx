@@ -20,6 +20,7 @@ import {
 import {
   TIPOS_INGRESO, METODOS_INGRESO, ESTADOS_INGRESO, etiquetaTipoIngreso, exigeSoporte,
   validarIngreso, valorNumerico, estadoVisibleIngreso, puedeAnularIngreso, desfaseIngresosBorrador,
+  advertenciaIngreso, digitalesPorValidar,
 } from '@/lib/ingresosAdicionales'
 import {
   listarIngresosTecnico, registrarIngresoAdicional, validarIngresoAdicional, anularIngresoAdicional,
@@ -144,9 +145,11 @@ function FormIngresoCoordinacion({ tecnicoId, tecnicoNombre, actorId, onClose, o
   const [subiendo, setSubiendo] = useState(false)
   const [guardando, setGuardando] = useState(false)
   const [err, setErr] = useState('')
+  const [adv, setAdv] = useState('')   // advertencia de doble conteo devuelta por la RPC
   // Una llave por formulario: un doble clic o un reintento no crea dos ingresos.
   const idem = useRef(crypto.randomUUID())
-  const set = (k, v) => setF(prev => ({ ...prev, [k]: v }))
+  // Cambiar algo después de la advertencia vuelve a pedir la revisión del servidor.
+  const set = (k, v) => { setAdv(''); setF(prev => ({ ...prev, [k]: v })) }
   const modoRef = f.tipo === 'CARTERA_VETERINARIA' ? 'veterinaria' : (f.tipo === 'OTRO' ? null : 'servicio')
 
   async function elegirArchivo(e) {
@@ -159,19 +162,23 @@ function FormIngresoCoordinacion({ tecnicoId, tecnicoNombre, actorId, onClose, o
     finally { setSubiendo(false) }
   }
 
-  async function guardar() {
-    const e = validarIngreso({ ...f, soportePath, subiendoSoporte: subiendo })
+  async function guardar(confirmarAdvertencia = false) {
+    const e = validarIngreso({ ...f, tecnicoId, soportePath, subiendoSoporte: subiendo })
     if (e) { setErr(e); return }
     setGuardando(true); setErr('')
     try {
-      await registrarIngresoAdicional({
+      const resp = await registrarIngresoAdicional({
         tecnicoId, actorId,
         valor: valorNumerico(f.valor), metodo: f.metodo, tipo: f.tipo,
         concepto: f.concepto.trim(), pagador: f.pagador.trim(), referencia: f.referencia.trim(),
         soportePath: soportePath || null,
         servicioId: ref?.servicioId || null, aliadoId: ref?.aliadoId || null,
         idempotencyKey: idem.current,
+        confirmarAdvertencia,
       })
+      // Posible doble conteo: la RPC no guardó. Se muestra y se pide el sí.
+      const a = advertenciaIngreso(resp)
+      if (a) { setAdv(a); return }
       onGuardado()
     } catch (ex) {
       setErr(parsearErrorDB(ex))
@@ -199,6 +206,7 @@ function FormIngresoCoordinacion({ tecnicoId, tecnicoNombre, actorId, onClose, o
               <input inputMode="numeric" value={f.valor} onChange={e => set('valor', e.target.value)} placeholder="150000"
                 className={input} style={borde} />
               {valorNumerico(f.valor) > 0 && <p className="text-[11px] text-gray-500 mt-0.5">{fmt(valorNumerico(f.valor))}</p>}
+              {Number.isNaN(valorNumerico(f.valor)) && <p className="text-[11px] text-red-600 mt-0.5">Sin centavos: 150000, no 150000,00.</p>}
             </div>
             <div>
               <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">Medio de pago</label>
@@ -222,7 +230,7 @@ function FormIngresoCoordinacion({ tecnicoId, tecnicoNombre, actorId, onClose, o
               <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">
                 {modoRef === 'veterinaria' ? 'Veterinaria' : 'Servicio'} de referencia <span className="font-normal normal-case text-gray-400">(opcional · no se le abona)</span>
               </label>
-              <BuscadorReferencia modo={modoRef} valor={ref} onElegir={setRef} />
+              <BuscadorReferencia modo={modoRef} valor={ref} onElegir={r => { setAdv(''); setRef(r) }} />
             </div>
           )}
           <div>
@@ -260,9 +268,15 @@ function FormIngresoCoordinacion({ tecnicoId, tecnicoNombre, actorId, onClose, o
             )}
           </div>
           <div className="rounded-xl bg-[#F8FAFC] border px-3 py-2 text-[11px] text-gray-600" style={{ borderColor: '#E2E8F0' }}>
-            No cambia el valor ni el estado de pago de ningún servicio. Si la plata es un saldo, aplícalo después en <strong>Cartera</strong>.
-            {f.metodo === 'EFECTIVO' ? ' Es efectivo: el técnico lo entrega en su cuadre.' : ' No es efectivo: entra como digital a la empresa, no a lo que el técnico entrega.'}
+            No cambia el valor ni el estado de pago de ningún servicio. Si la plata es un saldo, aplícalo en <strong>Cartera</strong> cuando esté validado.
+            {f.metodo === 'EFECTIVO' ? ' Es efectivo: el técnico lo entrega en su cuadre.' : ' No es efectivo: entra como digital a la empresa, no a lo que el técnico entrega, y hay que validarlo antes de cerrar el cuadre.'}
           </div>
+          {adv && (
+            <div className="flex items-start gap-2 bg-amber-50 text-amber-800 text-[12px] font-medium px-3 py-2 rounded-xl border border-amber-200">
+              <AlertTriangle size={13} className="flex-shrink-0 mt-0.5" />
+              <span>{adv} <strong>Aún no se ha guardado.</strong></span>
+            </div>
+          )}
           {err && (
             <div className="flex items-start gap-2 bg-red-50 text-red-700 text-[12px] font-medium px-3 py-2 rounded-xl border border-red-100">
               <AlertTriangle size={13} className="flex-shrink-0 mt-0.5" /> {err}
@@ -271,9 +285,10 @@ function FormIngresoCoordinacion({ tecnicoId, tecnicoNombre, actorId, onClose, o
         </div>
         <div className="flex gap-2 px-5 py-4 border-t" style={{ borderColor: 'rgba(30,80,40,0.08)' }}>
           <button onClick={onClose} className="flex-1 px-4 py-2 rounded-xl text-[13px] font-semibold border text-gray-600 hover:bg-gray-50" style={borde}>Cancelar</button>
-          <button onClick={guardar} disabled={guardando || subiendo}
-            className="flex-1 px-4 py-2 rounded-xl text-[13px] font-semibold text-white bg-[#1A5CD8] hover:bg-[#1550C0] disabled:opacity-60">
-            {guardando ? 'Guardando…' : `Registrar ${valorNumerico(f.valor) > 0 ? fmt(valorNumerico(f.valor)) : ''}`}
+          {/* Ojo: onClick={guardar} pasaría el evento como "confirmar" — siempre explícito. */}
+          <button onClick={() => guardar(!!adv)} disabled={guardando || subiendo}
+            className={`flex-1 px-4 py-2 rounded-xl text-[13px] font-semibold text-white disabled:opacity-60 ${adv ? 'bg-amber-600 hover:bg-amber-700' : 'bg-[#1A5CD8] hover:bg-[#1550C0]'}`}>
+            {guardando ? 'Guardando…' : adv ? 'Registrar de todas formas' : `Registrar ${valorNumerico(f.valor) > 0 ? fmt(valorNumerico(f.valor)) : ''}`}
           </button>
         </div>
       </div>
@@ -305,7 +320,7 @@ function AccionIngresoModal({ accion, onClose, onConfirmar }) {
             Sale del cuadre del técnico. Si ya estaba en un borrador, dale «Actualizar cuadre» antes de cerrarlo.
           </p>
         ) : (
-          <p className="text-[11px] text-gray-500">Revisaste el soporte y la plata es real. Si no lo validas antes, queda validado por quien cierre el cuadre.</p>
+          <p className="text-[11px] text-gray-500">Revisaste el soporte y la plata es real. Si es efectivo y no lo validas antes, queda validado por quien cierre el cuadre; si no es efectivo, hay que validarlo antes de cerrar.</p>
         )}
         <textarea rows={3} value={texto} onChange={e => setTexto(e.target.value)} autoFocus
           placeholder={anular ? 'Motivo (obligatorio)' : 'Nota (opcional)'}
@@ -338,6 +353,7 @@ export default function IngresosAdicionalesPanel({
   const [formAbierto, setFormAbierto] = useState(false)
   const [accion, setAccion] = useState(null) // { tipo: 'anular'|'validar', ing }
   const [verTodos, setVerTodos] = useState(false)
+  const [validando, setValidando] = useState(null)   // id del ingreso validándose
   const pedido = useRef(0)
 
   async function cargar() {
@@ -390,6 +406,23 @@ export default function IngresosAdicionalesPanel({
     }
   }
 
+  // Validar a un clic: los digitales sin validar bloquean el cierre del cuadre
+  // (la DB lo exige), así que no se pide nota — solo haber visto el soporte.
+  async function validarRapido(ing) {
+    setValidando(ing.id)
+    try {
+      await validarIngresoAdicional(ing.id, null, actorId)
+      await cargar()
+    } catch (ex) {
+      await showAlert(parsearErrorDB(ex), { title: 'No se pudo validar' })
+    } finally {
+      setValidando(null)
+    }
+  }
+  // En un borrador, solo los que están dentro bloquean su cierre; sin borrador
+  // abierto se muestran todos los pendientes (bloquearán el próximo cierre).
+  const porValidar = digitalesPorValidar(lista || [], borrador ? cuadreItems : null)
+
   return (
     <div className="bg-white border rounded-2xl p-4 space-y-3" style={{ borderColor: 'rgba(13,148,136,0.25)' }}>
       <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -423,6 +456,37 @@ export default function IngresosAdicionalesPanel({
           <span className="text-gray-600">Pendientes de cuadrar: <strong className="tabular-nums">{fmt(totalPend)}</strong> ({pendientes.length})</span>
           <span className="text-green-700">en efectivo: <strong className="tabular-nums">{fmt(efectPend)}</strong></span>
           <span className="text-gray-500">digital → empresa: <strong className="tabular-nums">{fmt(totalPend - efectPend)}</strong></span>
+        </div>
+      )}
+
+      {porValidar.length > 0 && (
+        <div className={`rounded-xl px-3 py-2 border ${borrador ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}`}>
+          <p className={`text-[12px] font-semibold ${borrador ? 'text-red-700' : 'text-amber-800'}`}>
+            {porValidar.length} ingreso{porValidar.length !== 1 ? 's' : ''} que no {porValidar.length !== 1 ? 'son' : 'es'} efectivo
+            {borrador ? ' sin validar: el cuadre no se puede cerrar hasta validarlos.' : ' por validar: hay que validarlos antes de cerrar el próximo cuadre.'}
+            {' '}Revisa el comprobante contra la cuenta.
+          </p>
+          <div className="mt-1.5 space-y-1">
+            {porValidar.map(ing => (
+              <div key={ing.id} className="flex items-center gap-2 flex-wrap text-[12px]">
+                <span className="font-bold tabular-nums text-gray-900">{fmt(ing.valor)}</span>
+                <span className="text-[10px] font-bold text-[#1E40AF]">{ing.metodo}</span>
+                <span className="flex-1 min-w-[120px] text-gray-600 truncate">{ing.concepto}</span>
+                {ing.soporte_path && (
+                  <button onClick={() => abrirSoporteIngreso(ing.soporte_path)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#1A5CD8] hover:bg-white">
+                    <FileText size={12} /> Ver soporte
+                  </button>
+                )}
+                {puedeEditar && (
+                  <button onClick={() => validarRapido(ing)} disabled={validando === ing.id}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-60">
+                    <ShieldCheck size={12} /> {validando === ing.id ? 'Validando…' : 'Validar'}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -495,8 +559,8 @@ export default function IngresosAdicionalesPanel({
                           </button>
                         )}
                         {puedeEditar && ing.estado === 'REGISTRADO' && (
-                          <button onClick={() => setAccion({ tipo: 'validar', ing })} title="Revisé el soporte: la plata es real"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-green-700 hover:bg-green-50">
+                          <button onClick={() => validarRapido(ing)} disabled={validando === ing.id} title="Revisé el soporte: la plata es real (un clic)"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-green-700 hover:bg-green-50 disabled:opacity-60">
                             <ShieldCheck size={12} /> Validar
                           </button>
                         )}

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {
   validarIngreso, exigeSoporte, valorNumerico, estadoVisibleIngreso, puedeAnularIngreso,
   resumenIngresosCuadre, desfaseIngresosBorrador, esFilaIngreso, etiquetaTipoIngreso,
-  VALOR_MAXIMO_INGRESO,
+  VALOR_MAXIMO_INGRESO, recogidoServiciosCuadre, advertenciaIngreso, prefijoSoporteIngreso,
+  carpetaSoporteIngreso, digitalesPorValidar,
 } from '../src/lib/ingresosAdicionales.js'
 
 const BASE = { valor: '150.000', tipo: 'SALDO_SERVICIO', metodo: 'EFECTIVO', concepto: 'Saldo de LUNA, lo pagó la señora Marta' }
@@ -89,4 +90,52 @@ test('desfase con el borrador: faltan los nuevos hasta su fecha; anulados dentro
 test('etiquetas de tipo', () => {
   assert.equal(etiquetaTipoIngreso('CARTERA_VETERINARIA'), 'Cartera de veterinaria')
   assert.equal(etiquetaTipoIngreso('X'), 'Otro')
+})
+
+test('valor con centavos se rechaza con mensaje claro (no se vuelve 15 millones)', () => {
+  assert.ok(Number.isNaN(valorNumerico('150000,00')))
+  assert.ok(Number.isNaN(valorNumerico('150.000,5')))
+  assert.ok(Number.isNaN(valorNumerico('150000.50')))
+  assert.equal(valorNumerico('150.000'), 150000)        // separador de miles
+  assert.equal(valorNumerico('1,250,000'), 1250000)
+  assert.match(validarIngreso({ ...BASE, valor: '150000,00' }), /sin centavos/)
+})
+
+test('recogido de servicios = total_cobrado − ingresos (app, Finanzas y PDF)', () => {
+  const items = [
+    { servicio_id: 's1', total_cobrado: 300000, efectivo: 300000, digital: 0 },
+    { es_ingreso_adicional: true, ingreso_adicional_id: 'i1', total_cobrado: 150000, efectivo: 150000, digital: 0 },
+  ]
+  assert.equal(recogidoServiciosCuadre(450000, items), 300000)
+  assert.equal(recogidoServiciosCuadre('450000', undefined), 450000)   // detalle aún sin cargar
+  assert.equal(recogidoServiciosCuadre(null, []), 0)
+})
+
+test('advertencia de doble conteo: solo cuando la RPC pidió confirmación', () => {
+  assert.equal(advertenciaIngreso({ id: 'x', ya_existia: false }), null)
+  assert.equal(advertenciaIngreso(null), null)
+  assert.match(advertenciaIngreso({ requiere_confirmacion: true, advertencia: 'SERVICIO_SIN_CUADRAR' }), /no se ha cuadrado.*NO lo registres/)
+  assert.match(advertenciaIngreso({ requiere_confirmacion: true, advertencia: 'SERVICIO_SIN_RECIBO' }), /no tiene recibo/)
+  assert.match(advertenciaIngreso({ requiere_confirmacion: true, advertencia: 'OTRA' }), /dos veces/)
+})
+
+test('soporte: carpeta exacta del técnico', () => {
+  assert.equal(prefijoSoporteIngreso('t1'), 'comprobantes/ingreso_t1/')
+  assert.equal(`comprobantes/${carpetaSoporteIngreso('t1')}/`, prefijoSoporteIngreso('t1'))  // ComprobanteUploader
+  const nequi = { ...BASE, metodo: 'NEQUI', tecnicoId: 't1' }
+  assert.equal(validarIngreso({ ...nequi, soportePath: 'comprobantes/ingreso_t1/123.jpg' }), null)
+  assert.match(validarIngreso({ ...nequi, soportePath: 'comprobantes/servicio-x/123.jpg' }), /Vuelve a subir/)
+})
+
+test('digitales por validar: bloquean el cierre solo si están en el borrador', () => {
+  const ingresos = [
+    { id: 'a', estado: 'REGISTRADO', metodo: 'NEQUI',     cuadre_id: null },
+    { id: 'b', estado: 'REGISTRADO', metodo: 'EFECTIVO',  cuadre_id: null },   // se valida al cerrar
+    { id: 'c', estado: 'VALIDADO',   metodo: 'TRANSFERENCIA', cuadre_id: null },
+    { id: 'd', estado: 'REGISTRADO', metodo: 'OTRO',      cuadre_id: null },   // fuera del borrador
+    { id: 'e', estado: 'ANULADO',    metodo: 'NEQUI',     cuadre_id: null },
+  ]
+  const items = ['a', 'b', 'c'].map(id => ({ es_ingreso_adicional: true, ingreso_adicional_id: id }))
+  assert.deepEqual(digitalesPorValidar(ingresos, items).map(i => i.id), ['a'])
+  assert.deepEqual(digitalesPorValidar(ingresos).map(i => i.id), ['a', 'd'])
 })

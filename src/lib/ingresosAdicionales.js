@@ -52,11 +52,61 @@ export function exigeSoporte(metodo) {
   return String(metodo || '').toUpperCase() !== 'EFECTIVO'
 }
 
-/** "150.000", "$ 150.000", "150000" → 150000. Vacío o basura → 0. */
+/**
+ * "150.000", "$ 150.000", "150000" → 150000. Vacío o basura → 0.
+ * Con centavos ("150000,00", "150.000,5") → NaN: quitar el separador los
+ * convertiría en 15.000.000 sin avisar. Un separador seguido de exactamente
+ * 3 dígitos es de miles ("150.000", "1,250,000") y se acepta.
+ */
 export function valorNumerico(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v) : 0
-  const limpio = String(v ?? '').replace(/[^\d]/g, '')
+  const s = String(v ?? '').trim()
+  if (/[.,]\d{1,2}$/.test(s)) return NaN
+  const limpio = s.replace(/[^\d]/g, '')
   return limpio ? Number(limpio) : 0
+}
+
+/** Carpeta del soporte en `evidencias` (la RPC exige exactamente este prefijo). */
+export function carpetaSoporteIngreso(tecnicoId) {
+  return `ingreso_${tecnicoId}`
+}
+export function prefijoSoporteIngreso(tecnicoId) {
+  return `comprobantes/${carpetaSoporteIngreso(tecnicoId)}/`
+}
+
+/**
+ * «Total recogido (cliente)» del cuadre SIN los ingresos adicionales: el
+ * total_cobrado de la cabecera los trae dentro. Misma cuenta en la app del
+ * técnico, en Finanzas y en el PDF.
+ */
+export function recogidoServiciosCuadre(totalCobrado, items = []) {
+  return (Number(totalCobrado) || 0) - resumenIngresosCuadre(items).total
+}
+
+// Lo que devuelve la RPC cuando el ingreso puede estar contado dos veces.
+export const ADVERTENCIAS_INGRESO = {
+  SERVICIO_SIN_CUADRAR: 'Ese servicio todavía no se ha cuadrado y tiene un recibo tuyo. Si el cobro va en su recibo, NO lo registres aquí: se contaría dos veces.',
+  SERVICIO_SIN_RECIBO:  'Ese servicio es tuyo y todavía no tiene recibo. Si este pago va en su recibo, NO lo registres aquí: se contaría dos veces.',
+}
+
+/** Texto de la advertencia si la RPC pidió confirmación; null si no. */
+export function advertenciaIngreso(respuesta) {
+  if (!respuesta?.requiere_confirmacion) return null
+  return ADVERTENCIAS_INGRESO[respuesta.advertencia]
+    || 'Revisa este ingreso: podría estar contado dos veces.'
+}
+
+/**
+ * Ingresos NO efectivo sin validar: bloquean el cierre del cuadre (la DB lo
+ * exige). Si se pasan los ítems del borrador, solo cuenta los que están dentro.
+ */
+export function digitalesPorValidar(ingresos = [], items = null) {
+  const enBorrador = items
+    ? new Set((items || []).filter(esFilaIngreso).map(it => it.ingreso_adicional_id))
+    : null
+  return (ingresos || []).filter(i =>
+    i.estado === 'REGISTRADO' && !i.cuadre_id && exigeSoporte(i.metodo)
+    && (!enBorrador || enBorrador.has(i.id)))
 }
 
 /**
@@ -65,6 +115,7 @@ export function valorNumerico(v) {
  */
 export function validarIngreso(f = {}) {
   const valor = valorNumerico(f.valor)
+  if (Number.isNaN(valor)) return 'Escribe el valor sin centavos: 150000 (no 150000,00).'
   if (valor <= 0) return 'Escribe el valor que recibiste.'
   if (valor > VALOR_MAXIMO_INGRESO) return 'Ese valor parece un error de digitación. Revísalo.'
   if (!TIPOS_INGRESO.some(t => t.key === f.tipo)) return 'Elige de qué es esta plata.'
@@ -73,6 +124,8 @@ export function validarIngreso(f = {}) {
     return 'Explica el concepto: quién pagó y de qué.'
   if (exigeSoporte(f.metodo) && !f.soportePath)
     return `Un pago por ${String(f.metodo).toUpperCase()} necesita el comprobante adjunto.`
+  if (f.soportePath && f.tecnicoId && !String(f.soportePath).startsWith(prefijoSoporteIngreso(f.tecnicoId)))
+    return 'Vuelve a subir el comprobante desde esta pantalla.'
   if (f.subiendoSoporte) return 'Espera a que termine de subir el comprobante.'
   return null
 }

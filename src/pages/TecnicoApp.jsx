@@ -28,7 +28,8 @@ import { PagoTag } from '@/components/produccion/PagoAdicional'
 import { calcularEstadoPago, insertarNovedadPago } from '@/lib/servicios'
 import {
   TIPOS_INGRESO, validarIngreso, valorNumerico, exigeSoporte, etiquetaTipoIngreso,
-  puedeAnularIngreso, esFilaIngreso, resumenIngresosCuadre,
+  puedeAnularIngreso, esFilaIngreso, resumenIngresosCuadre, recogidoServiciosCuadre,
+  advertenciaIngreso, carpetaSoporteIngreso,
 } from '@/lib/ingresosAdicionales'
 import {
   listarIngresosTecnico, registrarIngresoAdicional, anularIngresoAdicional, abrirSoporteIngreso,
@@ -4237,15 +4238,15 @@ function IngresosAdicionalesTab({ tecnico }) {
   }
 
   async function guardar() {
-    const e = validarIngreso({ ...form, subiendoSoporte: subiendo })
+    const e = validarIngreso({ ...form, tecnicoId: tecnico.id, subiendoSoporte: subiendo })
     if (e) { setErr(e); return }
     const valor = valorNumerico(form.valor)
     if (!window.confirm(`¿Registrar ${fmt(valor)} en ${form.metodo}?\n\n${form.metodo === 'EFECTIVO'
       ? 'Es efectivo: lo entregas en tu próximo cuadre.'
-      : 'No es efectivo: entra a la cuenta de la empresa, no a lo que entregas.'}`)) return
+      : 'No es efectivo: entra a la cuenta de la empresa, no a lo que entregas. Coordinación lo valida contra el comprobante.'}`)) return
     setGuardando(true); setErr('')
     try {
-      await registrarIngresoAdicional({
+      const datos = {
         tecnicoId: tecnico.id,
         valor, metodo: form.metodo, tipo: form.tipo,
         concepto: form.concepto.trim(), pagador: (form.pagador || '').trim(),
@@ -4254,7 +4255,15 @@ function IngresosAdicionalesTab({ tecnico }) {
         // La llave nace con el formulario y se guarda con él: si la señal se cae
         // después de que el servidor guardó, el reintento devuelve el mismo ingreso.
         idempotencyKey: form.idem,
-      })
+      }
+      let resp = await registrarIngresoAdicional(datos)
+      // Posible doble conteo (saldo de un servicio suyo que aún no se cuadró):
+      // la RPC NO guardó; se muestra la advertencia y solo con su sí se registra.
+      const adv = advertenciaIngreso(resp)
+      if (adv) {
+        if (!window.confirm(`${adv}\n\n¿Registrarlo aquí de todas formas?`)) return
+        resp = await registrarIngresoAdicional({ ...datos, confirmarAdvertencia: true })
+      }
       // Aviso a coordinación (best-effort, nunca frena).
       ;(async () => {
         try {
@@ -4315,6 +4324,7 @@ function IngresosAdicionalesTab({ tecnico }) {
             placeholder="Ej: 150000"
             className="w-full px-3 py-3 rounded-xl border text-[18px] font-bold outline-none bg-white" style={{ borderColor: '#E5E7EB' }} />
           {valor > 0 && <div className="text-[12px] text-gray-500 mt-1">{fmt(valor)}</div>}
+          {Number.isNaN(valor) && <div className="text-[12px] text-red-600 mt-1">Sin centavos: escribe 150000, no 150000,00.</div>}
         </div>
 
         <div>
@@ -4369,7 +4379,7 @@ function IngresosAdicionalesTab({ tecnico }) {
               : <span className="font-normal normal-case text-gray-400">(opcional en efectivo: foto del recibo que firmaste)</span>}
           </label>
           <ComprobanteUploader
-            servicioId={`ingreso_${tecnico.id}`}
+            servicioId={carpetaSoporteIngreso(tecnico.id)}
             stashId={form.idem}
             actualUrl={form.soporteUrl || ''}
             onSubiendo={setSubiendo}
@@ -4596,7 +4606,7 @@ function CuadresList({ tecnico, onIrComprobantes }) {
               <div className="border-t px-4 py-3" style={{ borderColor: '#F3F4F6' }}>
                 {borrador && (
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1 mb-2 pb-2 border-b" style={{ borderColor: '#F3F4F6' }}>
-                    <MiLinea label="Recogido (clientes)" val={c.total_cobrado} />
+                    <MiLinea label="Recogido (clientes)" val={recogidoServiciosCuadre(c.total_cobrado, items[c.id])} />
                     <MiLinea label="Digital → empresa" val={c.digital_empresa} />
                     <MiLinea label="Efectivo en tu poder" val={c.efectivo_recibido} />
                     {/* Los ingresos adicionales ya vienen dentro de lo recogido y

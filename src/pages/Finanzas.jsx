@@ -29,7 +29,7 @@ import PagoComisionModal from '@/components/finanzas/PagoComisionModal'
 import HistorialPagosComision from '@/components/finanzas/HistorialPagosComision'
 import { etiquetaViaComision, pendienteComision } from '@/lib/pagoComisionesCalculo'
 import IngresosAdicionalesPanel from '@/components/finanzas/IngresosAdicionales'
-import { esFilaIngreso, resumenIngresosCuadre } from '@/lib/ingresosAdicionales'
+import { esFilaIngreso, resumenIngresosCuadre, recogidoServiciosCuadre } from '@/lib/ingresosAdicionales'
 import { abrirSoporteDeIngresoId } from '@/lib/ingresosAdicionalesApi'
 
 // Estado de revisión por mascota. NULL = sin revisar. Solo dos estados:
@@ -3709,7 +3709,7 @@ export default function Finanzas() {
                             const ing = resumenIngresosCuadre(cuadreItems)
                             return (
                               <>
-                                <FilaTotal label="Total recogido (cliente)" valor={(Number(cuadreData.total_cobrado) || 0) - ing.total} />
+                                <FilaTotal label="Total recogido (cliente)" valor={recogidoServiciosCuadre(cuadreData.total_cobrado, cuadreItems)} />
                                 {ing.n > 0 && (
                                   <FilaTotal label={`Ingresos adicionales (${ing.n})`} color="#0F766E"
                                     hint={`Fuera de los servicios · efectivo ${fmt(ing.efectivo)} · digital ${fmt(ing.digital)} — ya incluidos abajo`}
@@ -5351,7 +5351,7 @@ function GuiaCuadreModal({ onClose }) {
           <Paso n={3} titulo="Cerrar el cuadre">
             <p>· Antes de cerrar, el <strong>técnico firma el cuadre desde su app</strong> (Mis pagos › Cuadres — le aparece un aviso apenas la abre): el chip junto al estado te dice si ya firmó, si firmó otra versión (los montos cambiaron después) o si sigue sin firmar. <strong>Sin su firma el cierre queda bloqueado</strong>; solo puedes forzarlo escribiendo un motivo que queda registrado en el cuadre.</p>
             <p>· El botón <strong>Cerrar</strong> congela el cuadre (no se puede editar más). El sistema avisa si falta un comprobante de pago digital o si el técnico debe efectivo sin justificar — puedes cerrar de todas formas, pero revisa primero.</p>
-            <p>· Al cerrar, los ingresos adicionales del cuadre quedan <strong>validados</strong> a tu nombre (si nadie los validó antes) y sellados con el cuadre. Si alguno se anuló después de generar el borrador, el cierre se niega hasta que le des <strong>Actualizar cuadre</strong>.</p>
+            <p>· Los ingresos adicionales que <strong>no son efectivo</strong> (Nequi, transferencia…) hay que <strong>validarlos</strong> en el panel antes de cerrar (un clic, después de ver el comprobante): sin eso el cierre se niega. Los de <strong>efectivo</strong> quedan validados a tu nombre al cerrar. Si alguno se anuló después de generar el borrador, el cierre se niega hasta que le des <strong>Actualizar cuadre</strong>.</p>
             <p><strong>Dinero a entregar a gerencia</strong> = efectivo recogido − reconocido al técnico (transporte + recargos + pago por servicio + cancelados) − ajuste manual. Si da negativo, la empresa le queda debiendo al técnico (saldo a favor: se avisa en el siguiente cuadre).</p>
           </Paso>
           <Paso n={4} titulo="Confirmar la entrega del dinero">
@@ -5503,7 +5503,7 @@ async function generarCuadrePDF(c, items, tecnicoNombre) {
   const ingresos = resumenIngresosCuadre(items)
   fila('Total a cobrar (neto, transp. incl.)', totalACobrar)
   if (totalComision > 0) fila('Comision veterinarias (informativo)', totalComision)
-  fila('Total recogido (cliente)', (Number(c.total_cobrado) || 0) - ingresos.total)
+  fila('Total recogido (cliente)', recogidoServiciosCuadre(c.total_cobrado, items))
   if (ingresos.n > 0) {
     fila(`(+) Ingresos adicionales: ${ingresos.n} (efectivo ${fmt(ingresos.efectivo)} · digital ${fmt(ingresos.digital)})`, ingresos.total)
   }

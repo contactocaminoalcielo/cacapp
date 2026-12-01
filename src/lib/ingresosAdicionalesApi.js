@@ -5,6 +5,7 @@
 // no tiene políticas de escritura para el navegador, así el valor de un
 // ingreso no se puede cambiar después — se anula y se registra otro.
 import { db } from '@/lib/supabase'
+import { prefijoSoporteIngreso } from '@/lib/ingresosAdicionales'
 
 const SEL_INGRESO = `
   id, tecnico_id, valor, metodo, tipo, concepto, pagador, referencia, soporte_path,
@@ -51,6 +52,9 @@ export async function registrarIngresoAdicional(f) {
     p_referencia:      f.referencia || null,
     p_idempotency_key: f.idempotencyKey || null,
     p_actor_id:        f.actorId || null,
+    // false la primera vez: si hay riesgo de doble conteo la RPC no guarda y
+    // devuelve { requiere_confirmacion, advertencia } para mostrarla antes.
+    p_confirmar_advertencia: !!f.confirmarAdvertencia,
   })
   if (error) throw error
   return data
@@ -139,7 +143,8 @@ export async function subirSoporteIngreso(tecnicoId, file) {
   if (/hei[cf]/.test(tipo)) throw new Error('Formato HEIC no soportado: usa JPG o PDF.')
   if (file.size > 25 * 1024 * 1024) throw new Error('El archivo supera 25 MB.')
   const ext  = tipo === 'application/pdf' ? 'pdf' : (tipo.split('/')[1] || 'jpg')
-  const path = `comprobantes/ingreso_${tecnicoId}/${Date.now()}_${crypto.randomUUID().slice(0, 8)}.${ext}`
+  // Exactamente la carpeta que exige la RPC (misma que la app del técnico).
+  const path = `${prefijoSoporteIngreso(tecnicoId)}${Date.now()}_${crypto.randomUUID().slice(0, 8)}.${ext}`
   const { error } = await db.storage.from('evidencias')
     .upload(path, file, { upsert: false, contentType: file.type || undefined })
   if (error) throw new Error('No se pudo subir el soporte: ' + error.message)
