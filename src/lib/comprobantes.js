@@ -1,4 +1,5 @@
 import { db } from '@/lib/supabase'
+import { compressImage } from '@/lib/imageUtils'
 
 // Comprobantes de pago de un servicio desde sus DOS fuentes (divergen): la
 // tabla `recibo_comprobantes` y el jsonb `recibos_tecnico.medios_pago[]
@@ -52,6 +53,44 @@ export async function subirComprobantePago(servicioId, file) {
     .upload(path, file, { upsert: false, contentType: file.type || undefined })
   if (error) throw new Error('No se pudo subir el comprobante: ' + error.message)
   return { bucket: 'evidencias', storage_path: path, mime_type: file.type || null }
+}
+
+// Comprobante de un PAGO DE COMISIÓN a una veterinaria (migr. 243). Mismo
+// bucket y mismos topes que `subirComprobantePago` (imagen o PDF, 8 MB), pero
+// la ruta cuelga de la vet y no de un servicio: una transferencia puede pagar
+// las comisiones de varios servicios a la vez. Las fotos se reducen antes de
+// subir (compressImage nunca decodifica a resolución completa: OOM en Android).
+export async function subirComprobanteComision(aliadoId, file) {
+  const tipoOriginal = (file?.type || '').toLowerCase()
+  if (!(tipoOriginal.startsWith('image/') || tipoOriginal === 'application/pdf'))
+    throw new Error('El comprobante debe ser una imagen o un PDF.')
+  const archivo = tipoOriginal.startsWith('image/') ? await compressImage(file, 1600, 0.85) : file
+  if (archivo.size > 8 * 1024 * 1024)
+    throw new Error('El comprobante supera 8 MB. Usa un archivo más liviano.')
+  const tipo = (archivo.type || tipoOriginal).toLowerCase()
+  const ext  = tipo === 'application/pdf' ? 'pdf' : (tipo.split('/')[1] || 'jpg')
+  const path = `pagos/comisiones/${aliadoId}/${crypto.randomUUID()}.${ext}`
+  const { error } = await db.storage.from('evidencias')
+    .upload(path, archivo, { upsert: false, contentType: tipo || undefined })
+  if (error) throw new Error('No se pudo subir el comprobante: ' + error.message)
+  return { bucket: 'evidencias', storage_path: path, mime_type: tipo || null }
+}
+
+// Abre en pestaña nueva un archivo del storage (firma corta, storage vigente).
+// La ventana se abre ANTES del await para que el navegador no la bloquee.
+export async function abrirArchivoStorage(bucket, path) {
+  if (!path) return false
+  const w = window.open('', '_blank')
+  try {
+    const { data } = await db.storage.from(bucket || 'evidencias').createSignedUrl(path, 600)
+    if (!data?.signedUrl) { if (w) w.close(); return false }
+    if (w) w.location = data.signedUrl
+    else window.open(data.signedUrl, '_blank', 'noopener')
+    return true
+  } catch {
+    if (w) w.close()
+    return false
+  }
 }
 
 export async function cargarComprobantesServicio(servicioId) {

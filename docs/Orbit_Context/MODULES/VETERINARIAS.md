@@ -81,6 +81,22 @@ la solicitud antes de «Crear servicio», Registro al elegir la vet y «¿Referi
 - No coincide a propósito con «Saldo pendiente por veterinaria» de Finanzas › Cartera, que suma todo el saldo de los
   servicios de canal ALIADO (incluye adicionales y lo que debe el propietario).
 
+## Pago de comisiones con comprobante (migr. 243, dic-2026)
+- Finanzas › Comisiones › **Registrar pago (N)** en cada vet (reemplaza a «Liquidar
+  pendientes», que marcaba todo pagado sin comprobante). Pide fecha, valor, método
+  (TRANSFERENCIA / NEQUI / DAVIPLATA — sin efectivo a propósito), responsable del pago
+  (`personal`), referencia opcional y **comprobante obligatorio** (bucket `evidencias`,
+  ruta `pagos/comisiones/<aliado>/<uuid>`).
+- Un pago cubre varias comisiones de la misma vet. **Regla del valor**: se reparte de la
+  más vieja a la más nueva; la última puede quedar PARCIAL; más que lo pendiente se rechaza;
+  lo guardado = lo repartido peso a peso (`src/lib/pagoComisionesCalculo.js`, igual en SQL).
+- Tablas `pagos_comision` (encabezado, anulable con motivo) y `pagos_comision_detalle`
+  (reparto). RPC `registrar_pago_comision` / `anular_pago_comision` (solo coordinación, una
+  transacción): suben/bajan `servicios.comision_pagada`, escriben/borran la fila del libro
+  `comisiones_aliados` (`via=PAGO_REGISTRADO`, `pago_comision_id`) y dejan NOTA en
+  `novedades_servicio`. Historial por vet al desplegarla (comprobante, quién, cuándo, anulados).
+
 ## Pendiente
-- Tabla `comisiones` por servicio con estado pagada/pendiente — no existe aún.
+- Estado pagada/pendiente por servicio: se deriva de `comision_aliado − comision_pagada`
+  (migr. 166); el pago con comprobante vive en `pagos_comision` (migr. 243).
 - Los beneficios entregados no tienen registro formal en DB.

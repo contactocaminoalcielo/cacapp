@@ -25,6 +25,9 @@ import { infoRecategorizacion } from '@/lib/recategorizacion'
 import RecibosServicio from '@/components/servicio/RecibosServicio'
 import { FiltroChecklist, valoresParaConsulta } from '@/components/ui/filtro-checklist'
 import ComprasCartera from '@/components/finanzas/ComprasCartera'
+import PagoComisionModal from '@/components/finanzas/PagoComisionModal'
+import HistorialPagosComision from '@/components/finanzas/HistorialPagosComision'
+import { etiquetaViaComision } from '@/lib/pagoComisionesCalculo'
 
 // Estado de revisión por mascota. NULL = sin revisar. Solo dos estados:
 //  · VERIFICADO          → saldado, no se debe nada; ese dinero cuenta en Finanzas.
@@ -229,7 +232,11 @@ export default function Finanzas() {
   const [pagoConceptoOtro, setPagoConceptoOtro] = useState('')
 
   // ── State comisiones ────────────────────────────────────────────────────────
-  const [liquidandoAliado,  setLiquidandoAliado]  = useState(null)  // null | aliado_id
+  // Pago de comisiones con comprobante (migr. 243). Reemplaza a «Liquidar
+  // pendientes», que marcaba todo pagado sin comprobante ni responsable.
+  const [pagoComisionGrupo, setPagoComisionGrupo] = useState(null)  // null | { aliado, servicios }
+  const [pagosComision,     setPagosComision]     = useState({})    // { aliado_id: [pago + detalle] }
+  const [personalPagos,     setPersonalPagos]     = useState({})    // { personal.id: { nombre, apellido } }
   const [expandedAliados,   setExpandedAliados]   = useState(new Set())
   // Buscador de veterinarias (REPORTE ORBIT 2026-11-25): por nombre, sin tildes
   // y en cualquier orden de palabras (lib/busqueda).
@@ -456,11 +463,39 @@ export default function Finanzas() {
       const porServicio = {}
       for (const p of pagos || []) (porServicio[p.servicio_id] ||= []).push(p)
       setComisionesPagos(porServicio)
+      void cargarPagosComision()
     } catch (err) {
       console.error('[Finanzas] Error cargando comisiones:', err)
       setComisionesServicios([])
     } finally {
       setComisionesLoading(false)
+    }
+  }
+
+  // Historial de pagos de comisión con comprobante (migr. 243), agrupado por
+  // vet. Best-effort y aparte: si la migración aún no está aplicada (la tabla
+  // no existe) la pestaña se ve igual que antes, sin el historial.
+  async function cargarPagosComision() {
+    try {
+      const cab = await dbTodo(() => db.from('pagos_comision')
+        .select('id, created_at, aliado_id, fecha_pago, valor_pagado, metodo, referencia, comprobante_bucket, comprobante_path, pagado_por, registrado_por, notas, anulado_en, anulado_por, anulado_motivo')
+        .order('fecha_pago', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false }))
+      const det = await dbIn('pagos_comision_detalle',
+        'pago_id, servicio_id, monto, pendiente_al_pagar', 'pago_id', (cab || []).map(p => p.id))
+      const detPorPago = {}
+      for (const d of det || []) (detPorPago[d.pago_id] ||= []).push(d)
+      const idsPersonal = [...new Set((cab || [])
+        .flatMap(p => [p.pagado_por, p.registrado_por, p.anulado_por]).filter(Boolean))]
+      const gente = await dbIn('personal', 'id, nombre, apellido', 'id', idsPersonal)
+      const porAliado = {}
+      for (const p of cab || []) (porAliado[p.aliado_id] ||= []).push({ ...p, detalle: detPorPago[p.id] || [] })
+      setPagosComision(porAliado)
+      setPersonalPagos(Object.fromEntries((gente || []).map(g => [g.id, g])))
+    } catch (err) {
+      console.warn('[Finanzas] Historial de pagos de comisión no disponible (¿falta la migración 243?):', err?.message || err)
+      setPagosComision({})
     }
   }
 
@@ -1823,69 +1858,22 @@ export default function Finanzas() {
     }
   }
 
-  // ── Liquidar comisiones de un aliado ────────────────────────────────────────
-  // ⚠️ Hasta la migración 166 esta función NO podía funcionar: insertaba UNA fila
-  // en `comisiones_aliados` sin `servicio_id`, que es NOT NULL — reventaba con
-  // 23502 DESPUÉS de haber marcado los servicios. La tabla tenía 0 filas.
-  // Ahora liquida servicio por servicio y NO toca `comision_descontada`: esa
-  // bandera significa "el valor_total guardado ya viene neto" y moverla cambiaría
-  // la plata del servicio (el cuadre le vuelve a sumar la comisión al total a
-  // cobrar). Lo que se paga se registra en `comision_pagada`.
-  async function liquidarAliado(aliadoId) {
+  // ── Pagar comisiones de un aliado (migr. 243) ───────────────────────────────
+  // Antes aquí vivía `liquidarAliado`: marcaba PAGADAS todas las pendientes de
+  // la vet de un golpe, sin comprobante, sin fecha real, sin método y sin saber
+  // quién pagó (REPORTE ORBIT 1-dic-2026). Ahora el pago se registra con su
+  // comprobante en `PagoComisionModal`, que llama a `registrar_pago_comision`
+  // (una transacción: pago + reparto + comision_pagada + libro + novedad).
+  function abrirPagoComision(aliadoId) {
     const grupo = comisionesPorAliado.find(g => g.aliado.id_aliado === aliadoId)
-    if (!grupo) return
-    const pendienteDe = s => Math.max(0, (s.comision_aliado || 0) - (Number(s.comision_pagada) || 0))
-    const pendientes = grupo.servicios.filter(s => !s.comision_descontada && pendienteDe(s) > 0)
-    if (!pendientes.length) {
-      await showAlert('No hay comisiones pendientes para este aliado.', { title: 'Aviso', variant: 'warning' })
-      return
-    }
-    const totalPendiente = pendientes.reduce((a, s) => a + pendienteDe(s), 0)
-    if (!await confirm(
-      `Se marcarán como PAGADAS ${pendientes.length} comisión(es) de ${grupo.aliado.nombre} por ${fmt(totalPendiente)}. `
-      + 'Hazlo solo si ya se le pagaron: dejarán de aparecer como pendientes, también para el técnico en la calle.',
-      { title: 'Liquidar comisiones', variant: 'warning', confirmLabel: 'Liquidar' })) return
+    if (grupo) setPagoComisionGrupo(grupo)
+  }
 
-    setLiquidandoAliado(aliadoId)
-    try {
-      const modalidad = grupo.aliado.modalidad_comision
-      const estadoComision =
-        modalidad === 'CREDITO_ACUMULADO'    ? 'ACUMULADA'  :
-        modalidad === 'FACTURACION_MENSUAL'  ? 'FACTURADA'  : 'PAGADA'
-
-      // 1. El libro: una fila POR SERVICIO (servicio_id es NOT NULL).
-      const { error: e2 } = await db
-        .from('comisiones_aliados')
-        .insert(pendientes.map(s => ({
-          aliado_id:         aliadoId,
-          servicio_id:       s.id,
-          valor_comision:    pendienteDe(s),
-          modalidad_pago:    modalidad,
-          estado:            estadoComision,
-          fecha_generacion:  today(),
-          fecha_liquidacion: today(),
-          via:               'LIQUIDACION',
-          pagado_por:        personalData?.id || null,
-          notas:             `Liquidada desde Finanzas › Comisiones (${pendientes.length} servicio${pendientes.length !== 1 ? 's' : ''}).`,
-        })))
-      if (e2) throw e2
-
-      // 2. Lo pagado queda en el servicio, que es de donde sale "pendiente".
-      for (const s of pendientes) {
-        const { error: e1 } = await db
-          .from('servicios')
-          .update({ comision_pagada: (Number(s.comision_pagada) || 0) + pendienteDe(s) })
-          .eq('id', s.id)
-        if (e1) throw e1
-      }
-
-      await Promise.all([cargar(), cargarComisiones(true)])
-    } catch (err) {
-      console.error('[Finanzas] Error liquidando aliado:', err)
-      await showAlert(parsearErrorDB(err), { title: 'Error al liquidar' })
-    } finally {
-      setLiquidandoAliado(null)
-    }
+  async function pagoComisionGuardado(res) {
+    setPagoComisionGrupo(null)
+    await Promise.all([cargar(), cargarComisiones(true)])
+    if (res?.repetido)
+      await showAlert('Ese pago ya estaba registrado (doble clic): no se guardó dos veces.', { title: 'Pago ya registrado', variant: 'warning' })
   }
 
   // ── Modal pago — abrir ──────────────────────────────────────────────────────
@@ -2488,7 +2476,7 @@ export default function Finanzas() {
                       const isExpanded = expandedAliados.has(aliado.id_aliado)
                       const pendienteDe = s => Math.max(0, (s.comision_aliado || 0) - (Number(s.comision_pagada) || 0))
                       const pendientes = svcAliado.filter(s => !s.comision_descontada && pendienteDe(s) > 0)
-                      const estaLiquidando = liquidandoAliado === aliado.id_aliado
+                      const pagosAliado = pagosComision[aliado.id_aliado] || []
 
                       return (
                         <div key={aliado.id_aliado} className="border rounded-2xl overflow-hidden" style={{ borderColor: 'rgba(30,80,40,0.1)' }}>
@@ -2513,24 +2501,29 @@ export default function Finanzas() {
                                   Descontado: <span className="font-semibold">{fmt(totalDescontado)}</span>
                                 </span>
                                 {totalPagado > 0 && (
-                                  <span className="text-[#4338CA]" title="Comisiones que ya se le pagaron aparte (cruzadas en un recibo o liquidadas aquí)">
+                                  <span className="text-[#4338CA]" title="Comisiones que ya se le pagaron aparte (cruzadas en un recibo, liquidadas o pagadas aquí con comprobante)">
                                     Pagado: <span className="font-semibold">{fmt(totalPagado)}</span>
                                   </span>
                                 )}
                                 <span className={totalPendiente > 0 ? 'text-[#d97706] font-bold' : 'text-gray-400'}>
                                   Pendiente: <span className="font-semibold">{fmt(totalPendiente)}</span>
                                 </span>
+                                {pagosAliado.length > 0 && (
+                                  <span className="text-gray-500" title="Pagos registrados con comprobante: ábrela para ver el historial">
+                                    🧾 {pagosAliado.filter(p => !p.anulado_en).length} pago{pagosAliado.filter(p => !p.anulado_en).length !== 1 ? 's' : ''} con comprobante
+                                  </span>
+                                )}
                               </div>
                             </div>
 
                             <div className="flex items-center gap-2 flex-shrink-0">
                               {pendientes.length > 0 && (
                                 <button
-                                  onClick={e => { e.stopPropagation(); liquidarAliado(aliado.id_aliado) }}
-                                  disabled={estaLiquidando}
+                                  onClick={e => { e.stopPropagation(); abrirPagoComision(aliado.id_aliado) }}
+                                  title="Registrar una transferencia o Nequi a la veterinaria, con su comprobante"
                                   className="px-3 py-1.5 bg-[#1A5CD8] hover:bg-[#1550C0] text-white text-[11px] font-semibold rounded-xl transition-colors disabled:opacity-60 whitespace-nowrap"
                                 >
-                                  {estaLiquidando ? 'Liquidando…' : `Liquidar pendientes (${pendientes.length})`}
+                                  {`Registrar pago (${pendientes.length})`}
                                 </button>
                               )}
                               <span className="text-gray-400">
@@ -2591,13 +2584,10 @@ export default function Finanzas() {
                                           <div className="mt-1 text-[10px] leading-snug text-[#4338CA] max-w-[260px]">
                                             {(comisionesPagos[s.id] || []).map(p => (
                                               <div key={p.id}>
-                                                ✓ {
-                                                  p.via === 'CRUCE_REGISTRO' ? 'Cruce al registrar:' :
-                                                  p.via === 'CRUCE_RECIBO'   ? 'Cruce en recibo:'   :
-                                                  p.via === 'LIQUIDACION'    ? 'Liquidado:'          :
-                                                  ''
-                                                } {fmt(p.valor_comision)} · {fmtFecha(p.fecha_liquidacion)}
-                                                {p.notas ? ` — ${p.notas}` : ''}
+                                                ✓ {etiquetaViaComision(p.via)} {fmt(p.valor_comision)} · {fmtFecha(p.fecha_liquidacion)}
+                                                {/* El pago con comprobante se lee en el historial de la
+                                                    vet (quién, cómo, comprobante): su nota aquí sería ruido. */}
+                                                {p.notas && p.via !== 'PAGO_REGISTRADO' ? ` — ${p.notas}` : ''}
                                               </div>
                                             ))}
                                             {(comisionesPagos[s.id] || []).length === 0 && (
@@ -2616,6 +2606,17 @@ export default function Finanzas() {
                                 </tbody>
                               </table>
                             </div>
+                          )}
+                          {/* Historial de pagos con comprobante (migr. 243): quién,
+                              cuándo, cuánto, cómo y el comprobante. */}
+                          {isExpanded && (
+                            <HistorialPagosComision
+                              pagos={pagosAliado}
+                              personalPorId={personalPagos}
+                              mascotaPorServicio={Object.fromEntries(svcAliado.map(s => [s.id, nombreMascota(s)]))}
+                              puedeAnular={puedeEditarCuadre}
+                              onAnulado={() => Promise.all([cargar(), cargarComisiones(true)])}
+                            />
                           )}
                         </div>
                       )
@@ -3919,6 +3920,16 @@ export default function Finanzas() {
             else await guardarRevision(obsItem, { observaciones: texto })
             setObsItem(null)
           }}
+        />
+      )}
+
+      {/* ── Modal pago de comisiones a una vet (migr. 243) ─────────────── */}
+      {pagoComisionGrupo && (
+        <PagoComisionModal
+          aliado={pagoComisionGrupo.aliado}
+          servicios={pagoComisionGrupo.servicios}
+          onClose={() => setPagoComisionGrupo(null)}
+          onGuardado={pagoComisionGuardado}
         />
       )}
 
