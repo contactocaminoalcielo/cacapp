@@ -35,6 +35,7 @@ import { enviarEncuesta } from './encuesta-entrega.js'
 import { enviarCondolencia } from './condolencias.js'
 import { enviarOferta } from './oferta-posterior.js'
 import { enviarAvisoTiempos } from './aviso-tiempos.js'
+import { enviarAvisoCapsula } from './aviso-capsula.js'
 import { enviarAutomatico } from './digitales.js'
 import { enviarReporte } from './grupales.js'
 import { explicarErrorWa } from './errores-wa.js'
@@ -297,6 +298,28 @@ const FUENTES = {
       LEFT JOIN public.planes pl  ON pl.id = s.plan_id
       LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id`,
 
+  // Cápsula de los Recuerdos entregada (migr. 245). EXCLUIDO (número del
+  // personal o de una vet, sin WhatsApp, cancelado) se pinta como CANCELADO:
+  // no hay nada que relanzar.
+  aviso_capsula: `
+    SELECT k.id, k.servicio_id,
+           COALESCE(k.fecha_envio, k.updated_at) AS fecha,
+           (CASE k.estado WHEN 'EXCLUIDO' THEN 'CANCELADO' ELSE k.estado END) AS estado,
+           COALESCE(k.error, k.motivo_exclusion) AS error, k.intentos::int AS intentos,
+           m.nombre AS mascota, ${PROPIETARIO} AS destinatario,
+           COALESCE(k.whatsapp_destino, c.whatsapp) AS destino,
+           k.mensaje_id AS wamid, NULL::text AS acuse_propio,
+           (CASE k.tipo_lugar WHEN 'CLINICA_ALIADA' THEN 'En veterinaria' || COALESCE(' · ' || a.nombre, '')
+                              WHEN 'DOMICILIO' THEN 'En domicilio'
+                              ELSE 'Lugar sin dato' END
+             || COALESCE(' · recibo del ' || to_char(k.fecha_entrega AT TIME ZONE 'America/Bogota', 'DD/MM HH24:MI'), '')) AS detalle,
+           jsonb_build_object('updated_at', k.updated_at) AS extra
+      FROM public.avisos_capsula k
+      JOIN public.servicios s     ON s.id = k.servicio_id
+      JOIN public.mascotas m      ON m.id_mascota = s.mascota_id
+      LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id
+      LEFT JOIN public.aliados a  ON a.id_aliado = s.aliado_origen_id`,
+
   // Una fila por INTENTO. `resuelto` = ese servicio ya tiene un envío bueno
   // (aunque este intento haya fallado), para no ofrecer relanzar lo ya entregado.
   digitales: `
@@ -461,6 +484,11 @@ const MOTIVOS = {
   sin_tecnico:    'El servicio ya no tiene técnico asignado.',
   ya_recogido:    'La recogida ya se hizo: el aviso de asignación ya no aplica.',
   tecnico_inactivo: 'El técnico asignado está inactivo en Personal.',
+  sin_meta:       'El transporte de WhatsApp no es META: una plantilla con imagen no sale por GHL.',
+  sin_imagen:     'Falta la foto de la cabecera: AVISO_CAPSULA.imagen_url o el archivo en Plantillas → Datos.',
+  sin_linea_familias: 'La línea de familias no está configurada (agente FAMILIAS sin línea).',
+  sin_entrega:    'El recibo ya no registra la entrega de la cápsula.',
+  excluido:       'No se envía: el número no es de la familia.',
 }
 
 /**
@@ -613,6 +641,19 @@ const RELANZAR = {
                       [f.id, f.estado === 'ENVIANDO' ? 'Envío interrumpido (quedó en ENVIANDO)' : 'Meta reportó fallo de entrega', f.estado])
     }
     return desdeMotivo(await enviarAvisoTiempos({ servicioId: f.servicio_id, personalId: personal.id }))
+  },
+
+  async aviso_capsula(f, personal) {
+    // Igual que el aviso de tiempos: ENVIANDO huérfano o ENVIADO que Meta no
+    // entregó → ERROR, y `enviarAvisoCapsula` lo retoma con el número vigente
+    // de la ficha (y vuelve a mirar que no sea del personal ni de una vet).
+    if (f.estado === 'ENVIANDO' || (f.estado === 'ENVIADO' && f.acuse === 'failed')) {
+      await destrabar(`UPDATE public.avisos_capsula
+                          SET estado = 'ERROR', error = COALESCE(error, $2), updated_at = now()
+                        WHERE id = $1 AND estado = $3`,
+                      [f.id, f.estado === 'ENVIANDO' ? 'Envío interrumpido (quedó en ENVIANDO)' : 'Meta reportó fallo de entrega', f.estado])
+    }
+    return desdeMotivo(await enviarAvisoCapsula({ servicioId: f.servicio_id, personalId: personal.id }))
   },
 
   async digitales(f, personal) {

@@ -58,6 +58,14 @@
 # UNIQUE(servicio_id) + la fila se reclama (ENVIANDO) antes de enviar.
 2-52/10 7-20 * * * root curl -s --max-time 300 -X POST -H "x-job-token: $(grep '^JOB_TOKEN=' /opt/orbit-backend/.env | cut -d= -f2-)" http://127.0.0.1:8787/jobs/aviso-tiempos >> /var/log/orbit-backend-cron.log 2>&1
 
+# Capsula de los Recuerdos entregada (migr. 245) — cada 10 minutos de dia, todos
+# los dias: cuando el tecnico guarda el recibo con "Entrega de recordatorios
+# basicos" y el plan trae la capsula, la familia recibe que contiene (con foto) y
+# donde quedo. Lo de la noche sale a las 7:00. Envia solo encendido, con
+# plantilla y con foto. Idempotente: UNIQUE(servicio_id) + reclama (ENVIANDO)
+# antes de enviar. Minuto 6 para no salir pegado al aviso de tiempos (minuto 2).
+6-56/10 7-20 * * * root curl -s --max-time 300 -X POST -H "x-job-token: $(grep '^JOB_TOKEN=' /opt/orbit-backend/.env | cut -d= -f2-)" http://127.0.0.1:8787/jobs/aviso-capsula >> /var/log/orbit-backend-cron.log 2>&1
+
 # Digitales — revisa cada 10 minutos, solo en horario diurno. El job aplica un
 # corte de activacion y nunca toma los servicios historicos anteriores a este.
 # Maximo 5 por corrida y bloqueo global para impedir dos ejecuciones simultaneas.

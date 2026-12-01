@@ -310,16 +310,22 @@ export async function enviarPlantillaGenerica({
   telefono, nombre = '', plantillaNombre, idioma = 'es_MX', category = 'UTILITY',
   mensaje, bodyParams = [], headerParams = [], buttonParams = [], fromNumberId = LINEA_WA_ID,
   personalId = null,
+  // Cabecera de imagen/documento POR ENVÍO ({ url } o { archivo, mime, … }).
+  // null = la que tenga asignada la plantilla en Plantillas → Datos (si lleva).
+  // La usa el aviso de la cápsula (migr. 245) con `AVISO_CAPSULA.imagen_url`.
+  cabecera = null,
 }) {
   if (transporteWhatsAppOperativo() === 'META') {
     return enviarPlantillaMetaDirecta({
       telefono, plantillaNombre, idioma, bodyParams, headerParams, buttonParams,
-      fromNumberId, personalId,
+      cabecera, fromNumberId, personalId,
     })
   }
   // 🪤 Por GHL el botón de enlace NO viaja (`buttons: []` abajo): una plantilla
   // con hueco en el botón saldría rechazada. Hoy prod va por META.
   if (buttonParams.length) throw new Error('Esta plantilla lleva un enlace con variable y por GHL no se puede enviar: usa el transporte META.')
+  // Tampoco una cabecera de imagen: fallar claro antes que mandarla sin la foto.
+  if (cabecera) throw new Error('Esta plantilla lleva una imagen de cabecera y por GHL no se puede enviar: usa el transporte META.')
 
   const GHL_TOKEN    = process.env.GHL_TOKEN
   const GHL_LOCATION = process.env.GHL_LOCATION_ID

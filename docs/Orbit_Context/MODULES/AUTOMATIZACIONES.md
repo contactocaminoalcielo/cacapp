@@ -13,6 +13,7 @@ contacto por contacto de cada uno con el acuse real de Meta y el botón de relan
 | `aviso_cliente` | hora a la familia por wa.me (lo manda una persona) | `recogidas.aviso_cliente_*` | — |
 | `plantas` | enlace para elegir planta al cumplirse el compostaje | `planta_elecciones` | `PLANTAS.activo` |
 | `aviso_tiempos` | tiempos del proceso (certificado, fotos, recordatorios) al ingresar al cuarto frío (migr. 214) | `avisos_tiempos_ingreso` | `AVISO_TIEMPOS.activo` |
+| `aviso_capsula` | qué contiene la Cápsula de los Recuerdos (con foto) y dónde quedó, al guardar el técnico el recibo con la entrega (migr. 245) | `avisos_capsula` | `AVISO_CAPSULA.activo` |
 | `mitad_compostaje` | «va con normalidad» + invitación a visitar | `avisos_mitad_compostaje` | `MITAD_COMPOSTAJE.activo` |
 | `digitales` | enlaces de las piezas digitales | `digitales_envios` | `DIGITALES.envio_automatico_activo` |
 | `grupales` | certificado del proceso grupal | `reportes_grupales_envios` | — |
@@ -33,6 +34,20 @@ el Memopet aparte con su `tiempo_produccion_dias` (15); compostaje individual «
 meses». `POST /jobs/aviso-tiempos?dry=1` devuelve el mensaje que recibiría cada familia sin
 escribir ni enviar, aunque el flujo esté apagado. Plantilla `tiempos_ingreso_cuarto_frio`
 (`scripts/crear-plantilla-aviso-tiempos.mjs crear|estado`).
+
+`aviso_capsula` (REPORTE ORBIT 2026-12-01) también usa `arranqueAlEncender`. La señal es el
+recibo del técnico **GUARDADO con «Entrega de recordatorios básicos»** (`datos_form.entrega_rec_basicos`)
+**y** la «Cápsula de recuerdos» del plan (origen PLAN/VIP) en ENTREGADO — la pone el trigger de la
+migr. 147 con esa casilla; el checklist de la recogida NO se guarda. Job `/jobs/aviso-capsula` cada
+10 min de 7:00 a 20:00 (minuto 6), recibos de las últimas `horas_max_atraso` (24). Sale por la línea
+de FAMILIAS (`lineaDePublico(pool, 'CLIENTE')`) con la plantilla `capsula_recuerdos_entregada`
+(UTILITY, cabecera de IMAGEN; `{{1}}` mascota, `{{2}}` la frase del lugar según `recogidas.tipo_lugar`:
+CLINICA_ALIADA → «pídela en <clínica>», DOMICILIO → «escríbenos», otro → la frase condicional). La
+foto: `AVISO_CAPSULA.imagen_url` (https pública) o el archivo asignado a la cabecera en Plantillas →
+Datos. Nunca a un número del personal activo ni de una veterinaria (últimos 10 dígitos): esos quedan
+EXCLUIDO. Reglas puras en `orbit-backend/src/aviso-capsula-reglas.js` (pruebas en
+`tests/aviso-capsula.test.mjs`); `POST /jobs/aviso-capsula?dry=1` muestra el texto de cada familia
+sin enviar. Plantilla: `scripts/crear-plantilla-aviso-capsula.mjs crear <foto>|estado`.
 
 Agregar un flujo = una fila en `FLUJOS` (conteos) y una en `FUENTES` (lista de contactos).
 

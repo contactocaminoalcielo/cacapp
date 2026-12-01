@@ -215,6 +215,17 @@ Ver [MODULES/AUTOMATIZACIONES.md](../MODULES/AUTOMATIZACIONES.md).
 - La misma migración corrige catálogo: `planes.dias_entrega_prometidos` de ECO_GRUPAL 20 → 8 y
   `recordatorios.tiempo_produccion_dias` de Memopet / Memopet Promocion 8 → 15
 
+### Aviso de la Cápsula de los Recuerdos — tabla `avisos_capsula` (migración 245)
+
+Ver [MODULES/AUTOMATIZACIONES.md](../MODULES/AUTOMATIZACIONES.md).
+
+- Una por servicio (`servicio_id` UNIQUE) · `estado` ∈ `ENVIANDO | ENVIADO | ERROR | EXCLUIDO` (CHECK)
+  · `recibo_id` → `recibos_tecnico(id)` (SET NULL) · `tipo_lugar` (copia de `recogidas.tipo_lugar`) · `fecha_entrega`
+  (`created_at` del recibo con la entrega) · `motivo_exclusion` · `mensaje` · `mensaje_id` (wamid) · `intentos` (reintenta un ERROR hasta 3)
+- RLS: `authenticated` solo lee (`auth_read`); escribe `orbit_backend` (GRANT SELECT/INSERT/UPDATE)
+- Config: `config_operativa` módulo `AVISO_CAPSULA` (6 claves: `activo`, `plantilla`, `arranque_desde`, `imagen_url`,
+  `horas_max_atraso`, `max_envios_por_corrida`)
+
 ### Elección de planta — tablas `plantas`, `planta_elecciones`, `planta_adicionales` (migraciones 149/150)
 
 Ver [MODULES/PLANTAS.md](../MODULES/PLANTAS.md).

@@ -177,6 +177,24 @@ export const FLUJOS = [
     },
   },
   {
+    clave: 'aviso_capsula',
+    nombre: 'Cápsula de los Recuerdos entregada',
+    descripcion: 'Cuando el técnico guarda el recibo con «Entrega de recordatorios básicos» y el plan trae la Cápsula de los Recuerdos, la familia recibe con una foto informativa qué contiene (soporte Lazos de Amor, mechón, huella impresa y amuleto Huella Corazón) y que se dejó el mismo día en el lugar de la recolección; si fue en una veterinaria, que la pida allí. Nunca sale a un número del personal ni de una veterinaria.',
+    quien: 'A la familia',
+    cron: 'Cada 10 min, 7:00 a 20:00',
+    interruptor: { modulo: 'AVISO_CAPSULA', clave: 'activo' },
+    // Al encender, `arranque_desde` = hoy: nada de las recogidas de antes.
+    arranqueAlEncender: true,
+    plantillaCfg: { modulo: 'AVISO_CAPSULA', clave: 'plantilla' },
+    sql: {
+      tabla: 'public.avisos_capsula',
+      fecha: 'fecha_envio',
+      ok: "estado = 'ENVIADO'",
+      error: "estado = 'ERROR'",
+      pendiente: "estado = 'ENVIANDO'",
+    },
+  },
+  {
     clave: 'mitad_compostaje',
     nombre: 'Mitad del compostaje + visita a la planta',
     descripcion: 'A la mitad del proceso de cada mascota: «va con normalidad» y la invitación a visitar el cubículo.',
