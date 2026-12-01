@@ -40,6 +40,8 @@ import BitacoraTecnico from '@/components/servicio/BitacoraTecnico'
 import PqrServicio, { metaTipoPqr } from '@/components/servicio/PqrServicio'
 import ResumenEntrega from '@/components/servicio/ResumenEntrega'
 import LineaTiempoServicio from '@/components/servicio/LineaTiempoServicio'
+import AlertaCarteraVet, { ChipCarteraVet } from '@/components/servicio/AlertaCarteraVet'
+import { cargarCarteraVets } from '@/lib/carteraVet'
 import ModalPreparaEntrega from '@/components/delivery/ModalPreparaEntrega'
 import { ModalReemplazarFoto, ModalHistorialFotos, ModalAgregarFoto } from '@/components/imagenes/FotosDelCliente'
 import { LocalidadSelect } from '@/components/ui/localidad-select'
@@ -575,6 +577,9 @@ export default function Kanban() {
 
   // ── Solicitudes de clientes ───────────────────────────────────────────────
   const [solicitudes,    setSolicitudes]    = useState([])
+  // Cartera pendiente de las vets que mandaron solicitudes (🟡/🔴 en la tarjeta),
+  // para verla ANTES de abrir y aceptar. Por id_aliado; ver carteraVetCalculo.js.
+  const [carteraSol,     setCarteraSol]     = useState({})
   // Veterinarias que se auto-registraron por el enlace de afiliación y esperan
   // aprobacion. Viven en `aliados`, NO en `solicitudes_servicio`: no son un
   // servicio y no se convierten en uno. Comparten columna porque es donde mira
@@ -825,6 +830,18 @@ export default function Kanban() {
       .select('*').eq('estado', 'PENDIENTE').order('created_at', { ascending: true })
     setSolicitudes(data || [])
   }
+
+  // La cartera se vuelve a leer solo cuando cambia el CONJUNTO de vets con
+  // solicitudes (la llave es el texto de sus ids), no en cada refresco realtime.
+  const vetsConSolicitud = [...new Set(solicitudes.map(s => s.aliado_id).filter(Boolean))].sort().join(',')
+  useEffect(() => {
+    let vivo = true
+    if (!vetsConSolicitud) { setCarteraSol({}); return }
+    cargarCarteraVets(vetsConSolicitud.split(','))
+      .then(r => { if (vivo) setCarteraSol(r) })
+      .catch(err => console.error('[Kanban] cartera de las vets con solicitud:', err))   // best-effort: el modal la vuelve a revisar
+    return () => { vivo = false }
+  }, [vetsConSolicitud])
 
   async function cargarAfiliaciones() {
     const { data } = await db.from('aliados')
@@ -3782,6 +3799,8 @@ export default function Kanban() {
                                       ⚡ Prioridad 24 h
                                     </span>
                                   )}
+                                  {/* La vet ya debe servicios: 🟡 uno · 🔴 dos o más. Visible antes de abrir. */}
+                                  {s.aliado_id && <ChipCarteraVet resumen={carteraSol[s.aliado_id]} />}
                                 </div>
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
@@ -4905,6 +4924,10 @@ export default function Kanban() {
                           <option key={a.id_aliado} value={a.id_aliado}>{a.nombre}{a.vip ? ' ⭐ VIP' : ''}</option>
                         ))}
                       </Select>
+                      {/* Cartera de esa vet antes de asignarle el servicio: informa, no bloquea. */}
+                      {asignaAliadoId && (
+                        <AlertaCarteraVet aliadoId={asignaAliadoId} nombre={aliadoPorId(asignaAliadoId)?.nombre || ''} accion="asignarle este servicio" />
+                      )}
                       {asignaAliadoId && (asignaCalculando
                         ? <p className="text-[11px] text-blue-600">Calculando comisión…</p>
                         : (
@@ -5708,6 +5731,11 @@ export default function Kanban() {
             </div>
           }>
           <div className="space-y-4">
+
+            {/* Cartera de la vet ANTES de aceptar (REPORTE ORBIT 1-dic): informa, no bloquea. */}
+            {selSolicitud?.aliado_id && (
+              <AlertaCarteraVet aliadoId={selSolicitud.aliado_id} nombre={convAliado?.nombre || ''} accion="aceptar esta solicitud" />
+            )}
 
             {/* ── Propietario ── */}
             <section className="rounded-xl p-4 space-y-3" style={{ background: '#F8F9FA', border: '1px solid #E5E7EB' }}>

@@ -57,6 +57,24 @@ Los recordatorios adicionales no llevan comisión del aliado.
   `comision_descontada=false` (el cobro ya fue completo; se cuadra aparte). El trigger
   `fn_gestionar_comision_recogida` no re-dispara en este caso — el cálculo lo hace el frontend.
 
+## Cartera pendiente antes de aceptar (2026-12-01)
+Antes de aceptar o registrar un servicio de una vet, Orbit muestra su cartera: 🟡 un servicio
+pendiente de pago, 🔴 dos o más, con cantidad, saldo y la lista (abre la ficha). **Informa, no
+bloquea.** Aparece en: la tarjeta de la solicitud (columna Solicitudes del Kanban), la revisión de
+la solicitud antes de «Crear servicio», Registro al elegir la vet y «¿Referido por una veterinaria?».
+- Cálculo puro en `src/lib/carteraVetCalculo.js` (pruebas `tests/cartera-vet.test.mjs`), cargador
+  `src/lib/carteraVet.js`, aviso `src/components/servicio/AlertaCarteraVet.jsx`. Sin migración.
+- Cuenta un servicio si: es de la vet, no CANCELADO ni CORTESÍA, desde `FECHA_CORTE`; el plan lo
+  paga la vet (`veterinariaPagaPlan`: último recibo VETERINARIA, o sin recibo comisión descontada /
+  crédito acumulado; FACTURACIÓN MENSUAL siempre); ya se recogió (hay recibo o salió de
+  INGRESADO/EN_RECOGIDA); y su `saldoPlan` ≥ $1.000.
+- El saldo es SOLO del servicio (plan + recategorizaciones): `saldoPlan` del reparto por concepto
+  (`pagoAdicionalesCalculo`). Recordatorios/adicionales NO entran. Se deriva de
+  `valor_total − valor_pagado`, no de `estado_pago`.
+- Facturación mensual: lo del mes en curso se muestra aparte («por facturar») y no sube el nivel.
+- No coincide a propósito con «Saldo pendiente por veterinaria» de Finanzas › Cartera, que suma todo el saldo de los
+  servicios de canal ALIADO (incluye adicionales y lo que debe el propietario).
+
 ## Pendiente
 - Tabla `comisiones` por servicio con estado pagada/pendiente — no existe aún.
 - Los beneficios entregados no tienen registro formal en DB.

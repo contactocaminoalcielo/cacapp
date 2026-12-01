@@ -8,6 +8,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { AnimatePresence } from 'framer-motion'
 import Topbar from '@/components/layout/Topbar'
 import CargaIA from '@/components/CargaIA'
+import AlertaCarteraVet from '@/components/servicio/AlertaCarteraVet'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -1632,6 +1633,13 @@ export default function Registro() {
               </div>
               {!aliadoSeleccionado && (
                 <p className="text-[10px] text-gray-400 mt-1">Si el servicio viene de una veterinaria aliada, selecciónala aquí para aplicar comisión y recordatorios VIP.</p>
+              )}
+
+              {/* Cartera de la vet ANTES de registrarle otro servicio (REPORTE ORBIT 1-dic):
+                  🟡 uno pendiente · 🔴 dos o más. Informa, no bloquea. */}
+              {aliadoSeleccionado?.id_aliado && (
+                <AlertaCarteraVet aliadoId={aliadoSeleccionado.id_aliado} nombre={aliadoSeleccionado.nombre || ''}
+                  accion="registrar este servicio" className="mt-2" />
               )}
 
               {/* Panel de cruce de comisiones — solo cuando hay comisiones pendientes */}
