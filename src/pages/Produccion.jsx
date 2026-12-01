@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, createContext, useContext } from 'react'
+import { useState, useEffect, useRef, useMemo, createContext, useContext } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useConfirm } from '@/contexts/ConfirmContext'
 import { useAuth } from '@/contexts/AuthContext'
@@ -1389,7 +1389,7 @@ export default function Produccion() {
 
   // Foto del cofre cenizario por servicio (sale de la misma lista del filtro
   // de restos; sin ella, simplemente no se pinta). REPORTE ORBIT 2026-12-01.
-  const fotosCofre = mapaFotosCofre(restos)
+  const fotosCofre = useMemo(() => mapaFotosCofre(restos), [restos])
 
   // Filtro de restos cálcicos: qué servicios entran y cuáles tienen tarjeta.
   // `restos`: null = cargando, false = falló, arreglo = cargado. Solo se filtra

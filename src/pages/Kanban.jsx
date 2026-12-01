@@ -1833,7 +1833,9 @@ export default function Kanban() {
         .order('fecha_inicio_proceso', { ascending: false }),
     ])
 
-    setDetalle({ ...svcFull, recogida: rec, cuartoFrio: cf, contactos: cts || [], tenjoItems: tenjoItems || [] })
+    // `servicio_id` sellado aquí: svcFull no trae su id, y las lecturas tardías
+    // (la planta, abajo) lo necesitan para no pintarse en otro servicio.
+    setDetalle({ ...svcFull, servicio_id: s.servicio_id, recogida: rec, cuartoFrio: cf, contactos: cts || [], tenjoItems: tenjoItems || [] })
 
     // Compets: especie y restos cálcicos elegidos en el portal de fotos
     // (migración 176). Aparte y sin bloquear: si la consulta falla, el detalle
@@ -1843,7 +1845,11 @@ export default function Kanban() {
       db.from('planta_elecciones')
         .select('servicio_id, estado, planta_nombre, restos_calcicos, restos_calcicos_valor, restos_cancelado_en, restos_cancelado_motivo, restos_foto_url, restos_foto_en')
         .eq('servicio_id', s.servicio_id).maybeSingle()
-        .then(({ data }) => { if (data) setDetalle(d => d ? { ...d, planta: data } : d) })
+        // Solo si el detalle abierto sigue siendo ESTE servicio: si se cambió de
+        // tarjeta antes de que respondiera, la respuesta tardía no pisa la planta del otro.
+        .then(({ data }) => {
+          if (data) setDetalle(d => d && String(d.servicio_id) === String(data.servicio_id) ? { ...d, planta: data } : d)
+        })
         .catch(() => {})
     }
     setRecordatorios(recs || [])

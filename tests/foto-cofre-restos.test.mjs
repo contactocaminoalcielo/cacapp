@@ -21,6 +21,10 @@ test('fotoCofreVigente: solo con restos contratados y foto', () => {
   // Se retractó (migr. 208): la foto queda como historia, no se muestra
   assert.equal(fotoCofreVigente({ restos_calcicos: false, restos_foto_url: URL_FOTO, restos_cancelado_en: '2026-11-13T10:00:00Z' }), null)
   assert.equal(fotoCofreVigente({ restos_calcicos: true, restos_foto_url: URL_FOTO, restos_cancelado_en: '2026-11-13T10:00:00Z' }), null)
+  // Elección cancelada entera: el endpoint de Producción la excluye; el Tablero igual
+  assert.equal(fotoCofreVigente({ restos_calcicos: true, restos_foto_url: URL_FOTO, estado: 'CANCELADA' }), null)
+  assert.equal(fotoCofreVigente({ restos_calcicos: true, restos_foto_url: URL_FOTO, estado: 'ELEGIDA' }), URL_FOTO)
+  assert.equal(fotoCofreVigente({ restos_calcicos: true, restos_foto_url: URL_FOTO, estado: 'RESERVADA' }), URL_FOTO)
   // Sin fila (Compets que no pidió nada) o detalle aún cargando
   assert.equal(fotoCofreVigente(null), null)
   assert.equal(fotoCofreVigente(undefined), null)

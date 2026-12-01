@@ -37,6 +37,12 @@ export default function CenizariosRestos({ recargarCada = 0 }) {
     setGuardando(f.id)
     try {
       await orbitApi(`/produccion/restos-calcicos/${f.id}/listo`, { method: 'POST', body: { listo } })
+      // Era el último por hacer: con todo listo la franja se pliega sola
+      // (`desplegado` pasa a depender de verListos). Se deja abierta mostrando
+      // los listos para que no se cierre de golpe en la cara de quien marcó.
+      if (listo && (filas || []).filter(x => !x.restos_cenizario_listo_en && x.id !== f.id).length === 0) {
+        setVerListos(true)
+      }
       await cargar()
     } catch (e) {
       await showAlert(e.message, { title: 'No se pudo guardar' })

@@ -26,6 +26,10 @@ export const NOMBRE_ARCHIVO_COFRE = 'Cofre cenizario restos calcicos'
 export function fotoCofreVigente(eleccion) {
   if (!eleccion || eleccion.restos_calcicos !== true) return null
   if (eleccion.restos_cancelado_en) return null
+  // La elección entera cancelada: misma regla que el endpoint de Producción
+  // (`cenizariosRestos()`: pe.estado <> 'CANCELADA'), para que el Tablero y
+  // Producción nunca discrepen.
+  if (eleccion.estado === 'CANCELADA') return null
   const url = typeof eleccion.restos_foto_url === 'string' ? eleccion.restos_foto_url.trim() : ''
   return url || null
 }

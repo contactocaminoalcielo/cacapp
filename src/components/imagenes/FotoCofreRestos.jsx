@@ -47,6 +47,7 @@ export default function FotoCofreRestos({ url, mascota, en = null, compacta = fa
         ⚱️ {ETIQUETA_FOTO_COFRE}
       </span>
       <button type="button" onClick={descargar} disabled={bajando} title="Descargar la foto del cofre"
+        aria-label={`Descargar la ${ETIQUETA_FOTO_COFRE.toLowerCase()}`}
         className="shrink-0 w-7 h-7 rounded-full grid place-items-center bg-white border disabled:opacity-50"
         style={{ borderColor: AMBAR.border, color: AMBAR.text }}>
         <Download size={12} />
