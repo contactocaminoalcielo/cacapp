@@ -220,9 +220,10 @@ Ver [MODULES/AUTOMATIZACIONES.md](../MODULES/AUTOMATIZACIONES.md).
 Ver [MODULES/AUTOMATIZACIONES.md](../MODULES/AUTOMATIZACIONES.md).
 
 - Una por servicio (`servicio_id` UNIQUE) · `estado` ∈ `ENVIANDO | ENVIADO | ERROR | EXCLUIDO` (CHECK)
-  · `recibo_id` → `recibos_tecnico(id)` (SET NULL) · `tipo_lugar` (copia de `recogidas.tipo_lugar`) · `fecha_entrega`
-  (`created_at` del recibo con la entrega) · `motivo_exclusion` · `mensaje` · `mensaje_id` (wamid) · `intentos` (reintenta un ERROR hasta 3)
-- RLS: `authenticated` solo lee (`auth_read`); escribe `orbit_backend` (GRANT SELECT/INSERT/UPDATE)
+  · `recibo_id` → `recibos_tecnico(id)` (SET NULL) · `tipo_lugar` y `clinica` (reglas de `localidad_servicio`, migr. 177)
+  · `fecha_entrega` (`created_at` del PRIMER recibo GUARDADO del servicio: el ancla de la ventana) · `motivo_exclusion`
+  · `mensaje` · `mensaje_id` (wamid) · `intentos` (reintenta un ERROR hasta 3)
+- RLS: `authenticated` solo lee (`auth_read`); `anon` sin nada (REVOKE explícito); escribe `orbit_backend` (GRANT SELECT/INSERT/UPDATE)
 - Config: `config_operativa` módulo `AVISO_CAPSULA` (6 claves: `activo`, `plantilla`, `arranque_desde`, `imagen_url`,
   `horas_max_atraso`, `max_envios_por_corrida`)
 

@@ -11,13 +11,16 @@ contiene (Soporte Lazos de Amor, mechón, huella impresa, amuleto Huella Corazó
 mismo día en el lugar de la recolección. Si la recogida fue **en una veterinaria**, le dice que si
 aún no la tiene la pida en **esa** veterinaria (por nombre).
 
-- Job `POST /jobs/aviso-capsula` cada 10 min, 7:00–20:00, todos los días (minuto 6, para no salir
-  pegado al aviso de tiempos del minuto 2). Lo guardado de noche sale a las 7:00.
+- Job `POST /jobs/aviso-capsula` cada 10 min, **8:00–20:00**, todos los días (minuto 6, para no
+  salir pegado al aviso de tiempos del minuto 2). Son familias en duelo: nada antes de las 8. Lo
+  guardado de noche sale a las 8:00. El job también revisa la hora (una llamada a mano a las 6 no envía).
 - **Una sola vez por servicio**: tabla `avisos_capsula` con `servicio_id` UNIQUE, la fila se
   reclama (ENVIANDO) **antes** de ir a Meta. Un ERROR se reintenta hasta 3 veces; un ENVIANDO
-  huérfano NO se reintenta solo (se relanza a mano).
+  huérfano NO se reintenta solo (se relanza a mano). Si Meta aceptó y falla el UPDATE a ENVIADO,
+  la fila **se queda en ENVIANDO** (su propio `try`): nunca pasa a ERROR, que se reintentaría.
 - Tarjeta nueva en **/automatizaciones** «Cápsula de los Recuerdos entregada»: interruptor,
-  contadores, «Ver contactos» con acuse de Meta y «Relanzar» (no relanza lo que ya llegó).
+  contadores, «Ver contactos» con acuse de Meta y «Relanzar» (no relanza lo que ya llegó, **ni con el
+  flujo apagado, ni si la recogida ya está fuera de la ventana**: responde el motivo).
 - `POST /jobs/aviso-capsula?dry=1` → lista los servicios que recibirían el aviso **con el texto
   exacto** y si quedarían excluidos, sin escribir ni enviar (corre aunque esté apagado).
 
@@ -26,10 +29,19 @@ El checklist de la recogida en TecnicoApp **no se guarda** (memory `alerta_pendi
 Lo único que persiste es la casilla del **recibo** `recibos_tecnico.datos_form.entrega_rec_basicos`,
 y el trigger de la **migr. 147** (`trg_recibo_entrega_basicos`) pasa con ella la «Cápsula de
 recuerdos» del plan a ENTREGADO. El aviso exige **las dos**:
-1. un recibo `estado='GUARDADO'` con `datos_form->>'entrega_rec_basicos' = 'true'`, guardado en
-   las últimas 24 h (`horas_max_atraso`) y desde `arranque_desde`;
+1. un recibo `estado='GUARDADO'` con `datos_form->>'entrega_rec_basicos' = 'true'`;
 2. un ítem de `servicio_recordatorios` con origen **PLAN/VIP**, `estado='ENTREGADO'`, cuyo
    recordatorio se llama «…cápsula…» (sin tildes). Un adicional comprado aparte no cuenta.
+
+**La ventana (24 h, `horas_max_atraso`) y `arranque_desde` se anclan a la recogida, no al recibo
+con la casilla.** Cada guardado del recibo inserta una fila NUEVA en `recibos_tecnico` (migr. 224) y
+ReciboForm copia `entrega_rec_basicos`; si la ventana contara desde ese recibo, una recogida del
+20-nov con el recibo regenerado el 5-dic diría «se dejó el mismo día» dos semanas tarde. Por eso
+el servicio entra solo si **su PRIMER recibo GUARDADO (tenga o no la casilla)** es de las últimas
+24 h y desde `arranque_desde`, **y** `recogidas.fecha_realizada` (si está) no es anterior al día en
+que empieza la ventana. Si el primer recibo es más viejo, el servicio NO entra aunque un recibo
+posterior traiga la casilla. Regla pura `dentroDeVentana` con pruebas (regenerado tarde; primero
+sin casilla y luego con ella; recogida vieja con primer recibo tardío; anterior al encendido).
 
 Así un eco-grupal, desamparado o un plan sin cápsula **nunca** recibe este mensaje, y lo que
 la familia lee es lo mismo que Orbit registró. Al enviar se vuelve a mirar todo (si alguien
@@ -71,10 +83,13 @@ Agradecemos profundamente tu confianza. 🕊️🤍
 
 - **Variables y ejemplos** (Meta pide ejemplos; el script manda el de la veterinaria):
   - `{{1}}` = nombre de la mascota (MAYÚSCULAS → «Luna»). Ejemplo: `Luna`
-  - `{{2}}` = la frase según dónde fue la recogida (`recogidas.tipo_lugar`), siempre en una línea:
+  - `{{2}}` = la frase según dónde fue la recogida, siempre en una línea. Lugar y clínica con las
+    MISMAS reglas de `localidad_servicio` (migr. 177): `COALESCE(NULLIF(r.tipo_lugar,''),
+    s.punto_recogida, 'DOMICILIO')` y la clínica `COALESCE(r.aliado_id, s.aliado_origen_id)` — se
+    nombra la clínica donde de verdad se recogió, no solo la que refirió:
     - **Veterinaria** (`CLINICA_ALIADA`): `Como la recolección se realizó en Veterinaria Patitas, si aún no has recibido su cápsula te invitamos a comunicarte o acercarte a ese establecimiento para solicitarla.`
     - **Domicilio**: `Si tienes alguna inquietud sobre su cápsula, puedes escribirnos por este medio.`
-    - **Otro / sin dato**: `Si la recogida de tu mascotica se realizó en una veterinaria y aún no has recibido su cápsula, te invitamos a comunicarte o acercarte a ese establecimiento para solicitarla.`
+    - **Otro** (`OTRO`): `Si la recogida de tu mascotica se realizó en una veterinaria y aún no has recibido su cápsula, te invitamos a comunicarte o acercarte a ese establecimiento para solicitarla.`
 - Adaptaciones al texto del equipo, por reglas de Meta: el cuerpo no empieza ni termina en
   variable; el «si fue en veterinaria» pasó a `{{2}}` para que **una sola plantilla** sirva para
   veterinaria y domicilio (una aprobación en vez de dos); los elementos van en líneas del cuerpo
@@ -114,30 +129,55 @@ Sin ninguna de las dos el job **no toca ninguna fila** y escribe «SIN IMAGEN» 
 
 ## Qué queda APAGADO y cómo encenderlo
 `AVISO_CAPSULA.activo = false` y `plantilla = null`. Orden para encender:
+0. **Confirmar el contenido de la cápsula (solo lectura, ANTES de aprobar el texto).** El mensaje
+   dice que la cápsula trae Soporte Lazos de Amor, mechón, huella y amuleto Huella Corazón, pero el
+   trigger de la 147 trata esos ítems como SEPARADOS de «Cápsula de recuerdos» (lista
+   `'huella y mechon', 'capsula de recuerdos', 'evidencias de conservacion', 'soporte lazos de amor',
+   'huella corazon'`). Ver qué planes con cápsula incluyen además cada uno:
+   ```sql
+   SELECT p.codigo, p.nombre,
+          bool_or(x.n LIKE '%capsula%')          AS capsula,
+          bool_or(x.n = 'soporte lazos de amor') AS soporte_lazos,
+          bool_or(x.n = 'huella y mechon')       AS huella_y_mechon,
+          bool_or(x.n = 'huella corazon')        AS huella_corazon,
+          string_agg(r.nombre, ' · ' ORDER BY r.nombre) AS todos_los_items
+     FROM public.plan_recordatorios pr
+     JOIN public.planes p       ON p.id = pr.plan_id
+     JOIN public.recordatorios r ON r.id = pr.recordatorio_id
+     CROSS JOIN LATERAL (SELECT lower(translate(btrim(r.nombre), 'áéíóúÁÉÍÓÚ', 'aeiouAEIOU')) AS n) x
+    GROUP BY p.codigo, p.nombre
+   HAVING bool_or(x.n LIKE '%capsula%')
+    ORDER BY p.codigo;
+   ```
+   Si algún plan con cápsula NO trae soporte/huella-mechón/huella corazón como ítems aparte, o los
+   trae pero no van dentro de la cápsula, hay que ajustar el texto (`CUERPO_PLANTILLA`) **antes** de
+   crear la plantilla en Meta (cambiarla después obliga a otra aprobación).
 1. Plantilla aprobada + `… estado` (siembra `plantilla`).
 2. Foto lista (opción 1 o 2).
 3. Revisar el ensayo: `curl -s -X POST -H "x-job-token: …" "http://127.0.0.1:8787/jobs/aviso-capsula?dry=1"`
    → `plantilla`, `imagen_lista: true`, y el texto de cada familia en `muestra`.
 4. Encender en **/automatizaciones** → «Cápsula de los Recuerdos entregada». Al encender,
-   `arranque_desde` = hoy: no sale nada de recibos anteriores.
+   `arranque_desde` = hoy: no sale nada de recogidas (ni primeros recibos) anteriores.
 
 ## Archivos
 - `migrations/245_aviso_capsula_recuerdos.sql` — tabla `avisos_capsula` (RLS: authenticated
-  solo lee; GRANT SELECT/INSERT/UPDATE a `orbit_backend`) + 6 claves `AVISO_CAPSULA` en
+  solo lee; `REVOKE ALL … FROM anon` explícito; GRANT SELECT/INSERT/UPDATE a `orbit_backend`) + 6 claves `AVISO_CAPSULA` en
   `config_operativa` (`activo=false`, `plantilla=null`, `arranque_desde=null`, `imagen_url=null`,
   `horas_max_atraso=24`, `max_envios_por_corrida=20`). No toca datos existentes. Verificación y
   reversa al final del archivo (incluye un SELECT de volumen de los últimos 14 días).
 - `orbit-backend/src/aviso-capsula-reglas.js` (nuevo, puro) — cuerpo, variables, frase del lugar,
-  a quién sí/no, config acotada.
-- `orbit-backend/src/aviso-capsula.js` (nuevo) — candidatos, envío con candado, job y dry-run.
+  a quién sí/no, config acotada, ventana anclada a la recogida (`dentroDeVentana`) y horario (`enHorario`).
+- `orbit-backend/src/aviso-capsula.js` (nuevo) — candidatos, envío con candado, job y dry-run;
+  plantilla/línea/foto se revisan UNA vez por corrida; `revisarRelanzamiento` para el relanzar.
+- `orbit-backend/src/errores-wa.js` — una entrada para que «fuera de la ventana» se lea claro al relanzar.
 - `orbit-backend/src/whatsapp.js` — `enviarPlantillaGenerica` acepta `cabecera` opcional (por GHL
   lanza). Con `null` (todos los llamadores de hoy) se comporta igual que antes.
 - `orbit-backend/src/automatizaciones.js` — flujo `aviso_capsula` en `FLUJOS` (con `arranqueAlEncender`).
 - `orbit-backend/src/automatizaciones-envios.js` — `FUENTES`, `RELANZAR` y motivos nuevos.
 - `orbit-backend/src/index.js` — ruta `POST /jobs/aviso-capsula`.
-- `orbit-backend/deploy/crontab.txt` — línea `6-56/10 7-20 * * *`.
+- `orbit-backend/deploy/crontab.txt` — línea `6-56/10 8-20 * * *`.
 - `orbit-backend/scripts/crear-plantilla-aviso-capsula.mjs` (nuevo) — `crear <foto>` / `estado`.
-- `tests/aviso-capsula.test.mjs` (nuevo, 15 pruebas).
+- `tests/aviso-capsula.test.mjs` (nuevo, 22 pruebas).
 - Docs: `docs/Orbit_Context/MODULES/AUTOMATIZACIONES.md`, `docs/Orbit_Context/TECHNICAL/DATA_MODEL.md`.
 - Frontend: **sin cambios** — la tarjeta de /automatizaciones es por datos (sale sola del backend).
 
@@ -150,7 +190,7 @@ Sin ninguna de las dos el job **no toca ninguna fila** y escribe «SIN IMAGEN» 
 2. **Backend por scp + build** — SOLO estos archivos (la rama noche puede no tener lo último del VPS;
    comparar md5 antes):
    `src/aviso-capsula.js`, `src/aviso-capsula-reglas.js`, `src/whatsapp.js`, `src/automatizaciones.js`,
-   `src/automatizaciones-envios.js`, `src/index.js`, `scripts/crear-plantilla-aviso-capsula.mjs`
+   `src/automatizaciones-envios.js`, `src/index.js`, `src/errores-wa.js`, `scripts/crear-plantilla-aviso-capsula.mjs`
    → `/opt/orbit-backend/…`, luego `docker compose build orbit-backend && docker compose up -d orbit-backend`.
    ⚠️ Antes del `up -d` mirar que Digitales no tenga renders `GENERANDO` (la cola vive en memoria).
    ⚠️ `whatsapp.js`, `index.js` y `automatizaciones*.js` los tocan también otras ramas: si otra
@@ -165,15 +205,19 @@ Sin ninguna de las dos el job **no toca ninguna fila** y escribe «SIN IMAGEN» 
 - **La casilla dice «recordatorios básicos», no «cápsula»**: se asume que en un plan con cápsula
   marcarla = entregó la cápsula (es lo que ya hace el trigger 147). Si el técnico la marca sin
   haberla dejado, la familia recibe el aviso igual. Es la misma fuente que el Kanban.
-- **Recibo editado después**: la ventana cuenta desde el `created_at` del recibo. Si se guardó sin la
-  casilla y se marcó días después, no sale (preferimos perder un aviso a decir «el mismo día» tarde).
+- **Recibo regenerado o casilla marcada después**: la ventana cuenta desde el PRIMER recibo GUARDADO
+  del servicio y la fecha real de la recogida, no desde el recibo con la casilla. Un recibo regenerado
+  días después, o uno nuevo que trae la casilla que el primero no traía, NO dispara el aviso si el
+  primero ya está fuera de las 24 h (preferimos perder un aviso a decir «el mismo día» tarde).
 - **Categoría**: si Meta la reclasifica a MARKETING, cuesta más; el script lo avisa.
-- **Clínica**: se nombra la del servicio (`aliado_origen_id`); si la recogida fue en clínica sin
-  aliado asociado dice «en una veterinaria».
+- **Clínica**: se nombra la de la recogida (`COALESCE(recogidas.aliado_id, servicios.aliado_origen_id)`,
+  mismas reglas que `localidad_servicio`); si no hay ninguna dice «en una veterinaria».
+- **Contenido de la cápsula**: ver el paso 0 de «cómo encenderlo» — el texto nombra ítems que el
+  catálogo trata aparte; confirmarlo antes de crear la plantilla.
 - **Prueba en prod con una familia real es inevitable** (no hay sandbox de la línea): por eso el dry-run.
 
 ## Cómo probarlo mañana
-1. `node --test tests/aviso-capsula.test.mjs` → 15/15.
+1. `node --test tests/aviso-capsula.test.mjs` → 22/22.
 2. Tras migración + backend: `/automatizaciones` muestra la tarjeta APAGADA con 0 envíos.
 3. `POST /jobs/aviso-capsula?dry=1` → revisar `muestra` contra recibos reales del día (en la
    veterinaria debe nombrar la clínica; en domicilio, «escribirnos»).
@@ -181,9 +225,11 @@ Sin ninguna de las dos el job **no toca ninguna fila** y escribe «SIN IMAGEN» 
    contactos» (debe pasar a «Le llegó») y la conversación en la bandeja de familias.
 
 ## Verificación hecha esta noche
-- `node --test tests/aviso-capsula.test.mjs` → 15/15 ✔. `node --test tests/*.test.mjs` → 138/141;
+- `node --test tests/aviso-capsula.test.mjs` → 22/22 ✔. `node --test tests/*.test.mjs` → 145/148;
   las 3 que fallan son `pool-ia.test.mjs` (necesitan `--experimental-vm-modules`; con la bandera
   pasan 3/3), fallan igual en `origin/main`.
-- `node --check` de los 7 archivos de backend tocados ✔; los módulos importan y `INTERRUPTORES`
+- `node --check` de los 8 archivos de backend tocados ✔; los módulos importan y `INTERRUPTORES`
   incluye `aviso_capsula`.
+- Las consultas SQL nuevas (ventana anclada, lugar/clínica de la 177) NO se ejecutaron contra
+  ninguna base (prohibido esta noche): correr primero el `?dry=1` tras desplegar.
 - `vite build` ✔.

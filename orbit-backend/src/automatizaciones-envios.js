@@ -35,7 +35,7 @@ import { enviarEncuesta } from './encuesta-entrega.js'
 import { enviarCondolencia } from './condolencias.js'
 import { enviarOferta } from './oferta-posterior.js'
 import { enviarAvisoTiempos } from './aviso-tiempos.js'
-import { enviarAvisoCapsula } from './aviso-capsula.js'
+import { enviarAvisoCapsula, revisarRelanzamiento } from './aviso-capsula.js'
 import { enviarAutomatico } from './digitales.js'
 import { enviarReporte } from './grupales.js'
 import { explicarErrorWa } from './errores-wa.js'
@@ -309,16 +309,16 @@ const FUENTES = {
            m.nombre AS mascota, ${PROPIETARIO} AS destinatario,
            COALESCE(k.whatsapp_destino, c.whatsapp) AS destino,
            k.mensaje_id AS wamid, NULL::text AS acuse_propio,
-           (CASE k.tipo_lugar WHEN 'CLINICA_ALIADA' THEN 'En veterinaria' || COALESCE(' · ' || a.nombre, '')
+           -- La clínica que se nombró al enviar (la de la recogida, migr. 177), guardada en la fila.
+           (CASE k.tipo_lugar WHEN 'CLINICA_ALIADA' THEN 'En veterinaria' || COALESCE(' · ' || k.clinica, '')
                               WHEN 'DOMICILIO' THEN 'En domicilio'
-                              ELSE 'Lugar sin dato' END
-             || COALESCE(' · recibo del ' || to_char(k.fecha_entrega AT TIME ZONE 'America/Bogota', 'DD/MM HH24:MI'), '')) AS detalle,
+                              ELSE 'Otro lugar' END
+             || COALESCE(' · 1er recibo del ' || to_char(k.fecha_entrega AT TIME ZONE 'America/Bogota', 'DD/MM HH24:MI'), '')) AS detalle,
            jsonb_build_object('updated_at', k.updated_at) AS extra
       FROM public.avisos_capsula k
       JOIN public.servicios s     ON s.id = k.servicio_id
       JOIN public.mascotas m      ON m.id_mascota = s.mascota_id
-      LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id
-      LEFT JOIN public.aliados a  ON a.id_aliado = s.aliado_origen_id`,
+      LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id`,
 
   // Una fila por INTENTO. `resuelto` = ese servicio ya tiene un envío bueno
   // (aunque este intento haya fallado), para no ofrecer relanzar lo ya entregado.
@@ -489,6 +489,7 @@ const MOTIVOS = {
   sin_linea_familias: 'La línea de familias no está configurada (agente FAMILIAS sin línea).',
   sin_entrega:    'El recibo ya no registra la entrega de la cápsula.',
   excluido:       'No se envía: el número no es de la familia.',
+  fuera_de_ventana: 'La recogida ya quedó fuera de la ventana del aviso: decir «se dejó el mismo día» ahora confundiría a la familia.',
 }
 
 /**
@@ -644,6 +645,13 @@ const RELANZAR = {
   },
 
   async aviso_capsula(f, personal) {
+    // ANTES de destrabar nada: con el flujo apagado no se relanza, y fuera de
+    // la ventana (la recogida ya es vieja) tampoco — «se dejó el mismo día»
+    // dicho tarde confunde. El motivo se devuelve tal cual a la pantalla.
+    const puede = await revisarRelanzamiento({ servicioId: f.servicio_id })
+    if (!puede.ok) {
+      return { ok: false, status: 409, error: MOTIVOS[puede.motivo] + (puede.error ? ` (${puede.error})` : '') }
+    }
     // Igual que el aviso de tiempos: ENVIANDO huérfano o ENVIADO que Meta no
     // entregó → ERROR, y `enviarAvisoCapsula` lo retoma con el número vigente
     // de la ficha (y vuelve a mirar que no sea del personal ni de una vet).

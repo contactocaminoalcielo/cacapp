@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   CUERPO_PLANTILLA, MAX_CUERPO_META, CONFIG_DEFAULTS, EJEMPLO, NOMBRE_PLANTILLA,
   reglas, plantillaAviso, imagenCabecera, textoLugar, mensajeCompleto, variables, decidirDestino,
+  dentroDeVentana, fechaBogota, enHorario,
 } from '../orbit-backend/src/aviso-capsula-reglas.js'
 
 // Meta rechaza en una variable: saltos de línea, tabulaciones y más de 4 espacios seguidos.
@@ -119,4 +120,61 @@ test('imagen: solo https pública; lo demás se ignora', () => {
   assert.equal(imagenCabecera({ imagen_url: 'https://con espacio.com/a.jpg' }), null)
   assert.equal(imagenCabecera({ imagen_url: null }), null)
   assert.equal(imagenCabecera({}), null)
+})
+
+// ─── Ventana: se ancla al PRIMER recibo y a la recogida, nunca al recibo con la casilla ───
+const AHORA = new Date('2026-12-05T15:00:00Z')   // 5-dic 10:00 Bogotá
+
+test('recibo REGENERADO semanas después: no sale (el primer recibo es del 20-nov)', () => {
+  // El 5-dic se regenera el recibo y ReciboForm copia la casilla; el primero fue el día de la recogida.
+  const v = dentroDeVentana({
+    primerRecibo: '2026-11-20T19:30:00Z', fechaRecogida: '2026-11-20', ahora: AHORA, horas: 24,
+  })
+  assert.equal(v.ok, false)
+  assert.match(v.motivo, /más de 24 h/)
+})
+
+test('primer recibo SIN la casilla y uno posterior CON ella: no sale', () => {
+  // El servicio entra por el recibo nuevo (con la casilla), pero el ancla es el primero, de hace 3 días.
+  const v = dentroDeVentana({
+    primerRecibo: '2026-12-02T16:00:00Z', fechaRecogida: '2026-12-02', ahora: AHORA, horas: 24,
+  })
+  assert.equal(v.ok, false)
+})
+
+test('recogida reciente con su primer recibo: sí sale', () => {
+  assert.deepEqual(dentroDeVentana({
+    primerRecibo: '2026-12-05T13:00:00Z', fechaRecogida: '2026-12-05', ahora: AHORA, horas: 24,
+  }), { ok: true })
+  // Sin fecha de recogida registrada manda el primer recibo.
+  assert.equal(dentroDeVentana({ primerRecibo: '2026-12-04T22:00:00Z', ahora: AHORA, horas: 24 }).ok, true)
+})
+
+test('primer recibo reciente pero la recogida fue días antes: no sale', () => {
+  // El técnico hizo el primer recibo tarde: la fecha real de la recogida manda.
+  const v = dentroDeVentana({
+    primerRecibo: '2026-12-05T12:00:00Z', fechaRecogida: '2026-11-28', ahora: AHORA, horas: 24,
+  })
+  assert.equal(v.ok, false)
+})
+
+test('anterior al encendido (arranque_desde): no sale', () => {
+  const v = dentroDeVentana({
+    primerRecibo: '2026-12-04T23:00:00Z', fechaRecogida: '2026-12-04', ahora: AHORA, horas: 24, arranque: '2026-12-05',
+  })
+  assert.equal(v.ok, false)
+  assert.match(v.motivo, /encendido/)
+  assert.equal(dentroDeVentana({ ahora: AHORA, horas: 24 }).ok, false)   // sin recibo guardado
+})
+
+test('fechaBogota: la medianoche de Bogotá, no la de UTC', () => {
+  assert.equal(fechaBogota('2026-12-05T03:00:00Z'), '2026-12-04')   // 4-dic 22:00 en Bogotá
+  assert.equal(fechaBogota('2026-12-05T05:00:00Z'), '2026-12-05')
+})
+
+test('horario: nada antes de las 8:00 ni después de las 20:59 (Bogotá)', () => {
+  assert.equal(enHorario(new Date('2026-12-05T12:59:00Z')), false)   // 7:59
+  assert.equal(enHorario(new Date('2026-12-05T13:00:00Z')), true)    // 8:00
+  assert.equal(enHorario(new Date('2026-12-06T01:59:00Z')), true)    // 20:59
+  assert.equal(enHorario(new Date('2026-12-06T02:00:00Z')), false)   // 21:00
 })

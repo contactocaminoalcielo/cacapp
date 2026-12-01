@@ -39,10 +39,16 @@ escribir ni enviar, aunque el flujo esté apagado. Plantilla `tiempos_ingreso_cu
 recibo del técnico **GUARDADO con «Entrega de recordatorios básicos»** (`datos_form.entrega_rec_basicos`)
 **y** la «Cápsula de recuerdos» del plan (origen PLAN/VIP) en ENTREGADO — la pone el trigger de la
 migr. 147 con esa casilla; el checklist de la recogida NO se guarda. Job `/jobs/aviso-capsula` cada
-10 min de 7:00 a 20:00 (minuto 6), recibos de las últimas `horas_max_atraso` (24). Sale por la línea
+10 min de **8:00** a 20:00 (minuto 6; familias en duelo, nada antes de las 8 — el job también lo
+revisa). 🩸 La ventana (`horas_max_atraso`, 24) se ancla al **PRIMER recibo GUARDADO del servicio** y a
+`recogidas.fecha_realizada`, nunca al recibo con la casilla: cada guardado inserta una fila nueva
+(migr. 224) y copia la casilla, así que un recibo regenerado semanas después no reabre el aviso. El
+relanzar no actúa con el flujo apagado ni fuera de esa ventana. Sale por la línea
 de FAMILIAS (`lineaDePublico(pool, 'CLIENTE')`) con la plantilla `capsula_recuerdos_entregada`
-(UTILITY, cabecera de IMAGEN; `{{1}}` mascota, `{{2}}` la frase del lugar según `recogidas.tipo_lugar`:
-CLINICA_ALIADA → «pídela en <clínica>», DOMICILIO → «escríbenos», otro → la frase condicional). La
+(UTILITY, cabecera de IMAGEN; `{{1}}` mascota, `{{2}}` la frase del lugar con las reglas de
+`localidad_servicio` (migr. 177): `COALESCE(NULLIF(r.tipo_lugar,''), s.punto_recogida, 'DOMICILIO')` y
+la clínica `COALESCE(r.aliado_id, s.aliado_origen_id)`: CLINICA_ALIADA → «pídela en <clínica>»,
+DOMICILIO → «escríbenos», otro → la frase condicional). La
 foto: `AVISO_CAPSULA.imagen_url` (https pública) o el archivo asignado a la cabecera en Plantillas →
 Datos. Nunca a un número del personal activo ni de una veterinaria (últimos 10 dígitos): esos quedan
 EXCLUIDO. Reglas puras en `orbit-backend/src/aviso-capsula-reglas.js` (pruebas en

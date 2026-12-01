@@ -3,23 +3,31 @@
 // REPORTE ORBIT 2026-12-01: cuando el técnico registra la recogida e indica que
 // entregó la Cápsula de los Recuerdos, la familia recibe por WhatsApp qué
 // contiene, con una foto informativa, y que se dejó el mismo día en el lugar de
-// la recolección (si fue en una veterinaria, que la pida allí). El texto y a
-// quién se le escribe viven en aviso-capsula-reglas.js (puro, con pruebas).
+// la recolección (si fue en una veterinaria, que la pida allí). El texto, a
+// quién se le escribe y CUÁNDO viven en aviso-capsula-reglas.js (puro, con pruebas).
 //
 // 🪤 La señal: el recibo del técnico GUARDADO con «Entrega de recordatorios
 // básicos» marcada Y la «Cápsula de recuerdos» del plan en ENTREGADO (la pone el
 // trigger de la migr. 147 con esa misma casilla). El checklist de la recogida
 // NO se guarda, no sirve (memory/alerta_pendientes_del_tecnico.md). El recibo se
 // guarda desde el navegador y el backend no se entera: por eso un job cada 10
-// minutos de día, como el aviso de tiempos. Lo de la noche sale a las 7:00.
+// minutos de 8:00 a 20:00 (familias en duelo: nada antes de las 8). Lo de la
+// noche sale a las 8:00.
+//
+// 🩸 La ventana se ancla al PRIMER recibo GUARDADO del servicio y a la fecha
+// real de la recogida, NUNCA al recibo que trae la casilla: cada guardado
+// inserta una fila nueva (migr. 224) y ReciboForm copia la casilla, así que un
+// recibo regenerado semanas después reabriría el aviso «se dejó el mismo día».
 //
 // Garantías (las mismas del aviso de tiempos, migr. 214):
 //   · UNA fila por servicio (UNIQUE) reclamada ANTES de la red: dos corridas a
 //     la vez no mandan dos veces. Un ENVIANDO huérfano no se reintenta solo
 //     (preferimos un aviso perdido a uno duplicado); se relanza a mano desde
 //     /automatizaciones.
+//   · Si Meta aceptó y falla el UPDATE a ENVIADO, la fila queda en ENVIANDO
+//     (nunca en ERROR): un ERROR se reintentaría y la familia lo recibiría dos veces.
 //   · `arranque_desde` (se fija al encender): nada de recogidas viejas.
-//   · `horas_max_atraso`: un recibo de hace días no dispara «se dejó el mismo día».
+//   · `horas_max_atraso`: una recogida de hace días no dispara «se dejó el mismo día».
 //   · Nunca al personal ni a una veterinaria como si fuera la familia.
 //   · Sin plantilla, sin imagen o sin transporte META no toca ninguna fila.
 import { pool, log } from './db.js'
@@ -27,6 +35,7 @@ import { enviarPlantillaGenerica, transporteWhatsAppOperativo } from './whatsapp
 import { lineaDePublico, numeroDeLinea } from './linea-wa.js'
 import {
   CONFIG_DEFAULTS, reglas, plantillaAviso, variables, mensajeCompleto, decidirDestino,
+  dentroDeVentana, enHorario,
 } from './aviso-capsula-reglas.js'
 
 const MOD = 'AVISO_CAPSULA'
@@ -57,35 +66,65 @@ const CAPSULA_ENTREGADA = `
 const RECIBO_CON_ENTREGA = `
   rt.estado = 'GUARDADO' AND rt.datos_form->>'entrega_rec_basicos' = 'true'`
 
+/** El primer recibo GUARDADO del servicio, tenga o no la casilla: el ancla de la ventana. */
+const PRIMER_RECIBO = `
+  (SELECT min(r0.created_at) FROM public.recibos_tecnico r0
+    WHERE r0.servicio_id = s.id AND r0.estado = 'GUARDADO')`
+
+/** La recogida que se HIZO; si hay varias, la última (alias `rec`). */
+const RECOGIDA = `
+  LEFT JOIN LATERAL (
+    SELECT r.tipo_lugar, r.aliado_id, r.fecha_realizada
+      FROM public.recogidas r
+     WHERE r.servicio_id = s.id
+     ORDER BY (r.fecha_realizada IS NULL), r.created_at DESC
+     LIMIT 1) rec ON true`
+
 /**
- * Servicios con la entrega declarada dentro de la ventana y sin aviso (o con
- * uno en ERROR de menos de 3 intentos).
+ * Servicios con la entrega declarada, cuyo PRIMER recibo y cuya recogida caen
+ * dentro de la ventana, sin aviso (o con uno en ERROR de menos de 3 intentos).
+ * Espejo en SQL de `dentroDeVentana` (que se vuelve a mirar al enviar).
+ * `recogidas.fecha_realizada` es DATE en hora de Bogotá (la escribe el
+ * frontend con hoyLocalISO): se compara contra fechas de Bogotá, nunca CURRENT_DATE.
  * $1 horas · $2 arranque (date o null) · $3 tope
  */
 const CANDIDATOS = `
-  SELECT rt.servicio_id, min(rt.created_at) AS fecha_entrega
-    FROM public.recibos_tecnico rt
-    JOIN public.servicios s ON s.id = rt.servicio_id
-   WHERE ${RECIBO_CON_ENTREGA}
-     AND rt.created_at >= now() - make_interval(hours => $1::int)
-     AND ($2::date IS NULL OR (rt.created_at AT TIME ZONE 'America/Bogota')::date >= $2::date)
+  SELECT x.servicio_id, x.primer_recibo AS fecha_entrega
+    FROM (SELECT DISTINCT rt.servicio_id FROM public.recibos_tecnico rt
+           WHERE ${RECIBO_CON_ENTREGA}
+             AND rt.created_at >= now() - make_interval(hours => $1::int)) c
+    JOIN public.servicios s ON s.id = c.servicio_id
+    CROSS JOIN LATERAL (SELECT s.id AS servicio_id, ${PRIMER_RECIBO} AS primer_recibo) x
+    ${RECOGIDA}
+   WHERE x.primer_recibo >= now() - make_interval(hours => $1::int)
+     AND (rec.fecha_realizada IS NULL
+          OR rec.fecha_realizada >= ((now() - make_interval(hours => $1::int)) AT TIME ZONE 'America/Bogota')::date)
+     AND ($2::date IS NULL
+          OR ((x.primer_recibo AT TIME ZONE 'America/Bogota')::date >= $2::date
+              AND (rec.fecha_realizada IS NULL OR rec.fecha_realizada >= $2::date)))
      AND s.estado <> 'CANCELADO'
      AND ${CAPSULA_ENTREGADA}
      AND NOT EXISTS (
        SELECT 1 FROM public.avisos_capsula a
         WHERE a.servicio_id = s.id
           AND (a.estado <> 'ERROR' OR a.intentos >= 3))
-   GROUP BY rt.servicio_id
-   ORDER BY min(rt.created_at) ASC
+   ORDER BY x.primer_recibo ASC
    LIMIT $3`
 
-/** Lo que el mensaje necesita de UN servicio, leído en el momento de enviar. */
+/**
+ * Lo que el mensaje necesita de UN servicio, leído en el momento de enviar.
+ * Lugar y clínica con las MISMAS reglas de `localidad_servicio` (migr. 177):
+ * se nombra la clínica donde de verdad se recogió, no solo la que refirió.
+ */
 async function datosServicio(servicioId) {
   const { rows: [d] } = await pool.query(
     `SELECT s.estado, m.nombre AS mascota, c.whatsapp,
             TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) AS propietario,
-            rec.tipo_lugar, a.nombre AS clinica,
-            ent.recibo_id, ent.fecha_entrega,
+            COALESCE(NULLIF(rec.tipo_lugar, ''), s.punto_recogida, 'DOMICILIO') AS tipo_lugar,
+            a.nombre AS clinica,
+            rec.fecha_realizada::text AS fecha_recogida,
+            ${PRIMER_RECIBO} AS primer_recibo,
+            ent.recibo_id,
             ${CAPSULA_ENTREGADA} AS capsula_entregada,
             -- ¿El número de la «familia» es de alguien del equipo o de una clínica?
             (length(public.wa_tel10(c.whatsapp::text)) = 10 AND EXISTS (
@@ -99,21 +138,23 @@ async function datosServicio(servicioId) {
        FROM public.servicios s
        JOIN public.mascotas m        ON m.id_mascota = s.mascota_id
        LEFT JOIN public.clientes c   ON c.id_cliente = m.cliente_id
-       LEFT JOIN public.aliados a    ON a.id_aliado  = s.aliado_origen_id
-       -- La recogida que se HIZO; si hay varias, la última.
+       ${RECOGIDA}
+       LEFT JOIN public.aliados a    ON a.id_aliado = COALESCE(rec.aliado_id, s.aliado_origen_id)
        LEFT JOIN LATERAL (
-         SELECT r.tipo_lugar FROM public.recogidas r
-          WHERE r.servicio_id = s.id
-          ORDER BY (r.fecha_realizada IS NULL), r.created_at DESC
-          LIMIT 1) rec ON true
-       LEFT JOIN LATERAL (
-         SELECT rt.id AS recibo_id, rt.created_at AS fecha_entrega
+         SELECT rt.id AS recibo_id
            FROM public.recibos_tecnico rt
           WHERE rt.servicio_id = s.id AND ${RECIBO_CON_ENTREGA}
           ORDER BY rt.created_at
           LIMIT 1) ent ON true
       WHERE s.id = $1`, [servicioId])
   return d || null
+}
+
+function ventanaDe(d, r) {
+  return dentroDeVentana({
+    primerRecibo: d.primer_recibo, fechaRecogida: d.fecha_recogida,
+    horas: r.horas, arranque: r.arranque,
+  })
 }
 
 /**
@@ -133,42 +174,77 @@ async function hayImagen(r, plantilla, linea) {
   return rows.length > 0
 }
 
-/** La línea de FAMILIAS (lanza si no está: no hay por dónde salir). */
+/** La línea de FAMILIAS, leída del agente (null si no está: no hay por dónde salir). */
 async function lineaFamilias() {
   try { return await lineaDePublico(pool, 'CLIENTE') }
   catch (e) { log(TAG, 'sin línea de familias —', e.message); return null }
 }
 
 /**
+ * Lo que vale igual para todos los envíos de una corrida: plantilla, transporte,
+ * línea y foto. El job lo calcula UNA vez; un relanzamiento, para su envío.
+ * → { plantilla, linea } o { motivo }
+ */
+async function prepararEnvio(cfg, r) {
+  const plantilla = plantillaAviso(cfg)
+  if (!plantilla) return { motivo: 'sin_plantilla' }
+  // El puente de GHL no sabe mandar una cabecera de imagen: fallar antes de
+  // reclamar la fila, no después (si no, quedaría un ERROR por cada familia).
+  if (transporteWhatsAppOperativo() !== 'META') return { motivo: 'sin_meta' }
+  // La plantilla vive en la WABA de familias (memory/recibo_linea_por_destinatario.md).
+  const linea = await lineaFamilias()
+  if (!linea) return { motivo: 'sin_linea_familias' }
+  if (!await hayImagen(r, plantilla, linea)) return { motivo: 'sin_imagen' }
+  return { plantilla, linea }
+}
+
+/**
+ * ¿Se puede relanzar el aviso de este servicio? No con el flujo apagado, ni si
+ * la recogida ya está fuera de la ventana: «se dejó el mismo día» dicho tarde
+ * confunde a la familia. Lo usa el «relanzar» de /automatizaciones ANTES de
+ * destrabar la fila. → { ok: true } o { ok: false, motivo, error }
+ */
+export async function revisarRelanzamiento({ servicioId }) {
+  const cfg = await cargarConfigAvisoCapsula()
+  const r = reglas(cfg)
+  if (!r.activo) return { ok: false, motivo: 'apagado' }
+  const d = uuidOrNull(servicioId) ? await datosServicio(servicioId) : null
+  if (!d) return { ok: false, motivo: 'sin_servicio' }
+  const v = ventanaDe(d, r)
+  if (!v.ok) return { ok: false, motivo: 'fuera_de_ventana', error: v.motivo }
+  return { ok: true }
+}
+
+/**
  * Manda el aviso de UN servicio. Reclama la fila antes de la red; nunca marca
  * ENVIADO lo que no salió. Lo usan el job y el «relanzar» de /automatizaciones.
+ * `preparado` = lo que el job ya calculó para la corrida (plantilla y línea).
  */
-export async function enviarAvisoCapsula({ servicioId, config = null, personalId = null }) {
+export async function enviarAvisoCapsula({ servicioId, config = null, personalId = null, preparado = null }) {
   if (!uuidOrNull(servicioId)) return { enviado: false, motivo: 'no_encontrado' }
   const cfg = config || await cargarConfigAvisoCapsula()
   const r = reglas(cfg)
-  const plantilla = plantillaAviso(cfg)
-  if (!plantilla) return { enviado: false, motivo: 'sin_plantilla' }
-  // El puente de GHL no sabe mandar una cabecera de imagen: fallar antes de
-  // reclamar la fila, no después (si no, quedaría un ERROR por cada familia).
-  if (transporteWhatsAppOperativo() !== 'META') return { enviado: false, motivo: 'sin_meta' }
-  // La línea de FAMILIAS, leída del agente (no de una constante): la plantilla
-  // vive en esa WABA (memory/recibo_linea_por_destinatario.md).
-  const linea = await lineaFamilias()
-  if (!linea) return { enviado: false, motivo: 'sin_linea_familias' }
-  if (!await hayImagen(r, plantilla, linea)) return { enviado: false, motivo: 'sin_imagen' }
+  const prep = preparado || await prepararEnvio(cfg, r)
+  if (prep.motivo) return { enviado: false, motivo: prep.motivo }
+  const { plantilla, linea } = prep
 
   const d = await datosServicio(servicioId)
   if (!d) return { enviado: false, motivo: 'no_encontrado' }
 
+  // Fuera de la ventana no se reclama nada: el job ya no lo tomaría, y un
+  // relanzamiento tardío es justo lo que no debe salir.
+  const v = ventanaDe(d, r)
+  if (!v.ok) return { enviado: false, motivo: 'fuera_de_ventana', error: v.motivo }
+
   // Reclamar: nueva → ENVIANDO; una en ERROR se retoma. Cualquier otra = ya está.
   const { rows: [k] } = await pool.query(
-    `INSERT INTO public.avisos_capsula (servicio_id, recibo_id, tipo_lugar, fecha_entrega, estado)
-     VALUES ($1, $2, $3, $4, 'ENVIANDO')
+    `INSERT INTO public.avisos_capsula (servicio_id, recibo_id, tipo_lugar, clinica, fecha_entrega, estado)
+     VALUES ($1, $2, $3, $4, $5, 'ENVIANDO')
      ON CONFLICT (servicio_id) DO UPDATE
-        SET estado = 'ENVIANDO', tipo_lugar = EXCLUDED.tipo_lugar, updated_at = now()
+        SET estado = 'ENVIANDO', tipo_lugar = EXCLUDED.tipo_lugar, clinica = EXCLUDED.clinica, updated_at = now()
       WHERE public.avisos_capsula.estado = 'ERROR'
-     RETURNING id`, [servicioId, d.recibo_id || null, d.tipo_lugar || null, d.fecha_entrega || null])
+     RETURNING id`,
+    [servicioId, d.recibo_id || null, d.tipo_lugar || null, d.clinica || null, d.primer_recibo || null])
   if (!k) return { enviado: false, motivo: 'ya_enviado' }
 
   if (d.estado === 'CANCELADO') { await excluir(k.id, 'Servicio cancelado'); return { enviado: false, motivo: 'cancelado' } }
@@ -185,8 +261,9 @@ export async function enviarAvisoCapsula({ servicioId, config = null, personalId
 
   const bodyParams = variables({ mascota: d.mascota, tipoLugar: d.tipo_lugar, clinica: d.clinica })
   const mensaje = mensajeCompleto(...bodyParams)
+  let res
   try {
-    const res = await enviarPlantillaGenerica({
+    res = await enviarPlantillaGenerica({
       telefono:        dest.destino,
       nombre:          d.propietario || '',
       plantillaNombre: plantilla.nombre,
@@ -202,14 +279,6 @@ export async function enviarAvisoCapsula({ servicioId, config = null, personalId
       // familia suele contestar a este mensaje con preguntas.
       personalId:      uuidOrNull(personalId),
     })
-    await pool.query(
-      `UPDATE public.avisos_capsula
-          SET estado = 'ENVIADO', fecha_envio = now(), mensaje_id = $2, mensaje = $3,
-              whatsapp_destino = $4, linea_wa = $5, enviado_por = $6,
-              error = NULL, intentos = intentos + 1, updated_at = now()
-        WHERE id = $1`,
-      [k.id, res?.messageId || null, mensaje, dest.destino, numeroDeLinea(linea) || linea, uuidOrNull(personalId)])
-    return { enviado: true, mensaje_id: res?.messageId || null }
   } catch (e) {
     await pool.query(
       `UPDATE public.avisos_capsula
@@ -218,6 +287,22 @@ export async function enviarAvisoCapsula({ servicioId, config = null, personalId
     log(TAG, 'ERROR enviando', servicioId, e.message)
     return { enviado: false, motivo: 'error_envio', error: e.message }
   }
+
+  // Meta YA aceptó. Si este UPDATE falla, la fila se queda en ENVIANDO (no
+  // ERROR): un ENVIANDO no se reintenta solo, un ERROR sí — y la familia
+  // recibiría el mismo mensaje dos veces.
+  try {
+    await pool.query(
+      `UPDATE public.avisos_capsula
+          SET estado = 'ENVIADO', fecha_envio = now(), mensaje_id = $2, mensaje = $3,
+              whatsapp_destino = $4, linea_wa = $5, enviado_por = $6,
+              error = NULL, intentos = intentos + 1, updated_at = now()
+        WHERE id = $1`,
+      [k.id, res?.messageId || null, mensaje, dest.destino, numeroDeLinea(linea) || linea, uuidOrNull(personalId)])
+  } catch (e) {
+    log(TAG, 'ENVIADO a Meta pero no se pudo marcar (queda ENVIANDO)', servicioId, res?.messageId || '-', e.message)
+  }
+  return { enviado: true, mensaje_id: res?.messageId || null }
 }
 
 async function excluir(id, motivo) {
@@ -228,10 +313,10 @@ async function excluir(id, motivo) {
 }
 
 /**
- * El job (cada 10 min, 7:00 a 20:00, todos los días).
+ * El job (cada 10 min, 8:00 a 20:00, todos los días).
  * `dryRun`: no escribe ni envía; devuelve los candidatos con el texto que
  * recibirían y a quién — sirve para revisar los mensajes ANTES de encender el
- * flujo, por eso corre aunque esté apagado y sin `arranque_desde`.
+ * flujo, por eso corre aunque esté apagado, sin `arranque_desde` y a cualquier hora.
  */
 export async function jobAvisoCapsula({ dryRun = false } = {}) {
   const cfg = await cargarConfigAvisoCapsula()
@@ -241,6 +326,8 @@ export async function jobAvisoCapsula({ dryRun = false } = {}) {
   if (!dryRun) {
     if (!r.activo) return res
     if (!r.arranque) { log(TAG, 'SIN arranque_desde — no envía'); return { ...res, motivo: 'sin_arranque_desde' } }
+    // El cron ya respeta el horario; esto cubre una llamada a mano fuera de hora.
+    if (!enHorario()) return { ...res, motivo: 'fuera_de_horario' }
   }
 
   const { rows: candidatos } = await pool.query(CANDIDATOS, [r.horas, r.arranque, r.tope])
@@ -255,8 +342,9 @@ export async function jobAvisoCapsula({ dryRun = false } = {}) {
         whatsapp: d.whatsapp, mascota: d.mascota, esPersonal: d.es_personal, esAliado: d.es_aliado,
       })
       muestra.push({
-        servicio_id: c.servicio_id, tipo_lugar: d.tipo_lugar || null,
-        fecha_entrega: c.fecha_entrega, excluido: dest.excluir || null,
+        servicio_id: c.servicio_id, tipo_lugar: d.tipo_lugar || null, clinica: d.clinica || null,
+        primer_recibo: d.primer_recibo, fecha_recogida: d.fecha_recogida || null,
+        excluido: dest.excluir || null,
         mensaje: dest.excluir ? null : mensajeCompleto(...variables({ mascota: d.mascota, tipoLugar: d.tipo_lugar, clinica: d.clinica })),
       })
     }
@@ -270,24 +358,17 @@ export async function jobAvisoCapsula({ dryRun = false } = {}) {
 
   if (!candidatos.length) return res
 
-  const plantilla = plantillaAviso(cfg)
-  if (!plantilla) {
-    log(TAG, 'SIN PLANTILLA aprobada —', candidatos.length, 'aviso(s) esperan. Correr crear-plantilla-aviso-capsula.mjs estado.')
-    return { ...res, sin_plantilla: candidatos.length }
-  }
-  if (transporteWhatsAppOperativo() !== 'META') {
-    log(TAG, 'El transporte no es META: la plantilla con imagen no puede salir por GHL.')
-    return { ...res, sin_meta: candidatos.length }
-  }
-  const linea = await lineaFamilias()
-  if (!linea) return { ...res, sin_linea: candidatos.length }
-  if (!await hayImagen(r, plantilla, linea)) {
-    log(TAG, 'SIN IMAGEN para la cabecera —', candidatos.length, 'aviso(s) esperan. Poner AVISO_CAPSULA.imagen_url o asignarla en Plantillas → Datos.')
-    return { ...res, sin_imagen: candidatos.length }
+  // Plantilla, transporte, línea y foto: UNA vez por corrida, no por familia.
+  const prep = await prepararEnvio(cfg, r)
+  if (prep.motivo) {
+    log(TAG, `No envía (${prep.motivo}) —`, candidatos.length, 'aviso(s) esperan.',
+      prep.motivo === 'sin_imagen' ? 'Poner AVISO_CAPSULA.imagen_url o asignarla en Plantillas → Datos.'
+        : prep.motivo === 'sin_plantilla' ? 'Correr crear-plantilla-aviso-capsula.mjs estado.' : '')
+    return { ...res, [prep.motivo]: candidatos.length }
   }
 
   for (const c of candidatos) {
-    const e = await enviarAvisoCapsula({ servicioId: c.servicio_id, config: cfg })
+    const e = await enviarAvisoCapsula({ servicioId: c.servicio_id, config: cfg, preparado: prep })
     if (e.enviado) res.enviados++
     else if (e.motivo === 'error_envio') res.errores++
     else if (['excluido', 'cancelado', 'sin_entrega'].includes(e.motivo)) res.excluidos++

@@ -160,6 +160,13 @@ const CATALOGO = [
     culpa: 'ORBIT', reintentar: false,
   },
   {
+    // Aviso de la cápsula (migr. 245): la recogida ya es vieja para «se dejó el mismo día».
+    prueba: /fuera de la ventana del aviso/i,
+    titulo: 'La recogida ya quedó fuera de la ventana del aviso: no se relanza.',
+    hacer: 'Si la familia necesita saberlo, escríbele a mano desde la bandeja de familias.',
+    culpa: 'ORBIT', reintentar: false,
+  },
+  {
     prueba: /apagado|enciéndelo primero/i,
     titulo: 'El flujo está apagado.',
     hacer: 'Enciéndelo con el botón de la tarjeta y vuelve a relanzar.',

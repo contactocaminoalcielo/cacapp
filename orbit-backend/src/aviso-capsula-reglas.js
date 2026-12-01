@@ -63,7 +63,7 @@ export const CONFIG_DEFAULTS = {
   // Foto informativa de la cápsula (https pública). Si está vacía se usa el
   // archivo asignado a la cabecera de la plantilla en Plantillas → Datos.
   imagen_url:             null,
-  // Un recibo guardado hace más de esto ya no dispara el aviso: «se dejó el
+  // Una recogida (primer recibo del servicio) de hace más de esto ya no dispara el aviso: «se dejó el
   // mismo día» dicho tres días después confunde más de lo que informa.
   horas_max_atraso:       24,
   max_envios_por_corrida: 20,
@@ -153,6 +153,60 @@ export function decidirDestino(d = {}) {
   if (d.esAliado)   return { excluir: 'El WhatsApp del propietario es el de una veterinaria aliada' }
   if (!String(d.mascota || '').trim()) return { excluir: 'La mascota no tiene nombre registrado' }
   return { destino: s }
+}
+
+// ─── Cuándo ──────────────────────────────────────────────────────────────────
+
+/** Primera y última hora (Bogotá) en que el job envía: familias en duelo, nada antes de las 8. */
+export const HORA_DESDE = 8
+export const HORA_HASTA = 20
+
+/** Bogotá es UTC-5 todo el año (sin horario de verano). */
+const BOGOTA_MS = 5 * 3600 * 1000
+
+/** «2026-12-01» (Bogotá) de un instante. */
+export function fechaBogota(t) {
+  const ms = new Date(t).getTime()
+  if (!Number.isFinite(ms)) return null
+  return new Date(ms - BOGOTA_MS).toISOString().slice(0, 10)
+}
+
+/** ¿Es hora de escribirle a una familia? 8:00 a 20:59 en Bogotá. */
+export function enHorario(ahora = new Date()) {
+  const h = new Date(new Date(ahora).getTime() - BOGOTA_MS).getUTCHours()
+  return h >= HORA_DESDE && h <= HORA_HASTA
+}
+
+/**
+ * ¿La recogida es tan reciente como para decir «se dejó el mismo día»?
+ *
+ * 🩸 Se ancla al PRIMER recibo GUARDADO del servicio (tenga o no la casilla) y a
+ * la fecha real de la recogida (`recogidas.fecha_realizada`), NUNCA al recibo
+ * que trae la casilla: cada guardado inserta una fila nueva en
+ * `recibos_tecnico` (migr. 224) y ReciboForm copia `entrega_rec_basicos`. Un
+ * recibo regenerado el 5-dic de una recogida del 20-nov le diría a la familia
+ * «se dejó el mismo día» dos semanas tarde.
+ *
+ * `d` = { primerRecibo (instante), fechaRecogida ('YYYY-MM-DD' Bogotá o null),
+ *         ahora, horas, arranque ('YYYY-MM-DD' o null) }
+ * → { ok: true } o { ok: false, motivo }
+ */
+export function dentroDeVentana({ primerRecibo, fechaRecogida = null, ahora = new Date(), horas, arranque = null } = {}) {
+  const t = new Date(primerRecibo ?? NaN).getTime()
+  if (!Number.isFinite(t)) return { ok: false, motivo: 'El servicio no tiene recibo guardado' }
+  const h = Number(horas) > 0 ? Number(horas) : CONFIG_DEFAULTS.horas_max_atraso
+  const desde = new Date(ahora).getTime() - h * 3600 * 1000
+  const fuera = { ok: false, motivo: `La recogida fue hace más de ${h} h: el aviso ya no aplica` }
+  if (t < desde) return fuera
+  const rec = /^\d{4}-\d{2}-\d{2}$/.test(String(fechaRecogida || '')) ? String(fechaRecogida) : null
+  // Fecha (no hora) de la recogida: basta con que no sea anterior al día en que empieza la ventana.
+  if (rec && rec < fechaBogota(desde)) return fuera
+  if (arranque) {
+    const antes = { ok: false, motivo: 'La recogida es anterior al encendido del aviso' }
+    if (fechaBogota(t) < arranque) return antes
+    if (rec && rec < arranque) return antes
+  }
+  return { ok: true }
 }
 
 /** Ejemplos para la revisión de Meta (los pide para aprobar la plantilla). */

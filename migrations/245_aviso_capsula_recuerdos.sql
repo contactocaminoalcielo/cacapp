@@ -12,7 +12,7 @@
 -- en ENTREGADO (la pone el trigger de la migr. 147 con esa misma casilla). El
 -- checklist de la recogida en TecnicoApp NO se guarda.
 --
--- La envía el job /jobs/aviso-capsula (cada 10 min, 7:00 a 20:00) por la línea
+-- La envía el job /jobs/aviso-capsula (cada 10 min, 8:00 a 20:00) por la línea
 -- de FAMILIAS, con la plantilla `capsula_recuerdos_entregada` (UTILITY, cabecera
 -- de IMAGEN) que hay que crear y aprobar en Meta. Se ve en /automatizaciones.
 --
@@ -30,9 +30,13 @@ CREATE TABLE IF NOT EXISTS public.avisos_capsula (
   servicio_id       uuid NOT NULL UNIQUE REFERENCES public.servicios(id) ON DELETE CASCADE,
   -- El recibo que declaró la entrega. SET NULL: si se borra el recibo, la traza queda.
   recibo_id         uuid REFERENCES public.recibos_tecnico(id) ON DELETE SET NULL,
-  -- `recogidas.tipo_lugar` al enviar: decide la frase de la veterinaria.
+  -- El lugar al enviar, con las reglas de `localidad_servicio` (migr. 177):
+  -- COALESCE(NULLIF(recogidas.tipo_lugar,''), servicios.punto_recogida, 'DOMICILIO').
   tipo_lugar        text,
-  -- Cuándo se guardó ese recibo (la hora en que el técnico la declaró).
+  -- La clínica que se nombró: COALESCE(recogidas.aliado_id, servicios.aliado_origen_id).
+  clinica           text,
+  -- El PRIMER recibo GUARDADO del servicio: el ancla de la ventana (no el
+  -- recibo con la casilla, que puede ser uno regenerado semanas después).
   fecha_entrega     timestamptz,
   estado            text NOT NULL DEFAULT 'ENVIANDO'
                     CHECK (estado IN ('ENVIANDO', 'ENVIADO', 'ERROR', 'EXCLUIDO')),
@@ -58,6 +62,9 @@ COMMENT ON COLUMN public.avisos_capsula.mensaje_id IS
 COMMENT ON COLUMN public.avisos_capsula.motivo_exclusion IS
   'Por qué NO se envió (EXCLUIDO): sin WhatsApp, número del personal o de una veterinaria, servicio cancelado…';
 
+-- Por si la tabla ya existiera de un ensayo anterior a esta columna.
+ALTER TABLE public.avisos_capsula ADD COLUMN IF NOT EXISTS clinica text;
+
 CREATE INDEX IF NOT EXISTS idx_avisos_capsula_estado ON public.avisos_capsula (estado);
 CREATE INDEX IF NOT EXISTS idx_avisos_capsula_envio  ON public.avisos_capsula (fecha_envio);
 
@@ -67,6 +74,8 @@ CREATE TRIGGER trg_avisos_capsula_updated BEFORE UPDATE ON public.avisos_capsula
 
 -- Lee y escribe el backend (rol orbit_backend); el frontend solo lee.
 -- ⚠️ Sin el GRANT a orbit_backend el job falla MUDO.
+-- anon no ve nada (teléfonos y textos a familias): REVOKE explícito, no solo RLS.
+REVOKE ALL ON TABLE public.avisos_capsula FROM anon;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.avisos_capsula TO orbit_backend;
 GRANT SELECT ON TABLE public.avisos_capsula TO authenticated, service_role;
 ALTER TABLE public.avisos_capsula ENABLE ROW LEVEL SECURITY;
@@ -83,11 +92,11 @@ INSERT INTO public.config_operativa (modulo, clave, valor, descripcion) VALUES
   ('AVISO_CAPSULA', 'plantilla', 'null'::jsonb,
    'Plantilla aprobada en la WABA de FAMILIAS (capsula_recuerdos_entregada, UTILITY, cabecera de IMAGEN, {{1}} mascota, {{2}} frase del lugar). La siembra scripts/crear-plantilla-aviso-capsula.mjs estado. NULL → no se envía nada.'),
   ('AVISO_CAPSULA', 'arranque_desde', 'null'::jsonb,
-   'Solo recibos guardados desde esta fecha. Se fija sola al encender en /automatizaciones.'),
+   'Solo recogidas (y primer recibo del servicio) desde esta fecha. Se fija sola al encender en /automatizaciones.'),
   ('AVISO_CAPSULA', 'imagen_url', 'null'::jsonb,
    'Foto informativa de la cápsula: URL https PÚBLICA (Meta la baja en cada envío). Si es NULL se usa el archivo asignado a la cabecera de la plantilla en Plantillas → Datos.'),
   ('AVISO_CAPSULA', 'horas_max_atraso', '24'::jsonb,
-   'Un recibo guardado hace más de estas horas ya no recibe el aviso («se dejó el mismo día» dicho días después confunde).'),
+   'Si el PRIMER recibo del servicio (o la recogida) es de hace más de estas horas, no hay aviso; un recibo regenerado después no reabre la ventana («se dejó el mismo día» dicho días después confunde).'),
   ('AVISO_CAPSULA', 'max_envios_por_corrida', '20'::jsonb,
    'Tope de envíos por corrida del job (corre cada 10 minutos).')
 ON CONFLICT (modulo, clave) DO NOTHING;
@@ -106,6 +115,7 @@ COMMIT;
 --   SELECT clave, valor FROM config_operativa WHERE modulo='AVISO_CAPSULA' ORDER BY clave; -- 6 filas, activo=false
 --   SELECT has_table_privilege('orbit_backend','public.avisos_capsula','INSERT');          -- t
 --   SELECT relrowsecurity FROM pg_class WHERE relname = 'avisos_capsula';                  -- t
+--   SELECT has_table_privilege('anon','public.avisos_capsula','SELECT');                   -- f
 --   -- La señal existe: el trigger de la 147 sigue en pie.
 --   SELECT tgname FROM pg_trigger WHERE tgname = 'trg_recibo_entrega_basicos';             -- 1 fila
 --   -- Cuántas habría al día (ensayo de volumen, solo lectura):
