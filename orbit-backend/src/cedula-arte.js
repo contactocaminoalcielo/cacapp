@@ -33,6 +33,42 @@ export function numeroId({ chip, nacimiento, responsable } = {}) {
   return `${m[3]}${m[2]}${m[1]}${ini ? `_${ini}` : ''}`
 }
 
+// ── Lugar de nacimiento (David, 1-dic-2026) ─────────────────────────────────
+// «En el campo de ciudad que también se pueda elegir el departamento», y en la
+// tarjeta sale como en la cédula colombiana: MEDELLÍN (ANTIOQUIA). Bogotá va
+// con Cundinamarca. San Andrés va con su nombre corto: el largo no cabe.
+export const DEPARTAMENTOS = [
+  'Amazonas', 'Antioquia', 'Arauca', 'Atlántico', 'Bolívar', 'Boyacá', 'Caldas', 'Caquetá',
+  'Casanare', 'Cauca', 'Cesar', 'Chocó', 'Córdoba', 'Cundinamarca', 'Guainía', 'Guaviare',
+  'Huila', 'La Guajira', 'Magdalena', 'Meta', 'Nariño', 'Norte de Santander', 'Putumayo',
+  'Quindío', 'Risaralda', 'San Andrés y Providencia', 'Santander', 'Sucre', 'Tolima',
+  'Valle del Cauca', 'Vaupés', 'Vichada',
+]
+/** Para la mascota que nació en otro país: sale solo la ciudad. */
+export const FUERA_DE_COLOMBIA = 'Fuera de Colombia'
+
+const sinTilde = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+
+/** El departamento tal como está en la lista (sin importar tildes ni mayúsculas), o ''. */
+export function departamentoValido(v) {
+  const k = sinTilde(v)
+  if (!k) return ''
+  if (k === sinTilde(FUERA_DE_COLOMBIA)) return FUERA_DE_COLOMBIA
+  return DEPARTAMENTOS.find(d => sinTilde(d) === k) || ''
+}
+
+/**
+ * Lo que va impreso: `CIUDAD (DEPARTAMENTO)`. Sin departamento, fuera de
+ * Colombia o si la ciudad ya trae su paréntesis, la ciudad sola. En mayúsculas.
+ */
+export function lugarNacimiento(ciudad, departamento) {
+  const c = String(ciudad || '').trim().replace(/\s+/g, ' ')
+  if (!c) return ''
+  const d = departamentoValido(departamento)
+  const lugar = d && d !== FUERA_DE_COLOMBIA && !/\)\s*$/.test(c) ? `${c} (${d})` : c
+  return lugar.toLocaleUpperCase('es')
+}
+
 /**
  * Cuánto encoger un texto largo para que no se salga de su espacio: `cabe` es
  * cuántas letras entran al tamaño del diseño. Nunca baja de `minimo` (55 %).

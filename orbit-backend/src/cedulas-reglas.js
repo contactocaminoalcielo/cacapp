@@ -6,6 +6,7 @@
 // escribía mal salía impreso mal. Aquí las mayúsculas las pone Orbit, la fecha
 // se valida y el tamaño de la mini se escoge de una lista.
 import { HttpError, t, precioPublico } from './compras-recordatorios-reglas.js'
+import { lugarNacimiento } from './cedula-arte.js'
 
 export const TAMANOS_MINI = ['Raza pequeña', 'Raza grande']
 export const MAX_CEDULAS_POR_PEDIDO = 20
@@ -85,7 +86,8 @@ export function normalizarCedulas(lista, catalogo, prefijoFotos, { descuentoPct 
     if (!raza) throw new HttpError(400, `Escribe la raza de ${nombre}.`)
     const color = mayus(m.color, 60)
     if (!color) throw new HttpError(400, `Escribe el color de ${nombre}.`)
-    const ciudad = mayus(m.ciudad_nacimiento, 60)
+    // Con el departamento escogido sale «MEDELLÍN (ANTIOQUIA)» (David, 1-dic-2026).
+    const ciudad = lugarNacimiento(t(m.ciudad_nacimiento, 60), m.departamento_nacimiento) || null
     if (!ciudad) throw new HttpError(400, `Escribe la ciudad de nacimiento de ${nombre}.`)
     const nacimiento = fechaNacimientoValida(m.fecha_nacimiento, hoy)
     if (!nacimiento) throw new HttpError(400, `Revisa la fecha de nacimiento de ${nombre}.`)

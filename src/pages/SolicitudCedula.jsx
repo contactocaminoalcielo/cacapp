@@ -23,7 +23,7 @@ import { fmt } from '@/lib/utils'
 import { Ilustracion, PAPEL, PAPEL2, TINTA, APAGADO, HONDO, VERDE, BORDE, ORO, ESTILOS } from '@/components/portal/Botanica'
 import CasillaDatos from '@/components/CasillaDatos'
 import VistaCedula from '@/components/cedulas/VistaCedula'
-import { carasDe } from '@/lib/cedulaArte'
+import { carasDe, DEPARTAMENTOS, FUERA_DE_COLOMBIA, lugarNacimiento } from '@/lib/cedulaArte'
 import { VERSION as POLITICA_VERSION } from '@/lib/privacidad'
 import {
   Camera, Check, ChevronLeft, ChevronRight, Loader2, Minus, Plus, Send, X, AlertCircle,
@@ -39,7 +39,7 @@ const nuevaCedula = () => ({
   k: crypto.randomUUID(), recordatorio_id: '', tamano_mini: '', cantidad: 1, foto_url: '', foto_recorte_url: '', recortando: false, aviso_foto: '',
   // Fotos opcionales (David, 30-nov): huella, QR y otra foto para la mini del combo.
   foto_huella_url: '', foto_huella_recorte_url: '', foto_qr_url: '', foto_mini_url: '', foto_mini_recorte_url: '', pendientes: 0,
-  mascota: { nombre: '', especie_id: '', sexo: '', raza: '', color: '', ciudad_nacimiento: '', fecha_nacimiento: '', chip: '' },
+  mascota: { nombre: '', especie_id: '', sexo: '', raza: '', color: '', ciudad_nacimiento: '', departamento_nacimiento: '', fecha_nacimiento: '', chip: '' },
   responsable: { nombre: '', whatsapp: '', telefono2: '' },
 })
 
@@ -59,6 +59,7 @@ function faltantes(c, productos, esAliado, hoy) {
   if (!m.raza.trim()) f.push('la raza')
   if (!m.color.trim()) f.push('el color')
   if (!m.fecha_nacimiento || m.fecha_nacimiento > hoy) f.push('la fecha de nacimiento')
+  if (!m.departamento_nacimiento) f.push('el departamento de nacimiento')
   if (!m.ciudad_nacimiento.trim()) f.push('la ciudad de nacimiento')
   if (!c.foto_url) f.push('la foto')
   if (esAliado) {
@@ -351,7 +352,7 @@ export default function SolicitudCedula({ token = '', vet = false }) {
     return {
       nombre: c.mascota.nombre, raza: c.mascota.raza, sexo: c.mascota.sexo, color: c.mascota.color,
       especie: especies.find(e => String(e.id) === String(c.mascota.especie_id))?.nombre || '',
-      ciudad: c.mascota.ciudad_nacimiento, nacimiento: fechaLegible(c.mascota.fecha_nacimiento),
+      ciudad: lugarNacimiento(c.mascota.ciudad_nacimiento, c.mascota.departamento_nacimiento), nacimiento: fechaLegible(c.mascota.fecha_nacimiento),
       chip: c.mascota.chip, foto: c.foto_url, recorte: c.foto_recorte_url, recortando: c.recortando,
       responsable: resp.nombre, contacto: digitos(resp.whatsapp), adicional: digitos(resp.telefono2),
       producto: p?.nombre || '', tamano: p?.lleva_mini ? c.tamano_mini : '',
@@ -650,11 +651,22 @@ export default function SolicitudCedula({ token = '', vet = false }) {
                           <input type="date" max={hoy} className={INPUT} style={{ borderColor: BORDE }} value={c.mascota.fecha_nacimiento}
                             onChange={e => cambiarMascota(c.k, { fecha_nacimiento: e.target.value })} />
                         </Campo>
-                        <Campo label="Ciudad de nacimiento" error={err('la ciudad de nacimiento')}>
-                          <input className={`${INPUT} uppercase`} style={{ borderColor: BORDE }} maxLength={60} value={c.mascota.ciudad_nacimiento}
-                            onChange={e => cambiarMascota(c.k, { ciudad_nacimiento: e.target.value })} />
+                        <Campo label="Departamento de nacimiento" error={err('el departamento de nacimiento')}>
+                          <select className={INPUT} style={{ borderColor: BORDE }} value={c.mascota.departamento_nacimiento || ''}
+                            onChange={e => cambiarMascota(c.k, { departamento_nacimiento: e.target.value })}>
+                            <option value="">Escoge…</option>
+                            {DEPARTAMENTOS.map(d => <option key={d} value={d}>{d}</option>)}
+                            <option value={FUERA_DE_COLOMBIA}>{FUERA_DE_COLOMBIA}</option>
+                          </select>
                         </Campo>
                       </div>
+                      <Campo label="Ciudad de nacimiento" error={err('la ciudad de nacimiento')}
+                        ayuda={c.mascota.ciudad_nacimiento.trim()
+                          ? `En la cédula sale: ${lugarNacimiento(c.mascota.ciudad_nacimiento, c.mascota.departamento_nacimiento)}`
+                          : 'Si nació en Bogotá, el departamento es Cundinamarca.'}>
+                        <input className={`${INPUT} uppercase`} style={{ borderColor: BORDE }} maxLength={60} value={c.mascota.ciudad_nacimiento}
+                          placeholder="Medellín" onChange={e => cambiarMascota(c.k, { ciudad_nacimiento: e.target.value })} />
+                      </Campo>
                       <Campo label="Número de chip" opcional>
                         <input className={INPUT} style={{ borderColor: BORDE }} maxLength={40} value={c.mascota.chip}
                           onChange={e => cambiarMascota(c.k, { chip: e.target.value })} />

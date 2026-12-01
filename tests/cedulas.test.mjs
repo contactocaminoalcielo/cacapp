@@ -74,6 +74,19 @@ test('las mayúsculas las pone Orbit, con tildes y eñes', () => {
   assert.deepEqual(c.datos_cliente[ET.nacimiento], ['2020-05-14'])
 })
 
+test('con el departamento, la ciudad sale como en la cédula colombiana', () => {
+  const con = (ciudad, departamento_nacimiento) => norm([cedula({ mascota: { ...cedula().mascota, ciudad_nacimiento: ciudad, departamento_nacimiento } })])
+    .cedulas[0].datos_cliente[ET.ciudad][0]
+  assert.equal(con('medellín', 'Antioquia'), 'MEDELLÍN (ANTIOQUIA)')
+  assert.equal(con('bogotá', 'cundinamarca'), 'BOGOTÁ (CUNDINAMARCA)')      // sin importar mayúsculas
+  assert.equal(con('cucuta', 'Norte de Santander'), 'CUCUTA (NORTE DE SANTANDER)')
+  assert.equal(con('Madrid', 'Fuera de Colombia'), 'MADRID')                 // nació en otro país
+  assert.equal(con('Tunja', 'Narnia'), 'TUNJA')                              // lo que no está en la lista no se imprime
+  assert.equal(con('Tunja (Boyacá)', 'Boyacá'), 'TUNJA (BOYACÁ)')            // no lo repite
+  assert.equal(con('Pasto', undefined), 'PASTO')                             // pedidos de antes
+  assert.throws(() => con('  ', 'Antioquia'), /ciudad de nacimiento de LUNA/)
+})
+
 test('el chip es opcional y solo se guarda si lo escriben', () => {
   assert.equal(norm([cedula()]).cedulas[0].datos_cliente[ET.chip], undefined)
   const c = norm([cedula({ mascota: { ...cedula().mascota, chip: '900123456789012' } })]).cedulas[0]

@@ -262,6 +262,20 @@ enlace de familias; la veterinaria entra desde su portal de aliado.
 Ciudad de nacimiento, Color, Tamaño de la mini cédula, Número de chip, Adulto responsable,
 Número de contacto, Número adicional.
 
+**Lugar de nacimiento (1-dic-2026).** David: «en el campo de ciudad que también se pueda
+elegir el departamento», impreso como en la cédula colombiana: `MEDELLÍN (ANTIOQUIA)`. El
+formulario pide el departamento de una lista (los 32 y «Fuera de Colombia»; Bogotá va con
+Cundinamarca) y la ciudad escrita. El backend arma el texto con `lugarNacimiento()`
+(`cedulaArte.js`) y lo guarda ya armado en «Ciudad de nacimiento»: la tarjeta, el PDF y
+Ajustar lo leen igual que antes. Un departamento que no esté en la lista se ignora; los
+pedidos viejos quedan con la ciudad sola. Los nombres largos se encogen (tope 55 %).
+
+**Certificado de entrega de la compra (1-dic-2026).** En «Plan / servicio» ya no va
+«Compra de recordatorios CR-n» sino lo que se entrega: «Cédula de Lilu» (`queSeEntrega()`
+en `certificado-entrega.js`; «Cédulas de…» si son varias; «Recordatorios de…» o
+«Recordatorio adicional de…» en las demás compras). El número del documento
+(`CAC-CR-n`) sigue arriba a la derecha.
+
 ## Configuración (`config_operativa`, módulo `CEDULAS`)
 
 `activo` · `descuento_aliado_pct` (50) · `valor_envio` (0) · `datos_pago` (vacío = los del

@@ -250,6 +250,28 @@ export async function certificadoEntregaPdf({ svc, entrega, mensajero, items, fi
   return { pdf, archivo }
 }
 
+/** «LILU» o «lilu» → «Lilu»: así se lee en el certificado. */
+const nombrePropio = s => String(s || '').trim().toLocaleLowerCase('es')
+  .replace(/(^|[\s-])(\p{L})/gu, (_, a, b) => a + b.toLocaleUpperCase('es'))
+
+/**
+ * Lo que dice el certificado de una compra en «Plan / servicio»: el nombre de
+ * lo que se entrega, no el código de la compra (David, 1-dic-2026: «no poner
+ * el código de compra sino el nombre, por ejemplo Cédula de Lilu»).
+ */
+export function queSeEntrega(d) {
+  const mascota = nombrePropio(d?.mascota?.nombre)
+  const de = mascota ? ` de ${mascota}` : ''
+  const vivos = (d?.items || []).filter(i => i.estado !== 'NA' && i.origen !== 'REMOVIDO')
+  const esCedula = i => !!i.cedula_tipo || /c[eé]dula/i.test(String(i.nombre || ''))
+  if (vivos.length && vivos.every(esCedula)) {
+    const varias = vivos.reduce((s, i) => s + (Number(i.cantidad) || 1), 0) > 1
+    return `${varias ? 'Cédulas' : 'Cédula'}${de}`
+  }
+  if (d?.origen === 'OFERTA_POSTERIOR') return `Recordatorio adicional${de}`
+  return `Recordatorios${de}`
+}
+
 /**
  * Certificado de entrega de una COMPRA de recordatorios (CR-n), sea un
  * recordatorio adicional de la venta posterior o una compra sin servicio
@@ -262,10 +284,9 @@ export async function certificadoEntregaCompraPdf(d) {
   const e = d.entrega_ruta || null
   const dec = d.entrega || {}          // lo que dejó el cliente del catálogo web
   const cli = d.cliente || {}
-  const adicional = d.origen === 'OFERTA_POSTERIOR'
   const svc = {
     id: null,
-    planes: { nombre: adicional ? `Recordatorio adicional · compra CR-${d.numero}` : `Compra de recordatorios CR-${d.numero}` },
+    planes: { nombre: queSeEntrega(d) },
     mascotas: {
       nombre: d.mascota?.nombre,
       especies: { nombre: d.mascota?.especie },
@@ -286,7 +307,7 @@ export async function certificadoEntregaCompraPdf(d) {
   const mensajero = e?.mensajero_nombre ? { nombre: e.mensajero_nombre, apellido: e.mensajero_apellido } : null
   const items = (d.items || []).map(i => ({ nombre: i.nombre, cantidad: i.cantidad, estado: i.estado, categoria: i.categoria }))
   const saldo = Math.max(0, (Number(d.total) || 0) - (Number(d.valor_pagado) || 0))
-  const cobro = { lineas: saldo > 0 ? [{ nombre: `Saldo de la compra CR-${d.numero}`, valor: saldo }] : [] }
+  const cobro = { lineas: saldo > 0 ? [{ nombre: `Saldo pendiente · ${queSeEntrega(d)}`, valor: saldo }] : [] }
   const firmaImg = await resolverFirma(e?.foto_firma_url)
   const numero = `CAC-CR-${d.numero}`
   const { html } = htmlCertificadoEntrega({ svc, entrega, mensajero, items, firma: firmaImg, plantas: null, cobro, numero })

@@ -556,5 +556,24 @@ paso('Bordes')
   ok('apagado desde la configuración, el formulario no recibe pedidos')
 }
 
+// ── Certificado de entrega de la compra: el nombre, no el código (1-dic) ──
+{
+  const CE = await import(`${SRC}/pdf-plantillas/certificado-entrega.js`)
+  const d = (items, extra = {}) => ({ numero: 4, mascota: { nombre: 'LILU' }, items, ...extra })
+  assert.equal(CE.queSeEntrega(d([{ nombre: 'Cédula grande', cantidad: 1 }])), 'Cédula de Lilu')
+  assert.equal(CE.queSeEntrega(d([{ nombre: 'Combo cédula grande + mini', cantidad: 1 }])), 'Cédula de Lilu')
+  assert.equal(CE.queSeEntrega(d([{ nombre: 'Mini cédula', cantidad: 2 }])), 'Cédulas de Lilu')
+  assert.equal(CE.queSeEntrega(d([{ nombre: 'Memopet', cantidad: 1 }])), 'Recordatorios de Lilu')
+  assert.equal(CE.queSeEntrega(d([{ nombre: 'Memopet', cantidad: 1 }], { origen: 'OFERTA_POSTERIOR' })), 'Recordatorio adicional de Lilu')
+  assert.equal(CE.queSeEntrega(d([{ nombre: 'Cédula grande', cantidad: 1 }], { mascota: { nombre: 'don PERRO' } })), 'Cédula de Don Perro')
+  const html = CE.htmlCertificadoEntrega({
+    svc: { planes: { nombre: CE.queSeEntrega(d([{ nombre: 'Cédula grande', cantidad: 1 }])) }, mascotas: { nombre: 'LILU' } },
+    entrega: {}, items: [], cobro: { lineas: [] }, numero: 'CAC-CR-4',
+  }).html
+  assert.match(html, /Cédula de Lilu/)
+  assert.doesNotMatch(html, /Compra de recordatorios CR-/)
+  ok('certificado de entrega de la compra: dice «Cédula de Lilu», no el código de la compra')
+}
+
 console.log(`\n${n} comprobaciones — todo bien.\n`)
 await pg.close()
