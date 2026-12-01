@@ -4,8 +4,9 @@ import { db } from '@/lib/supabase'
 import { fmt, today, parsearErrorDB } from '@/lib/utils'
 import { subirComprobanteComision } from '@/lib/comprobantes'
 import {
-  METODOS_PAGO_COMISION, pendienteComision, repartirPago, validarPagoComision,
+  METODOS_PAGO_COMISION, pendienteComision, repartirPago, validarPagoComision, parsearPesos,
 } from '@/lib/pagoComisionesCalculo'
+import { useConfirm } from '@/contexts/ConfirmContext'
 
 // Las RPC de la 243 explican el problema en su RAISE (P0001 / 42501): ese texto
 // es el que sirve, no el genérico de parsearErrorDB. PGRST202 = la función no
@@ -46,6 +47,8 @@ export default function PagoComisionModal({ aliado, servicios, onClose, onGuarda
   // mismo archivo (quedarían copias huérfanas en el bucket).
   const [subido,      setSubido]      = useState(null)      // { file, storage_path, mime_type }
   const [personal,    setPersonal]    = useState([])
+  const [errPersonal, setErrPersonal] = useState('')
+  const { confirm } = useConfirm()
   const [saving,      setSaving]      = useState(false)
   const [error,       setError]       = useState('')
   // Una llave por apertura del modal: un doble clic no registra dos pagos.
@@ -56,7 +59,11 @@ export default function PagoComisionModal({ aliado, servicios, onClose, onGuarda
       .select('id, nombre, apellido')
       .eq('activo', true)
       .order('nombre')
-      .then(({ data }) => setPersonal(data || []))
+      .then(({ data, error: e }) => {
+        // Sin la lista no se puede elegir responsable: que se vea, no un desplegable vacío.
+        if (e) setErrPersonal('No se pudo cargar la lista del personal: ' + e.message + '. Cierra y vuelve a abrir.')
+        setPersonal(data || [])
+      })
   }, [])
 
   const seleccion = useMemo(() => pendientes.filter(s => elegidos.has(s.id)), [pendientes, elegidos])
@@ -67,7 +74,10 @@ export default function PagoComisionModal({ aliado, servicios, onClose, onGuarda
     if (!valorEditado) setValor(totalElegido ? String(totalElegido) : '')
   }, [totalElegido, valorEditado])
 
-  const reparto = useMemo(() => repartirPago(valor, seleccion), [valor, seleccion])
+  // «50.000» es cincuenta mil (formato colombiano), no cincuenta: parsearPesos.
+  const valorNum = useMemo(() => parsearPesos(valor), [valor])
+  const valorOk  = Number.isFinite(valorNum) ? valorNum : 0
+  const reparto = useMemo(() => repartirPago(valorOk, seleccion), [valorOk, seleccion])
   const montoPorId = useMemo(() => Object.fromEntries(reparto.lineas.map(l => [l.servicio_id, l])), [reparto])
 
   function toggle(id) {
@@ -85,9 +95,18 @@ export default function PagoComisionModal({ aliado, servicios, onClose, onGuarda
 
   async function guardar() {
     const problema = validarPagoComision({
-      valor, fecha, hoy: today(), metodo, pagadoPor, archivo, servicios: seleccion,
+      valor: valorOk, fecha, hoy: today(), metodo, pagadoPor, archivo, servicios: seleccion,
     })
+    if (!Number.isFinite(valorNum)) { setError('El valor pagado no es un número (ej.: 50.000).'); return }
     if (problema) { setError(problema); return }
+    // Pago parcial: confirmación explícita (el resto sigue pendiente).
+    if (valorOk < totalElegido) {
+      const ok = await confirm(
+        `El valor pagado (${fmt(valorOk)}) es MENOR que lo elegido (${fmt(totalElegido)}). `
+        + `Es un pago PARCIAL: se reparte de la comisión más vieja a la más nueva y quedan ${fmt(totalElegido - valorOk)} pendientes. ¿Registrar así?`,
+        { title: 'Pago parcial', variant: 'warning', confirmLabel: 'Sí, pago parcial' })
+      if (!ok) return
+    }
     setSaving(true)
     setError('')
     try {
@@ -100,7 +119,7 @@ export default function PagoComisionModal({ aliado, servicios, onClose, onGuarda
       const { data, error: e } = await db.rpc('registrar_pago_comision', {
         p_aliado_id:        aliado.id_aliado,
         p_fecha_pago:       fecha,
-        p_valor_pagado:     Math.round(Number(valor) || 0),
+        p_valor_pagado:     valorOk,
         p_metodo:           metodo,
         p_pagado_por:       pagadoPor,
         p_comprobante_path: comp.storage_path,
@@ -192,10 +211,15 @@ export default function PagoComisionModal({ aliado, servicios, onClose, onGuarda
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[12px] font-semibold text-gray-700 mb-1">Valor pagado</label>
-              <input type="number" inputMode="numeric" min="0" step="1" value={valor}
+              <input type="text" inputMode="numeric" placeholder="Ej.: 50.000" value={valor}
                 onChange={e => { setValor(e.target.value); setValorEditado(true); setError('') }}
                 className={campo + ' tabular-nums'} style={borde} />
-              {valorEditado && Number(valor) !== totalElegido && totalElegido > 0 && (
+              {valorEditado && valor !== '' && (
+                <div className={`text-[11px] mt-0.5 ${Number.isFinite(valorNum) ? 'text-gray-500' : 'text-red-600'}`}>
+                  {Number.isFinite(valorNum) ? `= ${fmt(valorNum)}` : 'No es un número'}
+                </div>
+              )}
+              {valorEditado && valorOk !== totalElegido && totalElegido > 0 && (
                 <button type="button" onClick={() => setValorEditado(false)} className="text-[11px] text-[#1A5CD8] hover:underline mt-0.5">
                   Usar {fmt(totalElegido)} (todo lo elegido)
                 </button>
@@ -220,6 +244,7 @@ export default function PagoComisionModal({ aliado, servicios, onClose, onGuarda
                   <option key={p.id} value={p.id}>{`${p.nombre || ''} ${p.apellido || ''}`.trim() || p.id}</option>
                 ))}
               </select>
+              {errPersonal && <p className="text-[11px] text-red-600 mt-0.5">{errPersonal}</p>}
             </div>
           </div>
 
@@ -280,7 +305,7 @@ export default function PagoComisionModal({ aliado, servicios, onClose, onGuarda
             className="flex items-center gap-1.5 px-4 py-2 bg-[#1A5CD8] hover:bg-[#1550C0] text-white rounded-xl text-[13px] font-semibold transition-colors disabled:opacity-60">
             {saving
               ? <><div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Guardando…</>
-              : <><Banknote size={14} /> Registrar pago {Number(valor) > 0 ? fmt(Math.round(Number(valor))) : ''}</>}
+              : <><Banknote size={14} /> Registrar pago {valorOk > 0 ? fmt(valorOk) : ''}</>}
           </button>
         </div>
       </div>

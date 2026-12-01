@@ -10,14 +10,20 @@
 -- LO QUE HABÍA (y se extiende, no se duplica):
 --   · `servicios.comision_pagada` (migr. 166): cuánto de la comisión ya se le
 --     pagó a la vet. Pendiente = comision_aliado − comision_pagada cuando
---     comision_descontada = false. De ahí leen Finanzas, el CRM y la app del
---     técnico: por eso el pago nuevo escribe AHÍ y en ningún otro lado.
+--     comision_descontada = false. Por eso el pago nuevo escribe AHÍ y en
+--     ningún otro lado. ⚠️ NO todos los lectores lo restaban: el CRM y el
+--     recibo del técnico sí; el cruce al REGISTRAR un servicio (Registro.jsx)
+--     y el KPI «Comisiones aliados» de Finanzas NO, y una comisión ya pagada
+--     por transferencia se podía volver a cruzar (la vet cobraba dos veces).
+--     Se corrigieron en el mismo cambio del frontend: desplegarlo JUNTO.
 --   · `comisiones_aliados` (migr. 166/201): el libro de comisiones pagadas, una
 --     fila por servicio (CRUCE_RECIBO, CRUCE_REGISTRO, LIQUIDACION). Reportes ›
 --     Comisiones SUMA ese libro, así que una fila ahí = comisión pagada.
 --   · El botón «Liquidar pendientes» de Finanzas marcaba TODO lo pendiente como
 --     pagado sin comprobante, sin fecha real, sin método y sin saber quién pagó:
---     es justo el hueco del reporte. El frontend lo reemplaza por este flujo.
+--     es justo el hueco del reporte. El camino normal pasa a ser este flujo;
+--     el viejo queda como acción secundaria «Marcar pagadas sin comprobante»
+--     hasta que David decida si se quita.
 --
 -- LO NUEVO:
 --   · `pagos_comision`: el PAGO (una transferencia = una fila): vet, fecha,
@@ -224,6 +230,14 @@ BEGIN
   IF COALESCE(btrim(p_comprobante_path), '') = '' THEN
     RAISE EXCEPTION 'Falta el comprobante del pago';
   END IF;
+  -- El comprobante tiene que ser de ESTA vet (lo sube subirComprobanteComision
+  -- a pagos/comisiones/<aliado>/…): así no se puede «reciclar» el pantallazo
+  -- de otro pago ni apuntar a cualquier archivo del bucket. No se consulta
+  -- storage.objects (es del esquema de storage); basta con la ruta.
+  IF left(btrim(p_comprobante_path), length('pagos/comisiones/' || p_aliado_id::text || '/'))
+     <> 'pagos/comisiones/' || p_aliado_id::text || '/' THEN
+    RAISE EXCEPTION 'El comprobante no corresponde a esta veterinaria (ruta inesperada)';
+  END IF;
 
   SELECT nombre, modalidad_comision INTO v_aliado_nom, v_aliado_mod
     FROM public.aliados WHERE id_aliado = p_aliado_id;
@@ -239,6 +253,12 @@ BEGIN
 
   IF p_lineas IS NULL OR jsonb_typeof(p_lineas) <> 'array' OR jsonb_array_length(p_lineas) = 0 THEN
     RAISE EXCEPTION 'Elige al menos una comisión a pagar';
+  END IF;
+  -- Primero las líneas sin servicio: si no, el conteo de abajo (DISTINCT ignora
+  -- los NULL) las reportaba como «repetida», que despista.
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_lineas) e
+              WHERE COALESCE(btrim(e->>'servicio_id'), '') = '') THEN
+    RAISE EXCEPTION 'Una comisión del reparto viene sin servicio';
   END IF;
   IF (SELECT count(DISTINCT e->>'servicio_id') FROM jsonb_array_elements(p_lineas) e)
      <> jsonb_array_length(p_lineas) THEN
@@ -336,7 +356,7 @@ BEGIN
     -- por qué su comisión dejó de estar pendiente.
     INSERT INTO public.novedades_servicio (servicio_id, tipo_novedad, descripcion, valor_ajuste, registrado_por)
     VALUES (v_lin.servicio_id, 'NOTA',
-      'Comisión pagada a la veterinaria: ' || v_lin.monto::bigint::text
+      'Comisión pagada a la veterinaria: $' || replace(to_char(v_lin.monto, 'FM999,999,999,990'), ',', '.')
       || ' por ' || v_metodo_txt || ' el ' || to_char(p_fecha_pago, 'DD/MM/YYYY')
       || ' (pagó ' || COALESCE(NULLIF(v_pagador, ''), 'sin nombre') || '; comprobante en Finanzas › Comisiones).',
       v_lin.monto, v_actor);
@@ -367,6 +387,7 @@ DECLARE
   v_actor  uuid;
   v_pago   record;
   v_det    record;
+  v_pagada numeric;
   v_n      int := 0;
   v_motivo text := btrim(COALESCE(p_motivo, ''));
 BEGIN
@@ -393,14 +414,23 @@ BEGIN
     SELECT d.servicio_id, d.monto FROM public.pagos_comision_detalle d
      WHERE d.pago_id = p_pago_id ORDER BY d.servicio_id
   LOOP
-    PERFORM 1 FROM public.servicios WHERE id = v_det.servicio_id FOR UPDATE;
+    SELECT COALESCE(comision_pagada, 0) INTO v_pagada
+      FROM public.servicios WHERE id = v_det.servicio_id FOR UPDATE;
+    -- Nada de recortar en silencio con GREATEST(0, …): si restar lo que ESTE
+    -- pago sumó deja la comisión pagada en negativo, alguien la movió por otro
+    -- lado (a mano, «Marcar pagadas sin comprobante»…) y hay que mirarlo antes
+    -- de anular. Se aborta todo: ninguna comisión queda a medio devolver.
+    IF v_pagada - v_det.monto < 0 THEN
+      RAISE EXCEPTION 'No se puede anular: el servicio % tiene % pagados y este pago le sumó %. Revisa la comisión antes de anular',
+        v_det.servicio_id, v_pagada, v_det.monto;
+    END IF;
     UPDATE public.servicios
-       SET comision_pagada = GREATEST(0, COALESCE(comision_pagada, 0) - v_det.monto)
+       SET comision_pagada = v_pagada - v_det.monto
      WHERE id = v_det.servicio_id;
 
     INSERT INTO public.novedades_servicio (servicio_id, tipo_novedad, descripcion, valor_ajuste, registrado_por)
     VALUES (v_det.servicio_id, 'NOTA',
-      'Se ANULÓ el pago de comisión de ' || v_det.monto::bigint::text || ' del '
+      'Se ANULÓ el pago de comisión de $' || replace(to_char(v_det.monto, 'FM999,999,999,990'), ',', '.') || ' del '
       || to_char(v_pago.fecha_pago, 'DD/MM/YYYY') || ': la comisión vuelve a pendiente. Motivo: ' || v_motivo,
       v_det.monto, v_actor);
     v_n := v_n + 1;

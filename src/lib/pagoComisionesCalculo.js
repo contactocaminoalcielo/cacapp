@@ -23,6 +23,30 @@ export const etiquetaMetodoComision = k =>
 // 49999.999 con 50000 es lo que hace que un pago «no cuadre» sin razón.
 const pesos = n => Math.round(Number(n) || 0)
 
+// Lo que ESCRIBE una persona en «Valor pagado», en formato colombiano: el punto
+// separa miles y la coma los decimales. «50.000», «$ 50.000», «1.234.567» y
+// «50000» son lo mismo que se ve en el comprobante. Con Number() a secas,
+// «50.000» se leía como CINCUENTA pesos. Una coma seguida de 1-2 dígitos al
+// final son centavos (se redondea); seguida de 3 («50,000») se toma como miles,
+// que es como lo escribe quien copia el valor de un pantallazo en inglés.
+// Devuelve un entero ≥ 0, o NaN si el texto no es un número.
+export function parsearPesos(texto) {
+  if (typeof texto === 'number') return Number.isFinite(texto) ? Math.max(0, Math.round(texto)) : NaN
+  const t = String(texto ?? '').replace(/[\s$]/g, '').replace(/COP/i, '')
+  if (t === '') return 0
+  const m = t.match(/^(.*),(\d{1,2})$/)
+  const entero = (m ? m[1] : t).replace(/[.,]/g, '')
+  if (!/^\d+$/.test(entero)) return NaN
+  const n = Number(entero + (m ? '.' + m[2] : ''))
+  return Math.round(n)
+}
+
+// Valor pagado: número (ya parseado) o texto de la persona.
+const valorPesos = v => {
+  const n = parsearPesos(v)
+  return Number.isFinite(n) ? n : 0
+}
+
 // Lo que la empresa todavía le debe a la vet por un servicio. La comisión
 // DESCONTADA del cobro nunca se debe (la vet ya se la quedó al cobrar).
 export function pendienteComision(s) {
@@ -43,7 +67,7 @@ function ordenReparto(a, b) {
 // cada línea es { servicio_id, monto, pendiente, parcial }. `sobrante` > 0
 // significa que el valor excede lo pendiente.
 export function repartirPago(valor, servicios) {
-  let resto = pesos(valor)
+  let resto = valorPesos(valor)
   const ordenados = [...(servicios || [])].sort(ordenReparto)
   const lineas = []
   let totalPendiente = 0
@@ -61,7 +85,7 @@ export function repartirPago(valor, servicios) {
 // Valida el formulario completo antes de subir nada. Devuelve el texto del
 // primer problema o null si está listo para guardar.
 export function validarPagoComision({ valor, fecha, hoy, metodo, pagadoPor, archivo, servicios }) {
-  const v = pesos(valor)
+  const v = valorPesos(valor)
   if (!servicios || servicios.length === 0) return 'Elige al menos una comisión a pagar.'
   if (!(v > 0)) return 'Escribe el valor pagado.'
   if (!fecha) return 'Escribe la fecha del pago.'

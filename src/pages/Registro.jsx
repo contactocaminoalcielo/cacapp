@@ -20,6 +20,7 @@ import { fmt, today, needsAcomp, acompFijo, petEmoji, initials } from '@/lib/uti
 import { planComisiona, volumenMesAliado } from '@/lib/precios'
 import { precioAngelRespaldo } from '@/lib/rangosPeso'
 import { FECHA_CORTE } from '@/lib/constants'
+import { pendienteComision } from '@/lib/pagoComisionesCalculo'
 import { ALIADOS_COLUMNAS } from '@/lib/aliados'
 import {
   CheckCircle, ChevronRight, ChevronLeft, Search, X,
@@ -683,13 +684,18 @@ export default function Registro() {
     async function cargarComisionesPend() {
       const { data } = await db
         .from('servicios')
-        .select('id, fecha_ingreso, comision_aliado, mascotas(nombre)')
+        .select('id, fecha_ingreso, comision_aliado, comision_pagada, comision_descontada, mascotas(nombre)')
         .eq('aliado_origen_id', aliadoSeleccionado.id_aliado)
         .eq('comision_descontada', false)
         .gt('comision_aliado', 0)
         .gte('fecha_ingreso', FECHA_CORTE)
         .order('fecha_ingreso', { ascending: false })
-      setComisionesPend(data || [])
+      // 🩸 Pendiente = comision_aliado − comision_pagada (migr. 166/243). Sin
+      // restar lo pagado, una comisión ya pagada por transferencia (o cruzada
+      // en un recibo) volvía a ofrecerse aquí y la vet cobraba DOS veces.
+      setComisionesPend((data || [])
+        .map(s => ({ ...s, pendiente: pendienteComision(s) }))
+        .filter(s => s.pendiente > 0))
     }
     cargarComisionesPend()
   }, [aliadoSeleccionado])
@@ -1671,7 +1677,7 @@ export default function Registro() {
                       </p>
                       {comisionesPend.map(s => {
                         const checked  = s.id in cruceMap
-                        const montoMax = Number(s.comision_aliado)
+                        const montoMax = s.pendiente   // lo que AÚN se le debe, no la comisión total
                         return (
                           <div key={s.id} className="flex items-center gap-2">
                             <input

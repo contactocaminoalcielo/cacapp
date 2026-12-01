@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  pendienteComision, repartirPago, validarPagoComision, etiquetaMetodoComision, etiquetaViaComision,
+  pendienteComision, repartirPago, validarPagoComision, etiquetaMetodoComision, etiquetaViaComision, parsearPesos,
 } from '../src/lib/pagoComisionesCalculo.js'
 
 const svc = (id, fecha, comision, pagada = 0, descontada = false) =>
@@ -45,7 +45,7 @@ test('misma fecha: desempata por id (dos pantallas reparten igual)', () => {
 })
 
 test('pesos enteros: los decimales no rompen el cuadre', () => {
-  const r = repartirPago('50000.4', [svc('a', '2026-11-01', 49999.6)])
+  const r = repartirPago(50000.4, [svc('a', '2026-11-01', 49999.6)])
   assert.equal(r.lineas[0].monto, 50000)
   assert.equal(r.sobrante, 0)
 })
@@ -73,4 +73,35 @@ test('etiquetas', () => {
   assert.equal(etiquetaMetodoComision('TRANSFERENCIA'), 'Transferencia bancaria')
   assert.equal(etiquetaViaComision('PAGO_REGISTRADO'), 'Pagado con comprobante:')
   assert.equal(etiquetaViaComision('LIQUIDACION'), 'Liquidado:')
+})
+
+test('parsear valor en formato colombiano: el punto es de miles', () => {
+  assert.equal(parsearPesos('50.000'), 50000)
+  assert.equal(parsearPesos('$ 50.000'), 50000)
+  assert.equal(parsearPesos('1.234.567'), 1234567)
+  assert.equal(parsearPesos('50000'), 50000)
+  assert.equal(parsearPesos('50,000'), 50000)     // copiado de un pantallazo en inglés
+  assert.equal(parsearPesos('50.000,50'), 50001)  // centavos: se redondea
+  assert.equal(parsearPesos('50000,4'), 50000)
+  assert.equal(parsearPesos(' 80.000 COP '), 80000)
+  assert.equal(parsearPesos(''), 0)
+  assert.equal(parsearPesos(42000), 42000)
+  assert.ok(Number.isNaN(parsearPesos('cincuenta')))
+  assert.ok(Number.isNaN(parsearPesos('50.000-')))
+})
+
+test('«50.000» reparte cincuenta MIL, no cincuenta pesos', () => {
+  const r = repartirPago('50.000', [svc('a', '2026-11-01', 80000)])
+  assert.equal(r.lineas[0].monto, 50000)
+  assert.equal(validarPagoComision({
+    valor: '50.000', fecha: '2026-12-01', hoy: '2026-12-01', metodo: 'NEQUI',
+    pagadoPor: 'p1', archivo: { name: 'x.jpg' }, servicios: [svc('a', '2026-11-01', 80000)],
+  }), null)
+})
+
+test('pendiente redondeado: un resto de centavos NO cuenta como pendiente', () => {
+  // 50.000,40 de comisión con 50.000 pagados: queda $0,40 → no debe abrir un modal vacío
+  assert.equal(pendienteComision(svc('a', '2026-11-01', 50000.4, 50000)), 0)
+  assert.equal(pendienteComision(svc('a', '2026-11-01', 49999.6, 0)), 50000)
+  assert.equal(pendienteComision(svc('a', '2026-11-01', '50000.00', '20000.00')), 30000)
 })

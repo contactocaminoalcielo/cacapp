@@ -27,7 +27,7 @@ import { FiltroChecklist, valoresParaConsulta } from '@/components/ui/filtro-che
 import ComprasCartera from '@/components/finanzas/ComprasCartera'
 import PagoComisionModal from '@/components/finanzas/PagoComisionModal'
 import HistorialPagosComision from '@/components/finanzas/HistorialPagosComision'
-import { etiquetaViaComision } from '@/lib/pagoComisionesCalculo'
+import { etiquetaViaComision, pendienteComision } from '@/lib/pagoComisionesCalculo'
 
 // Estado de revisión por mascota. NULL = sin revisar. Solo dos estados:
 //  · VERIFICADO          → saldado, no se debe nada; ese dinero cuenta en Finanzas.
@@ -237,6 +237,7 @@ export default function Finanzas() {
   const [pagoComisionGrupo, setPagoComisionGrupo] = useState(null)  // null | { aliado, servicios }
   const [pagosComision,     setPagosComision]     = useState({})    // { aliado_id: [pago + detalle] }
   const [personalPagos,     setPersonalPagos]     = useState({})    // { personal.id: { nombre, apellido } }
+  const [liquidandoAliado,  setLiquidandoAliado]  = useState(null)  // null | aliado_id («Marcar pagadas sin comprobante»)
   const [expandedAliados,   setExpandedAliados]   = useState(new Set())
   // Buscador de veterinarias (REPORTE ORBIT 2026-11-25): por nombre, sin tildes
   // y en cualquier orden de palabras (lib/busqueda).
@@ -285,7 +286,7 @@ export default function Finanzas() {
 
   // Selects separados para que la entrada al modulo no arrastre datos pesados.
   const SERVICIO_SELECT = 'id, fecha_ingreso, valor_total, valor_pagado, estado_pago, metodo_pago, canal_entrada, estado, comision_aliado, comision_descontada, comision_pagada, descuento_adicional, descuento_adicional_motivo, mascota_id, aliado_origen_id, plan_id, notas, tecnico_id'
-  const RESUMEN_SELECT  = 'id, valor_total, valor_pagado, estado_pago, canal_entrada, comision_aliado, comision_descontada, descuento_adicional, aliado_origen_id'
+  const RESUMEN_SELECT  = 'id, valor_total, valor_pagado, estado_pago, canal_entrada, comision_aliado, comision_descontada, comision_pagada, descuento_adicional, aliado_origen_id'
   const HISTORIAL_PAGE_SIZE = 100
 
   async function enriquecerServicios(rows, { incluirComprobantes = false, incluirRecibos = false } = {}) {
@@ -1700,8 +1701,10 @@ export default function Finanzas() {
     const totalFacturado   = resumenServicios.reduce((a, s) => a + (s.valor_total  || 0), 0)
     const totalRecaudado   = resumenServicios.reduce((a, s) => a + (s.valor_pagado || 0), 0)
     const porCobrar        = resumenServicios.reduce((a, s) => a + Math.max(0, (s.valor_total || 0) - (s.valor_pagado || 0)), 0)
-    const pendientesComision = resumenServicios.filter(s => s.canal_entrada === 'ALIADO' && !s.comision_descontada && (s.comision_aliado || 0) > 0)
-    const comisionesAliado = pendientesComision.reduce((a, s) => a + (s.comision_aliado || 0), 0)
+    // Pendiente = comision_aliado − comision_pagada (migr. 166/243): lo ya
+    // pagado (cruzado en un recibo o por transferencia) no sigue «pendiente».
+    const pendientesComision = resumenServicios.filter(s => s.canal_entrada === 'ALIADO' && pendienteComision(s) > 0)
+    const comisionesAliado = pendientesComision.reduce((a, s) => a + pendienteComision(s), 0)
     const aliadosConComision = new Set(pendientesComision.map(s => s.aliado_origen_id).filter(Boolean)).size
     const descuentosAdicionales = resumenServicios.reduce((a, s) => a + (s.descuento_adicional || 0), 0)
     return { totalFacturado, totalRecaudado, porCobrar, comisionesAliado, aliadosConComision, descuentosAdicionales }
@@ -1874,6 +1877,76 @@ export default function Finanzas() {
     await Promise.all([cargar(), cargarComisiones(true)])
     if (res?.repetido)
       await showAlert('Ese pago ya estaba registrado (doble clic): no se guardó dos veces.', { title: 'Pago ya registrado', variant: 'warning' })
+  }
+
+  // ── Marcar pagadas SIN comprobante (la antigua «Liquidar pendientes») ──────
+  // Se conserva como acción SECUNDARIA hasta que David decida si se quita
+  // (revisión del 1-dic-2026): no deja comprobante, ni método, ni fecha real,
+  // ni quién pagó. El camino normal es «Registrar pago» (migr. 243).
+  // ⚠️ Hasta la migración 166 esta función NO podía funcionar: insertaba UNA fila
+  // en `comisiones_aliados` sin `servicio_id`, que es NOT NULL — reventaba con
+  // 23502 DESPUÉS de haber marcado los servicios. La tabla tenía 0 filas.
+  // Ahora liquida servicio por servicio y NO toca `comision_descontada`: esa
+  // bandera significa "el valor_total guardado ya viene neto" y moverla cambiaría
+  // la plata del servicio (el cuadre le vuelve a sumar la comisión al total a
+  // cobrar). Lo que se paga se registra en `comision_pagada`.
+  async function liquidarAliado(aliadoId) {
+    const grupo = comisionesPorAliado.find(g => g.aliado.id_aliado === aliadoId)
+    if (!grupo) return
+    const pendienteDe = s => pendienteComision({ ...s, comision_descontada: false })
+    const pendientes = grupo.servicios.filter(s => pendienteComision(s) > 0)
+    if (!pendientes.length) {
+      await showAlert('No hay comisiones pendientes para este aliado.', { title: 'Aviso', variant: 'warning' })
+      return
+    }
+    const totalPendiente = pendientes.reduce((a, s) => a + pendienteDe(s), 0)
+    if (!await confirm(
+      `Se marcarán como PAGADAS ${pendientes.length} comisión(es) de ${grupo.aliado.nombre} por ${fmt(totalPendiente)} `
+      + 'SIN comprobante: no queda soporte del pago, ni método, ni fecha real, ni quién lo hizo. '
+      + 'Si le transfirieron o pagaron por Nequi, cancela y usa «Registrar pago» para adjuntar el comprobante. '
+      + 'Dejarán de aparecer como pendientes, también para el técnico en la calle.',
+      { title: 'Marcar pagadas sin comprobante', variant: 'warning', confirmLabel: 'Marcar sin comprobante' })) return
+
+    setLiquidandoAliado(aliadoId)
+    try {
+      const modalidad = grupo.aliado.modalidad_comision
+      const estadoComision =
+        modalidad === 'CREDITO_ACUMULADO'    ? 'ACUMULADA'  :
+        modalidad === 'FACTURACION_MENSUAL'  ? 'FACTURADA'  : 'PAGADA'
+
+      // 1. El libro: una fila POR SERVICIO (servicio_id es NOT NULL).
+      const { error: e2 } = await db
+        .from('comisiones_aliados')
+        .insert(pendientes.map(s => ({
+          aliado_id:         aliadoId,
+          servicio_id:       s.id,
+          valor_comision:    pendienteDe(s),
+          modalidad_pago:    modalidad,
+          estado:            estadoComision,
+          fecha_generacion:  today(),
+          fecha_liquidacion: today(),
+          via:               'LIQUIDACION',
+          pagado_por:        personalData?.id || null,
+          notas:             `Marcada pagada SIN comprobante desde Finanzas › Comisiones (${pendientes.length} servicio${pendientes.length !== 1 ? 's' : ''}).`,
+        })))
+      if (e2) throw e2
+
+      // 2. Lo pagado queda en el servicio, que es de donde sale "pendiente".
+      for (const s of pendientes) {
+        const { error: e1 } = await db
+          .from('servicios')
+          .update({ comision_pagada: (Number(s.comision_pagada) || 0) + pendienteDe(s) })
+          .eq('id', s.id)
+        if (e1) throw e1
+      }
+
+      await Promise.all([cargar(), cargarComisiones(true)])
+    } catch (err) {
+      console.error('[Finanzas] Error marcando comisiones pagadas sin comprobante:', err)
+      await showAlert(parsearErrorDB(err), { title: 'Error al marcar pagadas' })
+    } finally {
+      setLiquidandoAliado(null)
+    }
   }
 
   // ── Modal pago — abrir ──────────────────────────────────────────────────────
@@ -2474,8 +2547,11 @@ export default function Finanzas() {
                         .reduce((a, s) => a + Math.min(Number(s.comision_pagada) || 0, s.comision_aliado || 0), 0)
                       const totalPendiente = Math.max(0, totalGenerado - totalDescontado - totalPagado)
                       const isExpanded = expandedAliados.has(aliado.id_aliado)
-                      const pendienteDe = s => Math.max(0, (s.comision_aliado || 0) - (Number(s.comision_pagada) || 0))
-                      const pendientes = svcAliado.filter(s => !s.comision_descontada && pendienteDe(s) > 0)
+                      // Mismo redondeo a pesos que el modal de pago (pagoComisionesCalculo):
+                      // si no, una comisión con $0,40 de resto contaba como pendiente y
+                      // «Registrar pago (1)» abría un modal vacío.
+                      const pendienteDe = s => pendienteComision({ ...s, comision_descontada: false })
+                      const pendientes = svcAliado.filter(s => pendienteComision(s) > 0)
                       const pagosAliado = pagosComision[aliado.id_aliado] || []
 
                       return (
@@ -2558,9 +2634,16 @@ export default function Finanzas() {
                                       <td className="px-4 py-3 font-bold text-[#d97706] tabular-nums">{fmt(s.comision_aliado)}</td>
                                       <td className="px-4 py-3"><BadgeEstadoPago estado={s.estado_pago} /></td>
                                       <td className="px-4 py-3">
+                                        {/* Con algo ya pagado (cruce en recibo o transferencia), mover
+                                            «Descontada» haría que esa plata se cuente dos veces o
+                                            desaparezca: se bloquea. Para corregir, anular el pago. */}
                                         <button
                                           onClick={() => toggleComisionDescontada(s.id, !s.comision_descontada)}
-                                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                                          disabled={(Number(s.comision_pagada) || 0) > 0}
+                                          title={(Number(s.comision_pagada) || 0) > 0
+                                            ? `Bloqueado: ya se le pagaron ${fmt(s.comision_pagada)} de esta comisión. Para cambiarla, anula primero el pago en el historial de la veterinaria.`
+                                            : 'Cambia si la comisión se descontó del cobro o se le debe a la veterinaria'}
+                                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors disabled:cursor-not-allowed disabled:opacity-80 ${
                                             s.comision_descontada
                                               ? 'bg-[#F0FDF4] text-[#166534] border-[#bbf7d0]'
                                               : pendienteDe(s) <= 0
@@ -2605,6 +2688,22 @@ export default function Finanzas() {
                                   ))}
                                 </tbody>
                               </table>
+                            </div>
+                          )}
+                          {/* Acción SECUNDARIA: la antigua «Liquidar pendientes». Queda
+                              discreta y dentro de la vet desplegada; el camino normal es
+                              «Registrar pago» con comprobante. David decide si se quita. */}
+                          {isExpanded && pendientes.length > 0 && (
+                            <div className="flex justify-end px-4 py-2 border-t" style={{ borderColor: 'rgba(30,80,40,0.06)' }}>
+                              <button
+                                type="button"
+                                onClick={() => liquidarAliado(aliado.id_aliado)}
+                                disabled={liquidandoAliado === aliado.id_aliado}
+                                title="Marca todas las pendientes como pagadas SIN dejar comprobante ni responsable"
+                                className="text-[11px] font-semibold text-gray-400 hover:text-gray-700 underline underline-offset-2 disabled:opacity-60"
+                              >
+                                {liquidandoAliado === aliado.id_aliado ? 'Marcando…' : 'Marcar pagadas sin comprobante'}
+                              </button>
                             </div>
                           )}
                           {/* Historial de pagos con comprobante (migr. 243): quién,

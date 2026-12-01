@@ -82,8 +82,9 @@ la solicitud antes de «Crear servicio», Registro al elegir la vet y «¿Referi
   servicios de canal ALIADO (incluye adicionales y lo que debe el propietario).
 
 ## Pago de comisiones con comprobante (migr. 243, dic-2026)
-- Finanzas › Comisiones › **Registrar pago (N)** en cada vet (reemplaza a «Liquidar
-  pendientes», que marcaba todo pagado sin comprobante). Pide fecha, valor, método
+- Finanzas › Comisiones › **Registrar pago (N)** en cada vet (camino principal; la vieja
+  «Liquidar pendientes» queda como enlace secundario «Marcar pagadas sin comprobante» hasta que
+  David decida). Pide fecha, valor (acepta «50.000»), método
   (TRANSFERENCIA / NEQUI / DAVIPLATA — sin efectivo a propósito), responsable del pago
   (`personal`), referencia opcional y **comprobante obligatorio** (bucket `evidencias`,
   ruta `pagos/comisiones/<aliado>/<uuid>`).
