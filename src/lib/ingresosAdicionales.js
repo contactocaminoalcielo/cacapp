@@ -14,7 +14,7 @@
  * Reglas (las mismas del resto del cuadre, no se inventa nada):
  *   · NUNCA toca valor_total / valor_pagado / estado_pago de ningún servicio.
  *     El servicio y la veterinaria son solo REFERENCIA; coordinación aplica la
- *     plata en Cartera si corresponde.
+ *     plata con «Aplicar al pago» (RPC aplicar_ingreso_adicional) si corresponde.
  *   · Solo el EFECTIVO es plata que el técnico debe entregar; lo demás entró a
  *     la cuenta de la empresa.
  *   · Todo lo que no sea efectivo exige soporte (la DB también lo exige).

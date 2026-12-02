@@ -269,7 +269,7 @@ function FormIngresoCoordinacion({ tecnicoId, tecnicoNombre, actorId, onClose, o
             )}
           </div>
           <div className="rounded-xl bg-[#F8FAFC] border px-3 py-2 text-[11px] text-gray-600" style={{ borderColor: '#E2E8F0' }}>
-            No cambia el valor ni el estado de pago de ningún servicio. Si la plata es un saldo, aplícalo en <strong>Cartera</strong> cuando esté validado.
+            No cambia el valor ni el estado de pago de ningún servicio. Si es el saldo de un servicio, cuando esté validado usa <strong>«Aplicar al pago»</strong> aquí mismo (no lo registres a mano en Cartera: se contaría dos veces).
             {f.metodo === 'EFECTIVO' ? ' Es efectivo: el técnico lo entrega en su cuadre.' : ' No es efectivo: entra como digital a la empresa, no a lo que el técnico entrega, y hay que validarlo antes de cerrar el cuadre.'}
           </div>
           {adv && (

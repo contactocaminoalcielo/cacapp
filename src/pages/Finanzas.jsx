@@ -1307,7 +1307,7 @@ export default function Finanzas() {
         + (enEfectivo
             ? 'Es efectivo que tiene en la mano y debe entregar con este cuadre.'
             : 'Entró directo a la cuenta de la empresa: no le suma a lo que debe entregar.')
-        + ' No cambia el valor ni el pago de ningún servicio: si es un saldo, aplícalo en Cartera.'
+        + ' No cambia el valor ni el pago de ningún servicio: si es un saldo, aplícalo con «Aplicar al pago» en el panel Ingresos adicionales.'
     }
     if (it.es_entrega) {
       const enEfectivo = (Number(it.efectivo) || 0) > 0
@@ -5346,7 +5346,7 @@ function GuiaCuadreModal({ onClose }) {
             <p>· <strong>FACT. MENSUAL</strong>: la veterinaria paga por factura a fin de mes; el técnico no recoge esa plata. <strong>SIN RECIBO</strong>: hay que cobrar ese servicio; va solo a Conciliaciones.</p>
             <p>· Marca <strong>Lejanía</strong> si la recogida fue lejos (reconocimiento extra al técnico). Solo <strong>efectivo</strong> cuenta como plata en manos del técnico; lo digital ya entró a la empresa.</p>
             <p>· <strong>CANCELADO</strong>: el técnico ya había salido, así que se le reconoce el viaje perdido con la tarifa fija de cancelado. Con el lápiz de <strong>Pago téc.</strong> lo ajustas al viaje real (y también puedes marcarle lejanía, recargo o dejar una nota). No hay cobro al cliente.</p>
-            <p>· <strong>INGRESO ADICIONAL</strong>: plata que el técnico recibió por fuera de los servicios (un saldo viejo, la cartera de una veterinaria, un abono). La registra él desde su app (Mis pagos › Ingresos) o tú en el panel <strong>Ingresos adicionales</strong> de arriba, con su soporte. Entra al cuadre como línea aparte —el efectivo se lo pides, lo digital ya está en la empresa— y <strong>no cambia el valor ni el pago de ningún servicio</strong>: si es un saldo, aplícalo en Cartera. Su valor no se edita en la tabla: se anula (con motivo) y se registra de nuevo, y luego <strong>Actualizar cuadre</strong>.</p>
+            <p>· <strong>INGRESO ADICIONAL</strong>: plata que el técnico recibió por fuera de los servicios (un saldo viejo, la cartera de una veterinaria, un abono). La registra él desde su app (Mis pagos › Ingresos) o tú en el panel <strong>Ingresos adicionales</strong> de arriba, con su soporte. Entra al cuadre como línea aparte —el efectivo se lo pides, lo digital ya está en la empresa— y <strong>no cambia el valor ni el pago de ningún servicio</strong>: si es el saldo de un servicio, ya validado, usa <strong>Aplicar al pago</strong> en ese panel (queda amarrado al pago; no lo registres también en Cartera). Su valor no se edita en la tabla: se anula (con motivo) y se registra de nuevo, y luego <strong>Actualizar cuadre</strong>.</p>
           </Paso>
           <Paso n={3} titulo="Cerrar el cuadre">
             <p>· Antes de cerrar, el <strong>técnico firma el cuadre desde su app</strong> (Mis pagos › Cuadres — le aparece un aviso apenas la abre): el chip junto al estado te dice si ya firmó, si firmó otra versión (los montos cambiaron después) o si sigue sin firmar. <strong>Sin su firma el cierre queda bloqueado</strong>; solo puedes forzarlo escribiendo un motivo que queda registrado en el cuadre.</p>
