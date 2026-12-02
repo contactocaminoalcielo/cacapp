@@ -7,8 +7,8 @@
 // ¿Qué es «un servicio pendiente de pago de la veterinaria»? Todas estas a la vez:
 //   1. Es de esa vet (`aliado_origen_id`), no está CANCELADO ni es CORTESÍA, y es del
 //      corte en adelante (FECHA_CORTE: lo anterior no se opera, ver corte_datos_9_junio).
-//      Los de la ALCALDÍA (`servicios.es_alcaldia`, migr. 199) quedan fuera: los paga
-//      la Alcaldía, no la clínica (PROVISIONAL hasta que David confirme quién paga).
+//      Los de la ALCALDÍA (`servicios.es_alcaldia`, migr. 199) SÍ cuentan: los paga
+//      la veterinaria (David, 2-dic-2026).
 //   2. El plan lo paga la VETERINARIA y no el propietario. Se decide con
 //      `veterinariaPagaPlan` (la misma regla que la carta de entrega, Producción y la
 //      app del mensajero): manda el último recibo del técnico (VETERINARIA vs
@@ -103,7 +103,6 @@ export function clasificarServicioCartera({ svc, pago = null, recibos = [], hoy 
   const nada = { cuenta: null, saldo: 0, motivo: '' }
   if (!svc?.aliado_origen_id) return nada
   if (svc.estado === 'CANCELADO' || svc.estado_pago === 'CORTESIA') return nada
-  if (svc.es_alcaldia === true) return nada   // lo paga la Alcaldía (provisional, ver arriba)
   const fecha = String(svc.fecha_ingreso || '').slice(0, 10)
   if (corte && fecha && fecha < corte) return nada
 

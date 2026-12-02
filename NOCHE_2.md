@@ -44,8 +44,8 @@ Un servicio es «pendiente de pago de la veterinaria» si cumple TODO:
 8. **Facturación mensual recogida a domicilio**: `comision_descontada = false` y `valor_total` en BRUTO,
    pero la vet de facturación mensual debe el NETO (migr. 020). Se resta `comision_aliado −
    comision_pagada` (migr. 166) del saldo, nunca por debajo de 0. Motivo: «neto sin comisión».
-9. **Alcaldía excluida (PROVISIONAL)**: los servicios con `servicios.es_alcaldia = true` (migr. 199) no
-   cuentan, porque los paga la Alcaldía y no la clínica. **Hasta que David confirme quién paga** esos
+9. **Alcaldía: SÍ cuenta** (David, 2-dic: los servicios `es_alcaldia` los paga la veterinaria). Texto viejo:
+   ~~excluida de forma provisional hasta que David confirme quién paga~~ esos
    servicios; si los paga la vet, se quita una línea en `clasificarServicioCartera`.
 10. **Sin el cálculo por concepto** de un servicio, no se cuenta con el saldo completo (colaría
     adicionales): se salta y el aviso dice «No se pudo calcular todo… confírmalo en Finanzas»; nunca un
@@ -101,6 +101,13 @@ Botones de respuesta rápida: «Ya pagué» · «Necesito el detalle».
 🪤 Meta no admite saltos de línea dentro de una variable: el detalle va en una sola línea separado por comas,
 y con muchos servicios conviene cortarlo («… y 3 más»). Mantenerlo transaccional (sin promoción) para que
 no la recategoricen a MARKETING.
+
+## Decisiones de David (2-dic)
+- Alcaldía → la paga la vet: cuenta en la cartera.
+- Facturación mensual con recibo CLIENTE → la paga la vet. Se corrigió `veterinariaPagaPlan`
+  (`pagoAdicionalesCalculo`), así que la carta de entrega, Producción y el mensajero ya no le cobran
+  ese plan al propietario.
+- No se avisa a la vet: la propuesta de plantilla de abajo queda archivada.
 
 ## Riesgos / dudas para David
 - **FACTURACIÓN MENSUAL con recibo CLIENTE**: aquí cuenta como deuda de la vet (tu regla de la 068), pero

@@ -89,12 +89,12 @@ test('servicio que aún no se recoge: no está pendiente de pago', () => {
   assert.equal(clasif(svc({ estado: 'EN_RECOGIDA' }), [reciboVet]).cuenta, 'PENDIENTE')
 })
 
-test('cancelado, cortesía, antes del corte, sin vet o de la Alcaldía: nunca cuentan', () => {
+test('cancelado, cortesía, antes del corte o sin vet: nunca cuentan; la Alcaldía SÍ', () => {
   assert.equal(clasif(svc({ estado: 'CANCELADO' })).cuenta, null)
   assert.equal(clasif(svc({ estado_pago: 'CORTESIA' })).cuenta, null)
   assert.equal(clasif(svc({ fecha_ingreso: '2026-06-01' })).cuenta, null)
   assert.equal(clasif(svc({ aliado_origen_id: null })).cuenta, null)
-  assert.equal(clasif(svc({ es_alcaldia: true })).cuenta, null)
+  assert.equal(clasif(svc({ es_alcaldia: true })).cuenta, 'PENDIENTE')   // la paga la vet (David, 2-dic)
 })
 
 test('saldo de redondeo (< umbral) no alarma', () => {

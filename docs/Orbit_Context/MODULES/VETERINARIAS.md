@@ -74,7 +74,8 @@ la solicitud antes de «Crear servicio», Registro al elegir la vet y «¿Referi
 - Facturación mensual: lo del mes en curso, y el mes anterior hasta el día 10 inclusive
   (`DIAS_GRACIA_FACTURACION`), se muestra aparte («por facturar») y no sube el nivel. A domicilio
   (`comision_descontada=false`, valor bruto) la vet debe el NETO: se resta `comision_aliado − comision_pagada`.
-- Servicios `es_alcaldia = true` excluidos (PROVISIONAL, hasta confirmar quién los paga). Sin cálculo por
+- Servicios `es_alcaldia = true` SÍ cuentan: los paga la veterinaria (David, 2-dic-2026). Facturación mensual:
+  el plan lo paga SIEMPRE la vet, también con recibo CLIENTE (`veterinariaPagaPlan`). Sin cálculo por
   concepto un servicio no se cuenta y el aviso dice «no se pudo calcular todo»; pagos sin concepto en un
   servicio con adicionales → nota «confirmar el saldo».
 - No coincide a propósito con «Saldo pendiente por veterinaria» de Finanzas › Cartera, que suma todo el saldo de los

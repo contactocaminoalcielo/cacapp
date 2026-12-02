@@ -54,9 +54,14 @@ const nombreItem = it =>
 /**
  * ¿La veterinaria le paga el plan a Camino? Manda el último recibo del técnico
  * (es cuando de verdad se sabe quién paga); sin recibo, la marca del servicio.
+ * Excepción: con FACTURACIÓN MENSUAL el plan lo paga SIEMPRE la veterinaria, aunque
+ * el recibo haya salido a nombre del cliente (David, 2-dic-2026; migr. 068: el técnico
+ * recoge cero y el aliado paga con la factura del mes). Antes la carta de entrega y el
+ * mensajero le cobraban ese saldo al propietario mientras la cartera se lo atribuía a la vet.
  */
 export function veterinariaPagaPlan(svc, recibos = []) {
   if (!svc?.aliado_origen_id) return false
+  if (svc.aliados?.modalidad_comision === 'FACTURACION_MENSUAL') return true
   const ultimo = [...recibos].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
   if (ultimo?.tipo) return ultimo.tipo === 'VETERINARIA'
   return svc.comision_descontada === true || MODALIDADES_VET_PAGA.includes(svc.aliados?.modalidad_comision)

@@ -101,6 +101,9 @@ test('quién paga el plan: manda el último recibo', () => {
   assert.equal(veterinariaPagaPlan({ aliado_origen_id: 'v', comision_descontada: true }, [{ tipo: 'CLIENTE', created_at: '1' }]), false)
   assert.equal(veterinariaPagaPlan({ aliado_origen_id: 'v', comision_descontada: false, aliados: { modalidad_comision: 'FACTURACION_MENSUAL' } }), true)
   assert.equal(veterinariaPagaPlan({ aliado_origen_id: 'v', comision_descontada: false, aliados: { modalidad_comision: 'DESCUENTO_INMEDIATO' } }), false)
+  // Facturación mensual: la vet paga el plan aunque el recibo salga a nombre del CLIENTE (David, 2-dic).
+  assert.equal(veterinariaPagaPlan({ aliado_origen_id: 'v', aliados: { modalidad_comision: 'FACTURACION_MENSUAL' } }, [{ tipo: 'CLIENTE', created_at: '1' }]), true)
+  assert.equal(veterinariaPagaPlan({ aliado_origen_id: 'v', aliados: { modalidad_comision: 'CREDITO_ACUMULADO' } }, [{ tipo: 'CLIENTE', created_at: '1' }]), false)
   assert.equal(veterinariaPagaPlan({ aliado_origen_id: null, comision_descontada: true }), false)
 })
 
