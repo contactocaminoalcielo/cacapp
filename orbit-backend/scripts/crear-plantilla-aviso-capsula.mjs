@@ -37,8 +37,20 @@ async function agenteDeFamilias() {
   return { ...rows[0], linea }
 }
 
+async function crearSinFoto() {
+  // David (2-dic-2026): no es necesaria la foto — plantilla solo de texto.
+  const agente = await agenteDeFamilias()
+  console.log(`Agente: ${agente.nombre} (#${agente.id}) · línea ${agente.linea}`)
+  const r = await crearPlantilla({
+    nombre: NOMBRE, idioma: IDIOMA, categoria: 'UTILITY', formato: 'POSITIONAL', agenteId: agente.id,
+    componentes: [{ type: 'BODY', text: CUERPO_PLANTILLA, example: { body_text: [EJEMPLO] } }],
+  })
+  console.log(JSON.stringify(r.body, null, 2))
+  if (r.body.ok) await estado()
+}
+
 async function crear() {
-  if (!rutaImagen) throw new Error('Falta la foto: crear /ruta/a/capsula.jpg (JPG o PNG, la foto informativa de la cápsula).')
+  if (!rutaImagen) return crearSinFoto()
   const imagen = fs.readFileSync(rutaImagen)
   const mime = /\.png$/i.test(rutaImagen) ? 'image/png' : 'image/jpeg'
   const agente = await agenteDeFamilias()

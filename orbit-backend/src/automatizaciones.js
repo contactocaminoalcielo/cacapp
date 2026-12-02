@@ -179,7 +179,7 @@ export const FLUJOS = [
   {
     clave: 'aviso_capsula',
     nombre: 'Cápsula de los Recuerdos entregada',
-    descripcion: 'Cuando el técnico guarda el recibo con «Entrega de recordatorios básicos» y el plan trae la Cápsula de los Recuerdos, la familia recibe con una foto informativa qué contiene (soporte Lazos de Amor, mechón, huella impresa y amuleto Huella Corazón) y que se dejó el mismo día en el lugar de la recolección; si fue en una veterinaria, que la pida allí. Solo dentro de las 24 h siguientes a la recogida (un recibo regenerado después no lo dispara). Nunca sale a un número del personal ni de una veterinaria.',
+    descripcion: 'Cuando el técnico guarda el recibo con «Entrega de recordatorios básicos» y el plan trae la Cápsula de los Recuerdos, la familia recibe qué contiene (soporte Lazos de Amor, mechón, huella impresa y amuleto Huella Corazón) y que se dejó el mismo día en el lugar de la recolección; si fue en una veterinaria, que la pida allí. Solo dentro de las 24 h siguientes a la recogida (un recibo regenerado después no lo dispara). Nunca sale a un número del personal ni de una veterinaria.',
     quien: 'A la familia',
     cron: 'Cada 10 min, 8:00 a 20:00',
     interruptor: { modulo: 'AVISO_CAPSULA', clave: 'activo' },

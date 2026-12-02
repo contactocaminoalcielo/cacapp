@@ -58,6 +58,9 @@ desmarcó la casilla entre la corrida y el envío → EXCLUIDO).
   familia responde.
 
 ## Plantilla de Meta a crear y aprobar (David)
+
+> **2-dic-2026: David decidió SIN FOTO.** La plantilla es solo texto (sin encabezado); `crear` sin
+> ruta la crea así y el envío ya no exige imagen. Lo de la foto de abajo queda como opción futura.
 - **Nombre:** `capsula_recuerdos_entregada` · **Idioma:** `es_MX` · **Categoría:** UTILITY
 - **WABA:** la de FAMILIAS (`1048633974692786`, agente FAMILIAS, línea `1317926468072324`).
   ⚠️ Una plantilla vive en UNA WABA: si se crea en la de veterinarias, no sale.

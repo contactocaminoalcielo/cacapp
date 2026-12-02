@@ -194,7 +194,9 @@ async function prepararEnvio(cfg, r) {
   // La plantilla vive en la WABA de familias (memory/recibo_linea_por_destinatario.md).
   const linea = await lineaFamilias()
   if (!linea) return { motivo: 'sin_linea_familias' }
-  if (!await hayImagen(r, plantilla, linea)) return { motivo: 'sin_imagen' }
+  // Sin foto obligatoria (David, 2-dic-2026): la plantilla es solo texto. Si
+  // algún día se pone AVISO_CAPSULA.imagen_url (y la plantilla tiene cabecera
+  // de IMAGEN), se manda; si no, sale sin cabecera.
   return { plantilla, linea }
 }
 
