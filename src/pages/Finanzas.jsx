@@ -233,11 +233,11 @@ export default function Finanzas() {
 
   // ── State comisiones ────────────────────────────────────────────────────────
   // Pago de comisiones con comprobante (migr. 243). Reemplaza a «Liquidar
-  // pendientes», que marcaba todo pagado sin comprobante ni responsable.
+  // pendientes», que marcaba todo pagado sin comprobante ni responsable: David la
+  // mandó QUITAR el 2-dic-2026 (todo pago de comisión lleva comprobante).
   const [pagoComisionGrupo, setPagoComisionGrupo] = useState(null)  // null | { aliado, servicios }
   const [pagosComision,     setPagosComision]     = useState({})    // { aliado_id: [pago + detalle] }
   const [personalPagos,     setPersonalPagos]     = useState({})    // { personal.id: { nombre, apellido } }
-  const [liquidandoAliado,  setLiquidandoAliado]  = useState(null)  // null | aliado_id («Marcar pagadas sin comprobante»)
   const [expandedAliados,   setExpandedAliados]   = useState(new Set())
   // Buscador de veterinarias (REPORTE ORBIT 2026-11-25): por nombre, sin tildes
   // y en cualquier orden de palabras (lib/busqueda).
@@ -1879,76 +1879,6 @@ export default function Finanzas() {
       await showAlert('Ese pago ya estaba registrado (doble clic): no se guardó dos veces.', { title: 'Pago ya registrado', variant: 'warning' })
   }
 
-  // ── Marcar pagadas SIN comprobante (la antigua «Liquidar pendientes») ──────
-  // Se conserva como acción SECUNDARIA hasta que David decida si se quita
-  // (revisión del 1-dic-2026): no deja comprobante, ni método, ni fecha real,
-  // ni quién pagó. El camino normal es «Registrar pago» (migr. 243).
-  // ⚠️ Hasta la migración 166 esta función NO podía funcionar: insertaba UNA fila
-  // en `comisiones_aliados` sin `servicio_id`, que es NOT NULL — reventaba con
-  // 23502 DESPUÉS de haber marcado los servicios. La tabla tenía 0 filas.
-  // Ahora liquida servicio por servicio y NO toca `comision_descontada`: esa
-  // bandera significa "el valor_total guardado ya viene neto" y moverla cambiaría
-  // la plata del servicio (el cuadre le vuelve a sumar la comisión al total a
-  // cobrar). Lo que se paga se registra en `comision_pagada`.
-  async function liquidarAliado(aliadoId) {
-    const grupo = comisionesPorAliado.find(g => g.aliado.id_aliado === aliadoId)
-    if (!grupo) return
-    const pendienteDe = s => pendienteComision({ ...s, comision_descontada: false })
-    const pendientes = grupo.servicios.filter(s => pendienteComision(s) > 0)
-    if (!pendientes.length) {
-      await showAlert('No hay comisiones pendientes para este aliado.', { title: 'Aviso', variant: 'warning' })
-      return
-    }
-    const totalPendiente = pendientes.reduce((a, s) => a + pendienteDe(s), 0)
-    if (!await confirm(
-      `Se marcarán como PAGADAS ${pendientes.length} comisión(es) de ${grupo.aliado.nombre} por ${fmt(totalPendiente)} `
-      + 'SIN comprobante: no queda soporte del pago, ni método, ni fecha real, ni quién lo hizo. '
-      + 'Si le transfirieron o pagaron por Nequi, cancela y usa «Registrar pago» para adjuntar el comprobante. '
-      + 'Dejarán de aparecer como pendientes, también para el técnico en la calle.',
-      { title: 'Marcar pagadas sin comprobante', variant: 'warning', confirmLabel: 'Marcar sin comprobante' })) return
-
-    setLiquidandoAliado(aliadoId)
-    try {
-      const modalidad = grupo.aliado.modalidad_comision
-      const estadoComision =
-        modalidad === 'CREDITO_ACUMULADO'    ? 'ACUMULADA'  :
-        modalidad === 'FACTURACION_MENSUAL'  ? 'FACTURADA'  : 'PAGADA'
-
-      // 1. El libro: una fila POR SERVICIO (servicio_id es NOT NULL).
-      const { error: e2 } = await db
-        .from('comisiones_aliados')
-        .insert(pendientes.map(s => ({
-          aliado_id:         aliadoId,
-          servicio_id:       s.id,
-          valor_comision:    pendienteDe(s),
-          modalidad_pago:    modalidad,
-          estado:            estadoComision,
-          fecha_generacion:  today(),
-          fecha_liquidacion: today(),
-          via:               'LIQUIDACION',
-          pagado_por:        personalData?.id || null,
-          notas:             `Marcada pagada SIN comprobante desde Finanzas › Comisiones (${pendientes.length} servicio${pendientes.length !== 1 ? 's' : ''}).`,
-        })))
-      if (e2) throw e2
-
-      // 2. Lo pagado queda en el servicio, que es de donde sale "pendiente".
-      for (const s of pendientes) {
-        const { error: e1 } = await db
-          .from('servicios')
-          .update({ comision_pagada: (Number(s.comision_pagada) || 0) + pendienteDe(s) })
-          .eq('id', s.id)
-        if (e1) throw e1
-      }
-
-      await Promise.all([cargar(), cargarComisiones(true)])
-    } catch (err) {
-      console.error('[Finanzas] Error marcando comisiones pagadas sin comprobante:', err)
-      await showAlert(parsearErrorDB(err), { title: 'Error al marcar pagadas' })
-    } finally {
-      setLiquidandoAliado(null)
-    }
-  }
-
   // ── Modal pago — abrir ──────────────────────────────────────────────────────
   function abrirPagoModal(svc) {
     setPagoModal(svc)
@@ -2688,22 +2618,6 @@ export default function Finanzas() {
                                   ))}
                                 </tbody>
                               </table>
-                            </div>
-                          )}
-                          {/* Acción SECUNDARIA: la antigua «Liquidar pendientes». Queda
-                              discreta y dentro de la vet desplegada; el camino normal es
-                              «Registrar pago» con comprobante. David decide si se quita. */}
-                          {isExpanded && pendientes.length > 0 && (
-                            <div className="flex justify-end px-4 py-2 border-t" style={{ borderColor: 'rgba(30,80,40,0.06)' }}>
-                              <button
-                                type="button"
-                                onClick={() => liquidarAliado(aliado.id_aliado)}
-                                disabled={liquidandoAliado === aliado.id_aliado}
-                                title="Marca todas las pendientes como pagadas SIN dejar comprobante ni responsable"
-                                className="text-[11px] font-semibold text-gray-400 hover:text-gray-700 underline underline-offset-2 disabled:opacity-60"
-                              >
-                                {liquidandoAliado === aliado.id_aliado ? 'Marcando…' : 'Marcar pagadas sin comprobante'}
-                              </button>
                             </div>
                           )}
                           {/* Historial de pagos con comprobante (migr. 243): quién,

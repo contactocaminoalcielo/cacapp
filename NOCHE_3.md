@@ -4,6 +4,9 @@ Rama `noche-dic01-3-pago-comisiones` · migración **243** · sin backend.
 Commits: `2e7aa73` (la función) + un segundo commit con lo que pidió la revisión independiente
 (ver «Cambios de la revisión»).
 
+> **2-dic, decisión de David:** se QUITÓ «Marcar pagadas sin comprobante» (la antigua «Liquidar
+> pendientes»). Todo pago de comisión se registra con comprobante. Sin efectivo, aprobado.
+
 ## Qué pedía el reporte
 Finanzas › Comisiones: registrar el pago de comisiones a vets hecho por transferencia o Nequi,
 con fecha, valor, método, comprobante (archivo) y el responsable del pago (persona de `personal`).
