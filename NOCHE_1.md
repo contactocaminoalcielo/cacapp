@@ -169,6 +169,13 @@ porque no es coordinación.)
 3. **Frontend**: `git push` a `main` (Actions). Lleva solo los commits de esta rama.
 
 ## Qué queda APAGADO / sin hacer
+
+> **Actualización 2-dic (decisión de David):** el aviso al propietario es **opcional, nunca
+> automático**. Ya validada la recategorización, coordinación ve «💬 Avisar al propietario
+> (opcional)» en «Cómo cambió el valor a cobrar»: abre WhatsApp (wa.me) con el texto de abajo ya
+> armado y la persona decide si lo envía. Si el servicio es de una vet aliada, antes pide
+> confirmar quién paga la diferencia. Validar sigue siendo de coordinación (se permite que valide
+> quien la hizo). No hay plantilla ni cron.
 ### Aviso al propietario (punto 3): solo documentado, sin código
 No hay un camino limpio para hacerlo hoy:
 - Haría falta un cron nuevo en el backend que lea las novedades sin avisar, una tabla para

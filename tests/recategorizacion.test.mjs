@@ -170,3 +170,25 @@ test('sin_detalle (bundle viejo, la DB lo rellena): se puede validar pero no tra
   assert.equal(textoCambioRango(info), null)
   assert.equal(textoCambioPeso(info), '→ 12 kg')
 })
+
+test('mensajeAvisoPropietario: texto completo con rango cobrado y omisiones', async () => {
+  const { mensajeAvisoPropietario } = await import('../src/lib/recategorizacion.js')
+  const info = infoRecategorizacion({
+    tipo_novedad: 'RECATEGORIZACION_PESO', valor_antes: 189000, valor_despues: 219000,
+    descripcion: 'x', recategorizacion: {
+      rango_antes: '1-10KG', rango_despues: '11-20KG', peso_antes_kg: 10.5, peso_despues_kg: 12.3,
+    },
+  })
+  const m = mensajeAvisoPropietario({ info, cliente: 'María Pérez', mascota: 'Luna', plan: 'Básico' })
+  assert.match(m, /^Hola María, te escribimos de Camino al Cielo sobre el servicio de Luna\./)
+  assert.match(m, /registramos 12,3 kg, lo que corresponde al rango de 11-20 kg del plan Básico \(antes estaba en el rango de 1-10 kg\)\./)
+  assert.match(m, /se ajustó de .*189\.000 a .*219\.000\./)
+  assert.doesNotMatch(m, /undefined|null|NaN/)
+
+  // Sin datos: no inventa rango, peso ni valores.
+  const vacio = mensajeAvisoPropietario({
+    info: infoRecategorizacion({ tipo_novedad: 'RECATEGORIZACION_PESO', descripcion: '', recategorizacion: { sin_detalle: true } }),
+    cliente: '', mascota: 'Toby', plan: null,
+  })
+  assert.equal(vacio, 'Hola, te escribimos de Camino al Cielo sobre el servicio de Toby. Si tienes alguna duda, responde este mensaje y con gusto te ayudamos.')
+})

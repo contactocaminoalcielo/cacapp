@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { db } from '@/lib/supabase'
 import { useAuth } from '@/contexts/AuthContext'
-import { fmt, fmtDateTime } from '@/lib/utils'
+import { fmt, fmtDateTime, waLink } from '@/lib/utils'
 import { trazaValorServicio, MOTIVO_VALOR_LABEL } from '@/lib/servicios'
-import { infoRecategorizacion, textoCambioRango, textoCambioPeso, ORIGEN_RECAT_LABEL } from '@/lib/recategorizacion'
+import { infoRecategorizacion, textoCambioRango, textoCambioPeso, ORIGEN_RECAT_LABEL, mensajeAvisoPropietario } from '@/lib/recategorizacion'
 
 const ICONO = {
   PESO:         '⚖️',
@@ -95,9 +95,12 @@ function DetalleRecat({ paso, servicioId, puedeValidar, onValidada }) {
       )}
       {info.estructurado && (
         info.revisadoEn ? (
-          <div className="mt-1 font-semibold text-[#15803D]">
-            ✓ Validada{info.revisor ? ` por ${info.revisor}` : ''} · {fmtDateTime(info.revisadoEn)}
-          </div>
+          <>
+            <div className="mt-1 font-semibold text-[#15803D]">
+              ✓ Validada{info.revisor ? ` por ${info.revisor}` : ''} · {fmtDateTime(info.revisadoEn)}
+            </div>
+            {puedeValidar && <AvisoPropietario info={info} servicioId={servicioId} />}
+          </>
         ) : (
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <span className="font-bold px-1.5 py-0.5 rounded-full"
@@ -115,6 +118,59 @@ function DetalleRecat({ paso, servicioId, puedeValidar, onValidada }) {
           </div>
         )
       )}
+    </div>
+  )
+}
+
+/**
+ * Aviso al propietario: OPCIONAL, nunca automático (David, 2-dic). Solo aparece
+ * ya validada la recategorización. Abre WhatsApp (wa.me) con el texto armado; la
+ * persona lo revisa y decide si lo envía. Si el servicio es de una veterinaria
+ * aliada, primero avisa: muchas veces la diferencia la paga la vet, no la familia.
+ */
+function AvisoPropietario({ info, servicioId }) {
+  const [estado, setEstado] = useState(null)   // null | 'cargando' | { url, vet } | { error }
+
+  async function preparar() {
+    setEstado('cargando')
+    const { data, error } = await db.from('servicios')
+      .select('aliado_origen_id, aliados:aliado_origen_id(nombre), planes(nombre), mascotas(nombre, clientes(nombre, apellido, whatsapp))')
+      .eq('id', servicioId).maybeSingle()
+    if (error || !data) { setEstado({ error: 'No se pudo leer el servicio' }); return }
+    const cli = data.mascotas?.clientes
+    if (!cli?.whatsapp) { setEstado({ error: 'El propietario no tiene WhatsApp registrado' }); return }
+    const texto = mensajeAvisoPropietario({
+      info, cliente: cli.nombre, mascota: data.mascotas?.nombre, plan: data.planes?.nombre,
+    })
+    const url = waLink(cli.whatsapp, texto)
+    const vet = data.aliado_origen_id ? (data.aliados?.nombre || 'una veterinaria aliada') : null
+    if (vet) { setEstado({ url, vet }); return }   // pide confirmar antes de abrir
+    window.open(url, '_blank', 'noopener')
+    setEstado(null)
+  }
+
+  if (estado && estado.vet) {
+    return (
+      <div className="mt-1 rounded-md px-2 py-1" style={{ background: '#FEF3C7', border: '1px solid #FCD34D', color: '#92400E' }}>
+        Este servicio es de <b>{estado.vet}</b>: confirma quién paga la diferencia antes de avisarle a la familia.
+        <div className="mt-1 flex gap-2">
+          <button type="button" className="font-bold underline"
+            onClick={() => { window.open(estado.url, '_blank', 'noopener'); setEstado(null) }}>
+            Abrir WhatsApp igual
+          </button>
+          <button type="button" className="underline" onClick={() => setEstado(null)}>Cancelar</button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2">
+      <button type="button" onClick={preparar} disabled={estado === 'cargando'}
+        className="font-bold px-2 py-0.5 rounded-md border disabled:opacity-60 transition-opacity"
+        style={{ borderColor: '#16A34A', color: '#15803D', background: '#F0FDF4' }}>
+        {estado === 'cargando' ? 'Preparando…' : '💬 Avisar al propietario (opcional)'}
+      </button>
+      {estado?.error && <span className="text-[#B91C1C]">{estado.error}</span>}
     </div>
   )
 }

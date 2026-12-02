@@ -241,3 +241,39 @@ export function lineasRecategorizacion(info) {
   if (info.origen && ORIGEN_RECAT_LABEL[info.origen]) out.push(`Desde: ${ORIGEN_RECAT_LABEL[info.origen]}`)
   return out
 }
+
+/**
+ * Mensaje OPCIONAL al propietario (David, 2-dic): no sale automático. Coordinación
+ * lo abre por wa.me desde el historial de valor, ya validada la recategorización,
+ * y lo revisa en WhatsApp antes de enviarlo. Usa el texto de la plantilla
+ * propuesta en NOCHE_1 y omite lo que no se conozca en vez de inventarlo.
+ * El rango anterior es el COBRADO cuando difiere de la ficha: es lo que la familia pagó.
+ */
+export function mensajeAvisoPropietario({ info, cliente, mascota, plan }) {
+  if (!info) return ''
+  const nombre = String(cliente || '').trim().split(/\s+/)[0] || ''
+  const masc   = String(mascota || '').trim() || 'tu mascota'
+  const kg     = fmtKg(info.pesoDespues)
+  const nuevo  = etiquetaRango(info.rangoDespues)
+  const antes  = etiquetaRango(info.rangoAntesCobrado || info.rangoAntes)
+  const vA = info.valorAntes ?? info.valorPlanAntes
+  const vD = info.valorDespues ?? info.valorPlanDespues
+
+  const partes = [`Hola${nombre ? ` ${nombre}` : ''}, te escribimos de Camino al Cielo sobre el servicio de ${masc}.`]
+  let pesaje = ''
+  if (kg) {
+    pesaje = `Al pesar a ${masc} en nuestras instalaciones registramos ${kg}`
+    if (nuevo) pesaje += `, lo que corresponde al rango de ${nuevo}${plan ? ` del plan ${plan}` : ''}`
+  } else if (nuevo) {
+    pesaje = `Al pesar a ${masc} en nuestras instalaciones su peso corresponde al rango de ${nuevo}${plan ? ` del plan ${plan}` : ''}`
+  }
+  if (pesaje) {
+    if (antes && antes !== nuevo) pesaje += ` (antes estaba en el rango de ${antes})`
+    partes.push(pesaje + '.')
+  }
+  if (vA != null && vD != null && vA !== vD) {
+    partes.push(`${pesaje ? 'Por eso el' : 'El'} valor del servicio se ajustó de ${fmt(vA)} a ${fmt(vD)}.`)
+  }
+  partes.push('Si tienes alguna duda, responde este mensaje y con gusto te ayudamos.')
+  return partes.join(' ')
+}
