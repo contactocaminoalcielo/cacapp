@@ -3,6 +3,13 @@
 Rama `noche-dic01-4-ingreso-adicional` · migración **244** · REPORTE ORBIT (urgencia alta),
 módulo Técnicos › Registro de pagos.
 
+> **2-dic, decisiones de David:** tope de $20 M aprobado. Un «Saldo de otro servicio» **exige** el
+> servicio de referencia (front + RPC: `SERVICIO_REQUERIDO`). Para saber a qué pago corresponde, coordinación
+> usa **«Aplicar al pago»** en el panel (RPC `aplicar_ingreso_adicional`): solo VALIDADOS, una vez, nunca más
+> que el saldo; en una transacción abona `valor_pagado`/`estado_pago`, deja la novedad PAGO_RECIBIDO, copia el
+> soporte a `recibo_comprobantes` y sella `aplicado_en/aplicado_por/aplicado_novedad_id`. Un ingreso aplicado
+> ya no se puede anular. Las notas del servicio dicen que NO se registre a mano en Cartera (contaría doble).
+
 ## Qué se hizo
 
 El técnico (y el mensajero) puede registrar plata que recibió y que **no es del servicio que

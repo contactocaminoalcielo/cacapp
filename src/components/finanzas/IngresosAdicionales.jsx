@@ -20,10 +20,11 @@ import {
 import {
   TIPOS_INGRESO, METODOS_INGRESO, ESTADOS_INGRESO, etiquetaTipoIngreso, exigeSoporte,
   validarIngreso, valorNumerico, estadoVisibleIngreso, puedeAnularIngreso, desfaseIngresosBorrador,
-  advertenciaIngreso, digitalesPorValidar,
+  advertenciaIngreso, digitalesPorValidar, puedeAplicarIngreso,
 } from '@/lib/ingresosAdicionales'
 import {
   listarIngresosTecnico, registrarIngresoAdicional, validarIngresoAdicional, anularIngresoAdicional,
+  aplicarIngresoAdicional,
   abrirSoporteIngreso, subirSoporteIngreso, buscarServiciosReferencia, buscarVeterinariasReferencia,
 } from '@/lib/ingresosAdicionalesApi'
 
@@ -163,7 +164,7 @@ function FormIngresoCoordinacion({ tecnicoId, tecnicoNombre, actorId, onClose, o
   }
 
   async function guardar(confirmarAdvertencia = false) {
-    const e = validarIngreso({ ...f, tecnicoId, soportePath, subiendoSoporte: subiendo })
+    const e = validarIngreso({ ...f, tecnicoId, soportePath, servicioId: ref?.servicioId, subiendoSoporte: subiendo })
     if (e) { setErr(e); return }
     setGuardando(true); setErr('')
     try {
@@ -228,7 +229,7 @@ function FormIngresoCoordinacion({ tecnicoId, tecnicoNombre, actorId, onClose, o
           {modoRef && (
             <div>
               <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">
-                {modoRef === 'veterinaria' ? 'Veterinaria' : 'Servicio'} de referencia <span className="font-normal normal-case text-gray-400">(opcional · no se le abona)</span>
+                {modoRef === 'veterinaria' ? 'Veterinaria' : 'Servicio'} de referencia <span className="font-normal normal-case text-gray-400">{f.tipo === 'SALDO_SERVICIO' ? '(obligatorio · se abona después con «Aplicar al pago»)' : '(opcional)'}</span>
               </label>
               <BuscadorReferencia modo={modoRef} valor={ref} onElegir={r => { setAdv(''); setRef(r) }} />
             </div>
@@ -347,13 +348,14 @@ export default function IngresosAdicionalesPanel({
   tecnicoId, tecnicoNombre, cuadre = null, cuadreItems = [], puedeEditar = false, actorId = null,
   onActualizarCuadre = null,
 }) {
-  const { alert: showAlert } = useConfirm()
+  const { alert: showAlert, confirm } = useConfirm()
   const [lista, setLista] = useState(null)   // null = cargando
   const [err, setErr] = useState('')
   const [formAbierto, setFormAbierto] = useState(false)
   const [accion, setAccion] = useState(null) // { tipo: 'anular'|'validar', ing }
   const [verTodos, setVerTodos] = useState(false)
   const [validando, setValidando] = useState(null)   // id del ingreso validándose
+  const [aplicando, setAplicando] = useState(null)   // id del ingreso aplicándose al pago
   const pedido = useRef(0)
 
   async function cargar() {
@@ -419,6 +421,27 @@ export default function IngresosAdicionalesPanel({
       setValidando(null)
     }
   }
+  // Aplicar al pago del servicio de referencia (David, 2-dic-2026): así queda
+  // amarrado a qué pago corresponde y no hay que registrarlo a mano en Cartera.
+  async function aplicarAlPago(ing) {
+    const masc = ing.servicio?.mascotas?.nombre || 'el servicio de referencia'
+    if (!await confirm(
+      `Se abonarán ${fmt(ing.valor)} (${ing.metodo}) al pago del servicio de ${masc}. `
+      + 'Queda la novedad del pago en su bitácora y, si tiene soporte, el comprobante en el servicio. '
+      + 'No lo registres también en Cartera: se contaría dos veces.',
+      { title: 'Aplicar al pago', confirmLabel: `Aplicar ${fmt(ing.valor)}` })) return
+    setAplicando(ing.id)
+    try {
+      const r = await aplicarIngresoAdicional(ing.id, actorId)
+      await cargar()
+      if (r?.ya_aplicado) await showAlert('Ese ingreso ya estaba aplicado: no se abonó dos veces.', { title: 'Ya aplicado', variant: 'warning' })
+    } catch (ex) {
+      await showAlert(parsearErrorDB(ex), { title: 'No se pudo aplicar' })
+    } finally {
+      setAplicando(null)
+    }
+  }
+
   // En un borrador, solo los que están dentro bloquean su cierre; sin borrador
   // abierto se muestran todos los pendientes (bloquearán el próximo cierre).
   const porValidar = digitalesPorValidar(lista || [], borrador ? cuadreItems : null)
@@ -549,6 +572,12 @@ export default function IngresosAdicionalesPanel({
                           {ing.validado_al_cerrar ? 'al cerrar · ' : ''}{nombrePersona(ing.validador) || '—'}
                         </div>
                       )}
+                      {ing.aplicado_en && (
+                        <div className="text-[10px] font-bold text-green-700 mt-0.5 whitespace-nowrap"
+                          title={`Novedad de pago ${ing.aplicado_novedad_id || ''}`}>
+                          ✓ Aplicado al pago · {fechaCorta(ing.aplicado_en)}{nombrePersona(ing.aplicador) ? ` · ${nombrePersona(ing.aplicador)}` : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-1 justify-end">
@@ -564,7 +593,14 @@ export default function IngresosAdicionalesPanel({
                             <ShieldCheck size={12} /> Validar
                           </button>
                         )}
-                        {puedeEditar && puedeAnularIngreso(ing, { esCoordinacion: true }) && (
+                        {puedeEditar && puedeAplicarIngreso(ing) && (
+                          <button onClick={() => aplicarAlPago(ing)} disabled={aplicando === ing.id}
+                            title="Abona este ingreso al pago de su servicio de referencia y lo deja amarrado a ese pago"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap">
+                            <Coins size={12} /> {aplicando === ing.id ? 'Aplicando…' : 'Aplicar al pago'}
+                          </button>
+                        )}
+                        {puedeEditar && puedeAnularIngreso(ing, { esCoordinacion: true }) && !ing.aplicado_en && (
                           <button onClick={() => setAccion({ tipo: 'anular', ing })} title="Anular (con motivo)"
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-red-600 hover:bg-red-50">
                             <Ban size={12} /> Anular

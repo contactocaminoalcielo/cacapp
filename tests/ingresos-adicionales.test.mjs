@@ -7,7 +7,7 @@ import {
   carpetaSoporteIngreso, digitalesPorValidar,
 } from '../src/lib/ingresosAdicionales.js'
 
-const BASE = { valor: '150.000', tipo: 'SALDO_SERVICIO', metodo: 'EFECTIVO', concepto: 'Saldo de LUNA, lo pagó la señora Marta' }
+const BASE = { valor: '150.000', tipo: 'SALDO_SERVICIO', metodo: 'EFECTIVO', concepto: 'Saldo de LUNA, lo pagó la señora Marta', servicioId: 'svc-luna' }
 
 test('efectivo con concepto: se guarda sin soporte', () => {
   assert.equal(validarIngreso(BASE), null)
@@ -138,4 +138,19 @@ test('digitales por validar: bloquean el cierre solo si están en el borrador', 
   const items = ['a', 'b', 'c'].map(id => ({ es_ingreso_adicional: true, ingreso_adicional_id: id }))
   assert.deepEqual(digitalesPorValidar(ingresos, items).map(i => i.id), ['a'])
   assert.deepEqual(digitalesPorValidar(ingresos).map(i => i.id), ['a', 'd'])
+})
+
+test('saldo de otro servicio exige el servicio; aplicar al pago solo validado y una vez (David, 2-dic)', async () => {
+  const { validarIngreso, puedeAplicarIngreso, puedeAnularIngreso } = await import('../src/lib/ingresosAdicionales.js')
+  const base = { valor: '80000', tipo: 'SALDO_SERVICIO', metodo: 'EFECTIVO', concepto: 'Saldo de ROCKY' }
+  assert.match(validarIngreso(base), /servicio/)
+  assert.equal(validarIngreso({ ...base, ref: { servicioId: 's1' } }), null)
+  assert.equal(validarIngreso({ ...base, servicioId: 's1' }), null)
+  assert.equal(validarIngreso({ ...base, tipo: 'ABONO' }), null)   // el abono suelto sigue sin exigirlo
+
+  assert.equal(puedeAplicarIngreso({ estado: 'REGISTRADO', servicio_id: 's1' }), false)
+  assert.equal(puedeAplicarIngreso({ estado: 'VALIDADO', servicio_id: null }), false)
+  assert.equal(puedeAplicarIngreso({ estado: 'VALIDADO', servicio_id: 's1' }), true)
+  assert.equal(puedeAplicarIngreso({ estado: 'VALIDADO', servicio_id: 's1', aplicado_en: '2026-12-02' }), false)
+  assert.equal(puedeAnularIngreso({ estado: 'VALIDADO', servicio_id: 's1', aplicado_en: '2026-12-02' }, { esCoordinacion: true }), false)
 })

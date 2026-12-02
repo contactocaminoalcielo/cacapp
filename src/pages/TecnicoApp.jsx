@@ -4345,7 +4345,7 @@ function IngresosAdicionalesTab({ tecnico }) {
         {modoRef && (
           <div>
             <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">
-              {modoRef === 'veterinaria' ? '¿Qué veterinaria?' : '¿De qué mascota?'} <span className="font-normal normal-case text-gray-400">(opcional)</span>
+              {modoRef === 'veterinaria' ? '¿Qué veterinaria?' : '¿De qué mascota?'} <span className="font-normal normal-case text-gray-400">{form.tipo === 'SALDO_SERVICIO' ? '(obligatorio)' : '(opcional)'}</span>
             </label>
             <BuscadorReferencia modo={modoRef} valor={form.ref} onElegir={r => actualizar({ ref: r })} />
           </div>
@@ -4460,6 +4460,7 @@ function IngresosAdicionalesTab({ tecnico }) {
                 </div>
                 <div className="text-[12px] text-gray-700 mt-1">{ing.concepto}</div>
                 {ref && <div className="text-[11px] text-gray-500 mt-0.5">{ref}</div>}
+                {ing.aplicado_en && <div className="text-[11px] font-semibold text-green-700 mt-0.5">✓ Coordinación lo aplicó al pago de ese servicio</div>}
                 <div className="text-[10px] text-gray-400 mt-1">
                   {ing.registrado_en ? new Date(ing.registrado_en).toLocaleString('es-CO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
                   {ing.registrado_por && ing.registrado_por !== tecnico.id ? ' · lo registró coordinación' : ''}

@@ -1,6 +1,10 @@
 /**
  * Ingresos ADICIONALES del técnico (migración 244) — reglas puras, sin red.
  *
+ * 2-dic-2026 (David): un «Saldo de otro servicio» EXIGE el servicio, y
+ * coordinación lo amarra a su pago con «Aplicar al pago» (RPC
+ * aplicar_ingreso_adicional), en vez de registrarlo a mano en Cartera.
+ *
  * Un ingreso adicional es plata que el técnico recibe en la calle y que NO es
  * del servicio que está atendiendo: el saldo viejo de otro servicio, la cartera
  * de una veterinaria, un abono suelto. Antes no tenía dónde quedar: metida en
@@ -120,6 +124,10 @@ export function validarIngreso(f = {}) {
   if (valor > VALOR_MAXIMO_INGRESO) return 'Ese valor parece un error de digitación. Revísalo.'
   if (!TIPOS_INGRESO.some(t => t.key === f.tipo)) return 'Elige de qué es esta plata.'
   if (!METODOS_INGRESO.includes(String(f.metodo || '').toUpperCase())) return 'Elige el medio de pago.'
+  // David (2-dic-2026): un saldo siempre dice de qué servicio es, para poder
+  // amarrarlo después a su pago («Aplicar al pago»). La DB también lo exige.
+  if (f.tipo === 'SALDO_SERVICIO' && !(f.servicioId || f.ref?.servicioId))
+    return 'Elige el servicio al que corresponde este saldo.'
   if (String(f.concepto || '').trim().length < CONCEPTO_MINIMO)
     return 'Explica el concepto: quién pagó y de qué.'
   if (exigeSoporte(f.metodo) && !f.soportePath)
@@ -140,9 +148,18 @@ export function estadoVisibleIngreso(ing) {
 
 /** ¿Puede anularlo quien lo mira? El técnico, solo los suyos sin validar. */
 export function puedeAnularIngreso(ing, { esCoordinacion = false, personalId = null } = {}) {
-  if (!ing || ing.estado === 'ANULADO' || ing.cuadre_id) return false
+  // Ya aplicado al pago de un servicio: anularlo dejaría ese pago sin respaldo.
+  if (!ing || ing.estado === 'ANULADO' || ing.cuadre_id || ing.aplicado_en) return false
   if (esCoordinacion) return true
   return ing.estado === 'REGISTRADO' && ing.tecnico_id === personalId
+}
+
+/**
+ * ¿Se puede aplicar al pago de su servicio de referencia? Solo coordinación,
+ * ya VALIDADO, con servicio y una sola vez (la RPC lo vuelve a exigir).
+ */
+export function puedeAplicarIngreso(ing) {
+  return !!(ing && ing.estado === 'VALIDADO' && ing.servicio_id && !ing.aplicado_en)
 }
 
 /** Fila de cuadre que es un ingreso adicional (no un servicio). */

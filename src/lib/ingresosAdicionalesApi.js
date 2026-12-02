@@ -12,10 +12,12 @@ const SEL_INGRESO = `
   servicio_id, aliado_id, fecha, registrado_por, registrado_en, estado,
   validado_por, validado_en, validacion_nota, validado_al_cerrar,
   anulado_por, anulado_en, anulado_motivo, cuadre_id,
+  aplicado_en, aplicado_por, aplicado_novedad_id,
   servicio:servicio_id ( id, fecha_ingreso, mascotas:mascota_id ( nombre ) ),
   aliado:aliado_id ( nombre ),
   registrador:registrado_por ( nombre, apellido ),
-  validador:validado_por ( nombre, apellido )`
+  validador:validado_por ( nombre, apellido ),
+  aplicador:aplicado_por ( nombre, apellido )`
 
 /**
  * Ingresos de un técnico. Por defecto: todo lo que aún no está en un cuadre
@@ -71,6 +73,18 @@ export async function validarIngresoAdicional(id, nota = null, actorId = null) {
 export async function anularIngresoAdicional(id, motivo, actorId = null) {
   const { data, error } = await db.rpc('anular_ingreso_adicional', {
     p_ingreso_id: id, p_motivo: motivo, p_actor_id: actorId,
+  })
+  if (error) throw error
+  return data
+}
+
+/**
+ * Aplica el ingreso al pago de su servicio de referencia (David, 2-dic-2026):
+ * abona el valor, deja la novedad PAGO_RECIBIDO y lo amarra a ella.
+ */
+export async function aplicarIngresoAdicional(id, actorId = null) {
+  const { data, error } = await db.rpc('aplicar_ingreso_adicional', {
+    p_ingreso_id: id, p_actor_id: actorId,
   })
   if (error) throw error
   return data

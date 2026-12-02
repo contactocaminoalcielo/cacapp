@@ -94,6 +94,12 @@ CREATE TABLE IF NOT EXISTS public.tecnico_ingresos_adicionales (
   -- un borrador se puede regenerar o descartar, así que no se ancla a él.
   cuadre_id          uuid REFERENCES public.cuadres_tecnico(id),
   idempotency_key    uuid UNIQUE,
+  -- Aplicado al pago del servicio de referencia (David, 2-dic-2026): con
+  -- «Aplicar al pago» coordinación lo abona al servicio en la misma transacción
+  -- y queda amarrado a esa novedad PAGO_RECIBIDO. Una sola vez.
+  aplicado_en        timestamptz,
+  aplicado_por       uuid REFERENCES public.personal(id),
+  aplicado_novedad_id text,
   -- Un pago que no es efectivo sin soporte es justo el hueco que cerró la
   -- pestaña Comprobantes del técnico: no se repite aquí.
   CONSTRAINT tecnico_ingresos_soporte_check
@@ -103,7 +109,9 @@ CREATE TABLE IF NOT EXISTS public.tecnico_ingresos_adicionales (
   CONSTRAINT tecnico_ingresos_validado_check
     CHECK (estado <> 'VALIDADO' OR validado_en IS NOT NULL),
   CONSTRAINT tecnico_ingresos_cuadrado_check
-    CHECK (cuadre_id IS NULL OR estado = 'VALIDADO')
+    CHECK (cuadre_id IS NULL OR estado = 'VALIDADO'),
+  CONSTRAINT tecnico_ingresos_aplicado_check
+    CHECK (aplicado_en IS NULL OR (estado = 'VALIDADO' AND servicio_id IS NOT NULL))
 );
 
 COMMENT ON TABLE public.tecnico_ingresos_adicionales IS
@@ -249,6 +257,11 @@ BEGIN
   IF v_soporte IS NOT NULL AND left(v_soporte, length(v_prefijo)) <> v_prefijo THEN
     RAISE EXCEPTION 'SOPORTE_INVALIDO: el comprobante debe subirse desde la pantalla de ingresos adicionales';
   END IF;
+  -- David (2-dic-2026): un «saldo de otro servicio» siempre dice de cuál, para
+  -- poder amarrarlo después a su pago (aplicar_ingreso_adicional).
+  IF v_tipo = 'SALDO_SERVICIO' AND p_servicio_id IS NULL THEN
+    RAISE EXCEPTION 'SERVICIO_REQUERIDO: elige el servicio al que corresponde este saldo';
+  END IF;
   IF p_servicio_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.servicios WHERE id = p_servicio_id) THEN
     RAISE EXCEPTION 'SERVICIO_INVALIDO: el servicio de referencia no existe';
   END IF;
@@ -306,9 +319,9 @@ BEGIN
       p_servicio_id, 'NOTA',
       'Ingreso adicional: ' || COALESCE(NULLIF(v_nombre, ''), 'el técnico') || ' recibió ' || v_fmt
         || ' (' || v_metodo || ') por fuera del recibo. Concepto: ' || left(v_concepto, 300)
-        || '. NO se aplicó al pago de este servicio. Pendiente de validación por coordinación:'
-        || ' no lo apliques en Cartera hasta que esté validado (llegará otra nota).'
-        || ' Entra al cuadre del técnico como ingreso adicional.',
+        || '. Todavía NO se aplicó al pago de este servicio: cuando coordinación lo valide, se aplica con'
+        || ' «Aplicar al pago» en Finanzas › Cuadre › Ingresos adicionales. No lo registres a mano en'
+        || ' Cartera: se contaría dos veces. Entra al cuadre del técnico como ingreso adicional.',
       v_actor
     );
   END IF;
@@ -337,7 +350,8 @@ BEGIN
     v_row.servicio_id, 'NOTA',
     'Ingreso adicional VALIDADO: $ ' || replace(to_char(v_row.valor, 'FM999G999G999'), ',', '.')
       || ' (' || v_row.metodo || ') del ' || to_char(v_row.fecha, 'DD/MM/YYYY')
-      || '. Si corresponde a este servicio, ya puedes aplicarlo en Finanzas › Cartera.',
+      || '. Si corresponde a este servicio, aplícalo con «Aplicar al pago» en Finanzas › Cuadre ›'
+      || ' Ingresos adicionales (no a mano en Cartera: se contaría dos veces).',
     p_actor
   );
 END;
@@ -439,6 +453,9 @@ BEGIN
   IF v_row.estado = 'ANULADO' THEN
     RETURN jsonb_build_object('id', v_row.id, 'estado', 'ANULADO', 'ya_anulado', true);
   END IF;
+  IF v_row.aplicado_en IS NOT NULL THEN
+    RAISE EXCEPTION 'INGRESO_APLICADO: ya se aplicó al pago del servicio; anularlo dejaría ese pago sin respaldo. Corrige primero el pago del servicio.';
+  END IF;
   IF v_row.cuadre_id IS NOT NULL OR EXISTS (
     SELECT 1 FROM public.cuadre_items ci JOIN public.cuadres_tecnico c ON c.id = ci.cuadre_id
      WHERE ci.ingreso_adicional_id = p_ingreso_id AND c.estado = 'CERRADO'
@@ -475,13 +492,120 @@ BEGIN
 END;
 $function$;
 
+-- ── 6b. RPC: aplicar al pago del servicio de referencia (David, 2-dic-2026) ─
+-- Amarra el ingreso al pago: en UNA transacción abona el valor al servicio
+-- (valor_pagado / estado_pago, igual que el abono de Finanzas › Cartera), deja
+-- la novedad PAGO_RECIBIDO con el rastro del ingreso, copia el soporte a los
+-- comprobantes del servicio y sella el ingreso con esa novedad. Solo
+-- coordinación, solo VALIDADOS, una sola vez y nunca más que el saldo.
+CREATE OR REPLACE FUNCTION public.aplicar_ingreso_adicional(
+  p_ingreso_id uuid,
+  p_actor_id   uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $function$
+DECLARE
+  v_actor   uuid := p_actor_id;
+  v_row     public.tecnico_ingresos_adicionales%ROWTYPE;
+  v_svc     record;
+  v_saldo   numeric;
+  v_pagado  numeric;
+  v_nov     text;
+  v_tecnico text;
+  v_fmt     text;
+  v_ext     text;
+BEGIN
+  IF coalesce(auth.jwt() ->> 'role', '') = 'authenticated' THEN
+    IF NOT public.es_coordinacion() THEN
+      RAISE EXCEPTION 'Solo coordinación puede aplicar ingresos al pago de un servicio' USING ERRCODE = '42501';
+    END IF;
+    v_actor := public.mi_personal_id();
+  END IF;
+  IF v_actor IS NULL THEN
+    RAISE EXCEPTION 'ACTOR_REQUERIDO: no se sabe quién aplica el ingreso';
+  END IF;
+
+  SELECT * INTO v_row FROM public.tecnico_ingresos_adicionales WHERE id = p_ingreso_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INGRESO_NO_EXISTE: %', p_ingreso_id;
+  END IF;
+  IF v_row.aplicado_en IS NOT NULL THEN
+    RETURN jsonb_build_object('id', v_row.id, 'ya_aplicado', true, 'novedad_id', v_row.aplicado_novedad_id);
+  END IF;
+  IF v_row.estado <> 'VALIDADO' THEN
+    RAISE EXCEPTION 'INGRESO_SIN_VALIDAR: valida el ingreso (revisa el soporte) antes de aplicarlo al pago';
+  END IF;
+  IF v_row.servicio_id IS NULL THEN
+    RAISE EXCEPTION 'SIN_SERVICIO: este ingreso no tiene servicio de referencia; regístralo en Cartera a mano';
+  END IF;
+
+  SELECT id, valor_total, valor_pagado, estado_pago INTO v_svc
+    FROM public.servicios WHERE id = v_row.servicio_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'SERVICIO_INVALIDO: el servicio de referencia ya no existe';
+  END IF;
+  v_saldo := GREATEST(0, COALESCE(v_svc.valor_total, 0) - COALESCE(v_svc.valor_pagado, 0));
+  IF v_row.valor > v_saldo THEN
+    RAISE EXCEPTION 'SUPERA_EL_SALDO: el ingreso es de $ % y el servicio solo debe $ %. Revisa el servicio de referencia o registra la diferencia en Cartera.',
+      replace(to_char(v_row.valor, 'FM999G999G999'), ',', '.'),
+      replace(to_char(v_saldo, 'FM999G999G990'), ',', '.');
+  END IF;
+
+  v_pagado := COALESCE(v_svc.valor_pagado, 0) + v_row.valor;
+  UPDATE public.servicios SET
+    valor_pagado = v_pagado,
+    estado_pago  = CASE WHEN v_pagado >= COALESCE(valor_total, 0) THEN 'COMPLETO' ELSE 'PARCIAL' END
+  WHERE id = v_row.servicio_id;
+
+  SELECT btrim(COALESCE(nombre, '') || ' ' || COALESCE(apellido, '')) INTO v_tecnico
+    FROM public.personal WHERE id = v_row.tecnico_id;
+  v_fmt := '$ ' || replace(to_char(v_row.valor, 'FM999G999G999'), ',', '.');
+  INSERT INTO public.novedades_servicio (servicio_id, tipo_novedad, descripcion, valor_ajuste, registrado_por)
+  VALUES (
+    v_row.servicio_id, 'PAGO_RECIBIDO',
+    'Abono aplicado desde un ingreso adicional: ' || v_fmt || ' — ' || v_row.metodo
+      || ' · recibido por ' || COALESCE(NULLIF(v_tecnico, ''), 'el técnico') || ' el ' || to_char(v_row.fecha, 'DD/MM/YYYY')
+      || ' · ' || CASE WHEN v_row.soporte_path IS NOT NULL THEN 'comprobante adjunto' ELSE 'SIN comprobante (efectivo)' END
+      || ' · ' || CASE WHEN v_pagado >= COALESCE(v_svc.valor_total, 0) THEN 'Saldo en cero'
+                       ELSE 'Queda saldo $ ' || replace(to_char(COALESCE(v_svc.valor_total, 0) - v_pagado, 'FM999G999G999'), ',', '.') END
+      || ' · Concepto: ' || left(v_row.concepto, 200),
+    v_row.valor, v_actor
+  )
+  RETURNING id::text INTO v_nov;
+
+  -- El soporte también queda en los comprobantes del servicio (mismo archivo).
+  IF v_row.soporte_path IS NOT NULL THEN
+    v_ext := lower(substring(v_row.soporte_path from '\.([A-Za-z0-9]+)$'));
+    INSERT INTO public.recibo_comprobantes (servicio_id, bucket, storage_path, mime_type, estado, uploaded_by)
+    VALUES (v_row.servicio_id, 'evidencias', v_row.soporte_path,
+            CASE v_ext WHEN 'pdf' THEN 'application/pdf' WHEN 'png' THEN 'image/png'
+                       WHEN 'webp' THEN 'image/webp' ELSE 'image/jpeg' END,
+            'APROBADO', v_actor);
+  END IF;
+
+  UPDATE public.tecnico_ingresos_adicionales SET
+    aplicado_en         = now(),
+    aplicado_por        = v_actor,
+    aplicado_novedad_id = v_nov
+  WHERE id = p_ingreso_id;
+
+  RETURN jsonb_build_object('id', p_ingreso_id, 'ya_aplicado', false, 'novedad_id', v_nov,
+                            'servicio_id', v_row.servicio_id, 'saldo_despues',
+                            GREATEST(0, COALESCE(v_svc.valor_total, 0) - v_pagado));
+END;
+$function$;
+
 DO $$
 DECLARE f text;
 BEGIN
   FOREACH f IN ARRAY ARRAY[
     'registrar_ingreso_adicional(uuid, numeric, text, text, text, text, uuid, uuid, text, text, uuid, uuid, boolean)',
     'validar_ingreso_adicional(uuid, text, uuid)',
-    'anular_ingreso_adicional(uuid, text, uuid)'] LOOP
+    'anular_ingreso_adicional(uuid, text, uuid)',
+    'aplicar_ingreso_adicional(uuid, uuid)'] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC, anon', f);
     EXECUTE format('GRANT EXECUTE ON FUNCTION public.%s TO authenticated, service_role, orbit_backend', f);
   END LOOP;
@@ -1451,6 +1575,7 @@ COMMIT;
 --     DROP FUNCTION IF EXISTS public.registrar_ingreso_adicional(uuid, numeric, text, text, text, text, uuid, uuid, text, text, uuid, uuid, boolean);
 --     DROP FUNCTION IF EXISTS public.validar_ingreso_adicional(uuid, text, uuid);
 --     DROP FUNCTION IF EXISTS public.anular_ingreso_adicional(uuid, text, uuid);
+--     DROP FUNCTION IF EXISTS public.aplicar_ingreso_adicional(uuid, uuid);
 --     -- volver a correr la definición de generar_cuadre_tecnico de la migración 204
 --     ALTER TABLE public.cuadre_items DROP COLUMN IF EXISTS ingreso_adicional_id, DROP COLUMN IF EXISTS es_ingreso_adicional;
 --     DROP TABLE IF EXISTS public.tecnico_ingresos_adicionales;
