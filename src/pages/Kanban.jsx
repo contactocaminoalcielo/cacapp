@@ -45,6 +45,7 @@ import { cargarCarteraVets } from '@/lib/carteraVet'
 import ModalPreparaEntrega from '@/components/delivery/ModalPreparaEntrega'
 import { ModalReemplazarFoto, ModalHistorialFotos, ModalAgregarFoto } from '@/components/imagenes/FotosDelCliente'
 import FotoCofreRestos from '@/components/imagenes/FotoCofreRestos'
+import { cargarPlantasCompets, idsDeEspecie, SIN_PLANTA } from '@/components/produccion/FiltroEspeciePlanta'
 import { LocalidadSelect } from '@/components/ui/localidad-select'
 // Descarga directa de imágenes: vive en lib/descargarImagen.js (la comparte
 // Producción–Diseño para la foto del cofre cenizario, REPORTE ORBIT 2026-12-01).
@@ -636,6 +637,12 @@ export default function Kanban() {
   // lista no se pudo leer: el botón lo dice en vez de mostrar el tablero vacío.
   const [soloRestos, setSoloRestos] = useState(false)
   const [restosOk,   setRestosOk]   = useState(true)
+  // Especie de planta que eligió la familia del Compets (Pescadito, Helecho…),
+  // la misma lista y los mismos números del filtro de Producción–Diseño.
+  // `filtroPlanta` = clave de la opción ('' = todas). `plantasCompets`:
+  // null = cargando, false = falló (no se filtra), objeto = cargado.
+  const [filtroPlanta,   setFiltroPlanta]   = useState('')
+  const [plantasCompets, setPlantasCompets] = useState(null)
   const [soloConImagenes, setSoloConImagenes] = useState(false) // solo las familias que ya mandaron las fotos
   const [soloPqr, setSoloPqr] = useState(false)                 // solo las mascotas con alguna PQR registrada
   const [sortField, setSortField]         = useState('fecha_ingreso')
@@ -1543,6 +1550,9 @@ export default function Kanban() {
   async function cargarDatos() {
     if (primeraCarga.current) setLoading(true)
     setError(null)
+    // Especie de planta de los Compets: aparte y sin esperar, para no frenar el
+    // tablero. Nunca lanza (devuelve false si falla).
+    cargarPlantasCompets().then(setPlantasCompets)
     try {
       let rows = await dbTodo(() => db
         .from('v_kanban').select('*')
@@ -2883,6 +2893,10 @@ export default function Kanban() {
   const SOL_LABL = 'block text-[11px] font-bold text-gray-500 mb-1'
   const SOL_INP  = 'w-full px-3 py-2 text-[13px] border border-gray-200 rounded-lg outline-none focus:border-[#1A5CD8] focus:ring-2 focus:ring-[#1A5CD8]/10 transition-all bg-white'
   const hoyStr = today()
+  // Ids de la especie de planta elegida, o null si no hay que filtrar (sin
+  // opción elegida, cargando o la lista falló).
+  const idsPlanta = plantasCompets ? idsDeEspecie(plantasCompets, filtroPlanta) : null
+
   const filtrados = servicios.filter(s => {
     if (!COLUMNAS.includes(s.estado)) return false
     // "Solo hoy": muestra únicamente lo que ingresó hoy. Las solicitudes pendientes
@@ -2924,6 +2938,8 @@ export default function Kanban() {
     // Solo los Compets con restos cálcicos. Si la lista no se pudo leer no se
     // filtra: un tablero vacío diría «nadie los pidió» cuando no se sabe.
     if (soloRestos && restosOk && !s.restos_calcicos) return false
+    // Especie de planta (solo Compets activos). Sin la lista no se filtra.
+    if (idsPlanta && !idsPlanta.has(String(s.servicio_id))) return false
     // Filtro por recordatorio (y opcionalmente su estado): solo tablero de producción
     if (esVistaProd && filtroRec) {
       const delRec = (s.items_rec || []).filter(i => String(i.recordatorio_id) === String(filtroRec) && i.estado !== 'NA')
@@ -2971,6 +2987,7 @@ export default function Kanban() {
     if (soloAnticipados && !esCompostajeAnticipado(s))            setSoloAnticipados(false)
     if (soloVip && !esAliadoVip(s))                               setSoloVip(false)
     if (soloRestos && !s.restos_calcicos)                         setSoloRestos(false)
+    if (idsPlanta && !idsPlanta.has(String(s.servicio_id)))       setFiltroPlanta('')
     // Los filtros del Historial esconden igual que los de siempre: si el
     // servicio no los cumple, se apagan para que la tarjeta no desaparezca al
     // cerrar el detalle.
@@ -3612,6 +3629,31 @@ export default function Kanban() {
               <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${soloRestos ? 'bg-white/25' : 'bg-[#FEF3C7] text-[#92400E]'}`}>{nRestos}</span>
             )}
           </button>
+
+          {/* Especie de planta de los Compets (REPORTE ORBIT 2026-12-03):
+              cuántos eligieron Pescadito, cuántos Helecho y cuántos aún no.
+              Los números son de TODOS los Compets activos, igual que en
+              Producción–Diseño. Al elegir se apaga «Solo hoy» y el admin pasa
+              al tablero de Producción, donde viven los Compets: en el de
+              Coordinación casi todos quedarían escondidos. */}
+          {plantasCompets === false ? (
+            <span title="No se pudo leer la especie de planta de los Compets — recarga en un momento"
+              className="flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-bold border border-[#FCA5A5] bg-[#FEF2F2] text-[#B42318]">
+              <AlertTriangle size={12} /> Especie de planta
+            </span>
+          ) : (
+            <SelectBuscable value={filtroPlanta}
+              onChange={v => {
+                setFiltroPlanta(v)
+                if (v) {
+                  setSoloHoy(false)
+                  if (esAdmin || esCoord) setTableroActivo('produccion')
+                }
+              }}
+              placeholder={plantasCompets ? `🌱 Especie de planta (${plantasCompets.total})` : '🌱 Especie de planta…'}
+              className="h-9 w-56"
+              opciones={(plantasCompets?.opciones || []).map(o => ({ v: o.clave, label: `${o.clave === SIN_PLANTA ? '' : '🌱 '}${o.nombre} (${o.n})` }))} />
+          )}
 
           {/* Puerta a los filtros del Historial. Plegados por defecto: son cinco
               desplegables y la barra ya iba llena, pero el contador del botón
