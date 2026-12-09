@@ -2,6 +2,7 @@
 import { db, dbIn, dbTodo } from '@/lib/supabase'
 import { fmt } from '@/lib/utils'
 import { esRecatSoloComision, infoRecategorizacion } from '@/lib/recategorizacion'
+import { nombreTraslado } from '@/lib/trasladosCalculo'
 
 // ── Trazabilidad del VALOR del servicio (migración 089) ────────────────────
 // El valor se mueve desde varios lados y antes cada uno dejaba —cuando dejaba—
@@ -40,7 +41,8 @@ export function trazaValor(antes, despues, motivo) {
 /**
  * Adicionales con precio del servicio, con lo que ya se les abonó.
  * Best-effort: si la 174 aún no está aplicada, `abonado` sale en 0.
- * @returns {Promise<Array<{ id, nombre, precio, abonado, pendiente }>>}
+ * Los traslados (migr. 246) salen al final con id 'traslado:<uuid>', tipo 'TRASLADO' y trasladoId.
+ * @returns {Promise<Array<{ id, nombre, precio, abonado, pendiente, tipo?, trasladoId? }>>}
  */
 export async function conceptosPagoServicio(servicioId) {
   if (!servicioId) return []
@@ -51,9 +53,18 @@ export async function conceptosPagoServicio(servicioId) {
     .gt('precio_cobrado', 0)
     .order('created_at', { ascending: true })
   if (error) throw error
-  if (!items?.length) return []
 
-  const abonado = {}
+  // Traslados con valor (migr. 246): también son conceptos. Best-effort: sin la
+  // 246 la tabla no existe y simplemente no aparecen.
+  const { data: traslados } = await db.from('servicio_traslados')
+    .select('id, tipo, destino, valor, created_at')
+    .eq('servicio_id', servicioId)
+    .neq('estado', 'ANULADO')
+    .gt('valor', 0)
+    .order('created_at', { ascending: true })
+  if (!items?.length && !traslados?.length) return []
+
+  const abonado = {}, abonadoTraslado = {}
   const { data: pagos } = await db.from('novedades_servicio')
     .select('servicio_recordatorio_id, valor_ajuste')
     .eq('servicio_id', servicioId)
@@ -61,8 +72,31 @@ export async function conceptosPagoServicio(servicioId) {
     .not('servicio_recordatorio_id', 'is', null)
   for (const p of pagos || [])
     abonado[p.servicio_recordatorio_id] = (abonado[p.servicio_recordatorio_id] || 0) + (Number(p.valor_ajuste) || 0)
+  if (traslados?.length) {
+    const { data: pt } = await db.from('novedades_servicio')
+      .select('traslado_id, valor_ajuste')
+      .eq('servicio_id', servicioId)
+      .eq('tipo_novedad', 'PAGO_RECIBIDO')
+      .not('traslado_id', 'is', null)
+    for (const p of pt || [])
+      abonadoTraslado[p.traslado_id] = (abonadoTraslado[p.traslado_id] || 0) + (Number(p.valor_ajuste) || 0)
+  }
 
-  return items.map(it => {
+  const deTraslados = (traslados || []).map(t => {
+    const precio = Number(t.valor) || 0
+    const pagado = abonadoTraslado[t.id] || 0
+    return {
+      id:        `traslado:${t.id}`,
+      trasladoId: t.id,
+      tipo:      'TRASLADO',
+      nombre:    nombreTraslado(t),
+      precio,
+      abonado:   pagado,
+      pendiente: Math.max(0, precio - pagado),
+    }
+  })
+
+  return (items || []).map(it => {
     const precio = Number(it.precio_cobrado) || 0
     const pagado = abonado[it.id] || 0
     return {
@@ -72,7 +106,7 @@ export async function conceptosPagoServicio(servicioId) {
       abonado:   pagado,
       pendiente: Math.max(0, precio - pagado),
     }
-  })
+  }).concat(deTraslados)
 }
 
 /**
@@ -88,7 +122,8 @@ export async function insertarNovedadPago(fila, columnas) {
     : db.from('novedades_servicio').insert(f)
   const res = await insertar(fila)
   if (!['PGRST204', '42703'].includes(res.error?.code)) return res
-  const { servicio_recordatorio_id, concepto_pago, ...sinConcepto } = fila
+  // eslint-disable-next-line no-unused-vars
+  const { servicio_recordatorio_id, concepto_pago, traslado_id, ...sinConcepto } = fila
   return insertar(sinConcepto)
 }
 

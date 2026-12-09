@@ -26,6 +26,13 @@ async function itemsAdicionales(ids) {
   }
 }
 
+// Solo «la 246 no está aplicada» se traga; cualquier otro error sube (callarlo
+// haría caer el traslado en el saldo del plan, que a veces paga la vet).
+const sin246 = e => {
+  if (/servicio_traslados|traslado_id|does not exist|schema cache/i.test(e?.message || '')) return []
+  throw e
+}
+
 /**
  * Estado de pago de varios servicios a la vez.
  * @returns {Promise<Record<string, ReturnType<typeof calcularPagoServicio>>>} por servicio_id
@@ -33,7 +40,7 @@ async function itemsAdicionales(ids) {
 export async function cargarPagoServicios(servicioIds) {
   const ids = [...new Set((servicioIds || []).filter(Boolean))]
   if (!ids.length) return {}
-  const [svcs, items, abonosRows, recibos, extras, elecciones] = await Promise.all([
+  const [svcs, items, abonosRows, recibos, extras, elecciones, traslados, abonosTrasRows] = await Promise.all([
     dbIn('servicios', COLS_SVC, 'id', ids),
     itemsAdicionales(ids),
     dbIn('novedades_servicio', 'servicio_id, servicio_recordatorio_id, valor_ajuste', 'servicio_id', ids,
@@ -41,6 +48,11 @@ export async function cargarPagoServicios(servicioIds) {
     dbIn('recibos_tecnico', 'servicio_id, tipo, created_at, estado, pago_aplicado', 'servicio_id', ids),
     dbIn('planta_adicionales', 'id, servicio_id, nombre, cantidad, total, created_at', 'servicio_id', ids),
     dbIn('planta_elecciones', 'servicio_id, restos_calcicos, restos_calcicos_valor, fecha_eleccion, created_at', 'servicio_id', ids),
+    // Traslados (migr. 246). Sin la 246 la tabla/columna no existe: se sigue sin ellos.
+    dbIn('servicio_traslados', 'id, servicio_id, tipo, destino, valor, estado, created_at', 'servicio_id', ids,
+      q => q.neq('estado', 'ANULADO')).catch(sin246),
+    dbIn('novedades_servicio', 'servicio_id, traslado_id, valor_ajuste', 'servicio_id', ids,
+      q => q.eq('tipo_novedad', 'PAGO_RECIBIDO').not('traslado_id', 'is', null)).catch(sin246),
   ])
   const agrupar = filas => filas.reduce((m, f) => ((m[f.servicio_id] ||= []).push(f), m), {})
   const itemsPor = agrupar(items), recibosPor = agrupar(recibos.filter(r => r.estado !== 'ANULADO'))
@@ -50,6 +62,11 @@ export async function cargarPagoServicios(servicioIds) {
   for (const a of abonosRows)
     abonos[a.servicio_recordatorio_id] = (abonos[a.servicio_recordatorio_id] || 0) + (Number(a.valor_ajuste) || 0)
 
+  const trasladosPor = agrupar(traslados)
+  const abonosTraslado = {}
+  for (const a of abonosTrasRows)
+    abonosTraslado[a.traslado_id] = (abonosTraslado[a.traslado_id] || 0) + (Number(a.valor_ajuste) || 0)
+
   const out = {}
   for (const svc of svcs) {
     out[svc.id] = calcularPagoServicio({
@@ -58,6 +75,8 @@ export async function cargarPagoServicios(servicioIds) {
       abonos,
       recibos: recibosPor[svc.id] || [],
       plantas: { extras: extrasPor[svc.id] || [], eleccion: eleccionPor[svc.id] || null },
+      traslados: trasladosPor[svc.id] || [],
+      abonosTraslado,
     })
   }
   return out

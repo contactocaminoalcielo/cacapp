@@ -36,6 +36,11 @@ import {
   ImageUp, ImagePlus, History, PawPrint, Zap, Star, CheckCircle2, ImageOff, Sprout,
 } from 'lucide-react'
 import RecibosServicio from '@/components/servicio/RecibosServicio'
+import TrasladosServicio from '@/components/servicio/TrasladosServicio'
+import {
+  cargarTraslados, cancelarConLiquidacion, cargarLiquidacion, registrarDevolucionDinero,
+  liquidacionCancelacion, requiereLiquidacion, trasladosVigentes, mensajeTraslado, TIPOS_TRASLADO,
+} from '@/lib/traslados'
 import BitacoraTecnico from '@/components/servicio/BitacoraTecnico'
 import PqrServicio, { metaTipoPqr } from '@/components/servicio/PqrServicio'
 import ResumenEntrega from '@/components/servicio/ResumenEntrega'
@@ -71,6 +76,7 @@ const MOTIVOS_CANCELACION = [
   'Error en datos',
   'No se pudo contactar',
   'Cambio de decisión',
+  'Devolución de la mascota a la familia',
   'Otro',
 ]
 
@@ -722,6 +728,13 @@ export default function Kanban() {
   const [obsCancelar,    setObsCancelar]    = useState('')
   const [cancelando,     setCancelando]     = useState(false)
   const [cancelInfo,     setCancelInfo]     = useState(null) // motivo/fecha/usuario de un servicio ya cancelado
+  // Migr. 246: liquidación al cancelar (traslados = null mientras cargan) y la
+  // guardada de un servicio ya cancelado, con el formulario de devolución.
+  const LIQ_VACIA = { traslados: null, sinLiquidacion: false, cuartoFrio: '', servicio: '', nota: '' }
+  const [liqCancel,      setLiqCancel]      = useState(LIQ_VACIA)
+  const [liquidacion,    setLiquidacion]    = useState(null)
+  const [devForm,        setDevForm]        = useState(null)   // { monto, metodo, nota }
+  const [devGuardando,   setDevGuardando]   = useState(false)
   const [editTecnicoId, setEditTecnicoId] = useState('')
   const [editEstadoPago, setEditEstadoPago] = useState('')
   const [editNotas, setEditNotas]         = useState('')
@@ -1802,6 +1815,7 @@ export default function Kanban() {
     setAsignaAliadoId(''); setAsignaComision(''); setAsignaComisionPct(0)
     setCancelInfo(null); setModalCancelar(false); setMotivoCancelar(''); setObsCancelar('')
     setCancelRestos(null)
+    setLiqCancel(LIQ_VACIA); setLiquidacion(null); setDevForm(null)
 
     // Si está cancelado, traer la trazabilidad en query aparte (defensivo: si
     // las columnas de cancelación aún no existen en DB, el detalle normal no se rompe)
@@ -1811,6 +1825,8 @@ export default function Kanban() {
         .eq('id', s.servicio_id).maybeSingle()
         .then(({ data }) => { if (data) setCancelInfo(data) })
         .catch(() => {})
+      // Liquidación de la cancelación (migr. 246); null si se canceló sin ella.
+      cargarLiquidacion(s.servicio_id).then(setLiquidacion).catch(() => {})
     }
 
     const [{ data: svcFull }, { data: rec }, { data: recs }, { data: novs }, { data: cf }, { data: cts }, { data: tenjoItems }] = await Promise.all([
@@ -2511,6 +2527,47 @@ export default function Kanban() {
     }
   }
 
+  // Tras registrar/anular/realizar un traslado o devolver plata (migr. 246): la
+  // base ya cambió el valor y el pago; aquí se relee la plata y las novedades.
+  async function refrescarPlataServicio(servicioId) {
+    const [{ data: s }, { data: novs }] = await Promise.all([
+      db.from('servicios').select('valor_total, valor_pagado, estado_pago').eq('id', servicioId).maybeSingle(),
+      db.from('novedades_servicio')
+        .select('id, tipo_novedad, descripcion, valor_ajuste, created_at, personal:registrado_por(nombre, apellido)')
+        .eq('servicio_id', servicioId).in('tipo_novedad', ['NOTA', 'PAGO_RECIBIDO'])
+        .order('created_at', { ascending: true }),
+    ])
+    if (s) {
+      const upd = { ...s, saldo_pendiente: (Number(s.valor_total) || 0) - (Number(s.valor_pagado) || 0) }
+      setServicios(prev => prev.map(x => x.servicio_id === servicioId ? { ...x, ...upd } : x))
+      setSelected(prev => prev && prev.servicio_id === servicioId ? { ...prev, ...upd } : prev)
+    }
+    if (novs) setSelected(prev => { if (prev?.servicio_id === servicioId) setNovedades(novs); return prev })
+  }
+
+  async function guardarDevolucionDinero() {
+    if (!selected || !devForm || devGuardando) return
+    const monto = Math.round(Number(devForm.monto) || 0)
+    if (monto <= 0) return showAlert('Escribe cuánto se le devolvió a la familia.', { title: 'Monto requerido', variant: 'warning' })
+    setDevGuardando(true)
+    try {
+      const res = await registrarDevolucionDinero({
+        servicioId: selected.servicio_id, monto, metodo: devForm.metodo, nota: devForm.nota.trim(),
+      })
+      setDevForm(null)
+      await refrescarPlataServicio(selected.servicio_id)
+      setLiquidacion(await cargarLiquidacion(selected.servicio_id))
+      await showAlert(Number(res?.falta_por_devolver) > 0
+        ? `Devolución registrada. Aún faltan ${fmt(res.falta_por_devolver)} por devolver.`
+        : 'Devolución registrada. La cuenta con la familia quedó saldada.',
+        { title: 'Devolución registrada', variant: 'success' })
+    } catch (e) {
+      await showAlert(mensajeTraslado(e), { title: 'No se pudo registrar', variant: 'danger' })
+    } finally {
+      setDevGuardando(false)
+    }
+  }
+
   // Cancelación formal: transición de estado trazable — nunca borra datos,
   // evidencias, recibos ni historial del servicio
   async function cancelarServicio() {
@@ -2519,19 +2576,40 @@ export default function Kanban() {
       await showAlert('Selecciona el motivo de la cancelación.', { title: 'Motivo requerido' })
       return
     }
+    // Con traslados o con plata pagada, cancelar es LIQUIDAR (migr. 246): qué se
+    // retiene (traslados + cuarto frío + servicio) y qué se le devuelve a la familia.
+    const liquidar = liqCancel.traslados !== null && requiereLiquidacion({ traslados: liqCancel.traslados, pagado: selected.valor_pagado })
+    const liq = liquidar ? liquidacionCancelacion({
+      traslados: liqCancel.traslados, cargoCuartoFrio: liqCancel.cuartoFrio,
+      cargoServicio: liqCancel.servicio, pagado: selected.valor_pagado,
+    }) : null
+    if (liquidar && !await confirm(
+      `Se retienen ${fmt(liq.retenido)} y el servicio queda valiendo eso. ` +
+      (liq.aFavor > 0 ? `La familia queda con ${fmt(liq.aFavor)} A FAVOR para devolverle.`
+        : liq.porCobrar > 0 ? `Quedan ${fmt(liq.porCobrar)} por cobrar a la familia (sigue en la cartera).`
+        : 'La cuenta queda en cero.'),
+      { title: 'Confirmar la liquidación', confirmLabel: 'Cancelar y liquidar', variant: 'danger' })) return
     setCancelando(true)
     try {
       const etapa  = selected.estado
       const ahora  = new Date().toISOString()
-      const { error: err } = await db.from('servicios').update({
-        estado:                  'CANCELADO',
-        cancelado_en:            ahora,
-        cancelado_por:           personalData?.id || null,
-        motivo_cancelacion:      motivoCancelar,
-        observacion_cancelacion: obsCancelar.trim() || null,
-        etapa_cancelacion:       etapa,
-      }).eq('id', selected.servicio_id)
-      if (err) throw err
+      if (liquidar) {
+        // Una sola transacción: cancela, guarda la liquidación y deja la novedad.
+        await cancelarConLiquidacion({
+          servicioId: selected.servicio_id, motivo: motivoCancelar, observacion: obsCancelar.trim(),
+          cargoCuartoFrio: liqCancel.cuartoFrio, cargoServicio: liqCancel.servicio, nota: liqCancel.nota.trim(),
+        })
+      } else {
+        const { error: err } = await db.from('servicios').update({
+          estado:                  'CANCELADO',
+          cancelado_en:            ahora,
+          cancelado_por:           personalData?.id || null,
+          motivo_cancelacion:      motivoCancelar,
+          observacion_cancelacion: obsCancelar.trim() || null,
+          etapa_cancelacion:       etapa,
+        }).eq('id', selected.servicio_id)
+        if (err) throw err
+      }
 
       // Trazabilidad también en el historial de novedades (visible en este modal)
       await db.from('novedades_servicio').insert({
@@ -2551,15 +2629,20 @@ export default function Kanban() {
             de_personal_id:   personalData?.id,
             tipo:             'SERVICIO_CANCELADO',
             titulo:           `Servicio cancelado — ${selected.mascota}`,
-            mensaje:          `El servicio de ${selected.mascota} fue cancelado. Motivo: ${motivoCancelar}. No realices la recogida.`,
+            mensaje:          `El servicio de ${selected.mascota} fue cancelado. Motivo: ${motivoCancelar}.` +
+                              (['INGRESADO', 'EN_RECOGIDA'].includes(etapa) ? ' No realices la recogida.' : ''),
             servicio_id:      selected.servicio_id,
             datos:            { motivo: motivoCancelar },
           })
         } catch (_) { /* la notificación no debe bloquear la cancelación */ }
       }
 
-      setServicios(prev => prev.map(s => s.servicio_id === selected.servicio_id ? { ...s, estado: 'CANCELADO' } : s))
-      setSelected(prev => ({ ...prev, estado: 'CANCELADO' }))
+      const updCancel = liquidar
+        ? { estado: 'CANCELADO', valor_total: liq.retenido, saldo_pendiente: liq.retenido - (selected.valor_pagado || 0) }
+        : { estado: 'CANCELADO' }
+      setServicios(prev => prev.map(s => s.servicio_id === selected.servicio_id ? { ...s, ...updCancel } : s))
+      setSelected(prev => ({ ...prev, ...updCancel }))
+      if (liquidar) setLiquidacion(await cargarLiquidacion(selected.servicio_id))
       setCancelInfo({
         cancelado_en:            ahora,
         motivo_cancelacion:      motivoCancelar,
@@ -2568,7 +2651,11 @@ export default function Kanban() {
         cancelado_por_p:         { nombre: personalData?.nombre || '', apellido: personalData?.apellido || '' },
       })
       setModalCancelar(false)
-      await showAlert('Servicio cancelado correctamente.', { title: 'Servicio cancelado' })
+      await showAlert(liquidar && liq.aFavor > 0
+        ? `Servicio cancelado. La familia tiene ${fmt(liq.aFavor)} a favor: cuando se los devuelvas, regístralo en el recuadro rojo de la ficha («Registrar devolución»).`
+        : liquidar && liq.porCobrar > 0
+          ? `Servicio cancelado. Quedan ${fmt(liq.porCobrar)} por cobrar: el servicio sigue en la cartera de Finanzas.`
+          : 'Servicio cancelado correctamente.', { title: 'Servicio cancelado' })
     } catch (e) {
       await showAlert(parsearErrorDB(e), { title: 'Error al cancelar', variant: 'danger' })
     } finally {
@@ -4444,6 +4531,71 @@ export default function Kanban() {
                   <p className="text-[12px]" style={{ color: '#B91C1C' }}>El detalle de la cancelación está en el historial de comentarios.</p>
                 )}
                 <p className="text-[11px]" style={{ color: '#DC2626' }}>Los datos, evidencias y recibos del servicio se conservan para auditoría.</p>
+
+                {/* Liquidación guardada (migr. 246) y devolución de la plata a favor */}
+                {liquidacion && (() => {
+                  const pagado   = Number(liquidacion.valor_pagado) || 0
+                  const retenido = Number(liquidacion.valor_total) || 0
+                  const devuelto = Number(liquidacion.valor_devuelto) || 0
+                  const aFavor   = Math.max(0, pagado - retenido)
+                  const porCobrar = Math.max(0, retenido - pagado)
+                  const fila = (label, v, fuerte) => (
+                    <div className="flex justify-between text-[12px]">
+                      <span className={fuerte ? 'font-bold' : ''}>{label}</span>
+                      <span className={`tabular-nums ${fuerte ? 'font-extrabold' : 'font-semibold'}`}>{fmt(v)}</span>
+                    </div>
+                  )
+                  return (
+                    <div className="mt-2 rounded-lg bg-white/80 px-3 py-2 space-y-1" style={{ color: '#7F1D1D', border: '1px solid #FCA5A5' }}>
+                      <p className="text-[11px] font-bold uppercase tracking-wide">Liquidación</p>
+                      {fila('Valor del servicio antes de cancelar', liquidacion.cancel_valor_antes)}
+                      {Number(liquidacion.cancel_cargo_traslados) > 0 && fila('Retenido · traslados', liquidacion.cancel_cargo_traslados)}
+                      {Number(liquidacion.cancel_cargo_cuarto_frio) > 0 && fila('Retenido · cuarto frío', liquidacion.cancel_cargo_cuarto_frio)}
+                      {Number(liquidacion.cancel_cargo_servicio) > 0 && fila('Retenido · servicio', liquidacion.cancel_cargo_servicio)}
+                      {fila('Total retenido', retenido, true)}
+                      {fila('Pagado por la familia', pagado + devuelto)}
+                      {devuelto > 0 && fila('Ya devuelto', devuelto)}
+                      {liquidacion.cancel_liquidacion_nota && <p className="text-[11px] italic">{liquidacion.cancel_liquidacion_nota}</p>}
+                      <div className="border-t border-red-200 pt-1.5 mt-1">
+                        {aFavor > 0
+                          ? <div className="flex justify-between text-[13px] font-extrabold" style={{ color: '#1E40AF' }}><span>Falta devolver a la familia</span><span className="tabular-nums">{fmt(aFavor)}</span></div>
+                          : porCobrar > 0
+                            ? <div className="flex justify-between text-[13px] font-extrabold" style={{ color: '#B45309' }}><span>Por cobrar a la familia</span><span className="tabular-nums">{fmt(porCobrar)}</span></div>
+                            : <p className="text-[12px] font-bold text-green-700">✓ Cuenta saldada con la familia</p>}
+                      </div>
+                      {aFavor > 0 && esAdmin && !devForm && (
+                        <button onClick={() => setDevForm({ monto: String(aFavor), metodo: 'TRANSFERENCIA', nota: '' })}
+                          className="mt-1 w-full px-3 py-1.5 rounded-lg text-[12px] font-bold text-white hover:opacity-90" style={{ background: '#1E40AF' }}>
+                          Registrar devolución
+                        </button>
+                      )}
+                      {devForm && (
+                        <div className="mt-1 space-y-1.5 rounded-lg p-2" style={{ background: '#EFF6FF', border: '1px solid #BFDBFE' }}>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="relative">
+                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-[12px]">$</span>
+                              <Input type="number" min={1} max={aFavor} className="pl-6 text-[12px]" value={devForm.monto}
+                                onChange={e => setDevForm(p => ({ ...p, monto: e.target.value }))} />
+                            </div>
+                            <select value={devForm.metodo} onChange={e => setDevForm(p => ({ ...p, metodo: e.target.value }))}
+                              className="px-2 py-1.5 rounded-lg border text-[12px] bg-white text-gray-800">
+                              {['TRANSFERENCIA', 'EFECTIVO', 'NEQUI', 'DAVIPLATA', 'OTRO'].map(m => <option key={m} value={m}>{m}</option>)}
+                            </select>
+                          </div>
+                          <Input className="text-[12px]" placeholder="Nota (opcional): cuenta, quién la hizo…" value={devForm.nota}
+                            onChange={e => setDevForm(p => ({ ...p, nota: e.target.value }))} />
+                          <div className="flex gap-1.5 justify-end">
+                            <button onClick={() => setDevForm(null)} disabled={devGuardando} className="px-2.5 py-1 rounded-md text-[11px] font-bold text-gray-600 hover:bg-white">Cancelar</button>
+                            <button onClick={guardarDevolucionDinero} disabled={devGuardando}
+                              className="px-2.5 py-1 rounded-md text-[11px] font-bold text-white disabled:opacity-50" style={{ background: '#1E40AF' }}>
+                              {devGuardando ? 'Guardando…' : 'Guardar devolución'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
             )}
 
@@ -5384,6 +5536,16 @@ export default function Kanban() {
               </div>
             )}
 
+            {/* ── Traslados adicionales (migr. 246): devolución, reingreso, otra sede ── */}
+            <TrasladosServicio
+              servicio={selected}
+              puedeEditar={esAdmin}
+              tecnicos={tecnicos}
+              tarifas={tarifasTransporte}
+              personalId={personalData?.id}
+              onCambio={() => refrescarPlataServicio(selected.servicio_id)}
+            />
+
             {/* ── Agregar recordatorio adicional (solo COORDINADOR/ADMIN) ── */}
             {(esAdmin || rol === 'COORDINADOR') && !['CANCELADO','ENTREGADO'].includes(selected.estado) && (
               <div className="rounded-xl p-3 space-y-2" style={{ background: '#FFFBEB', border: '1.5px solid #FDE68A' }}>
@@ -5569,7 +5731,14 @@ export default function Kanban() {
             {/* ── Cancelar servicio (solo COORDINADOR / ADMIN, nunca entregados) ── */}
             {(esAdmin || esCoord) && !['CANCELADO', 'ENTREGADO'].includes(selected.estado) && (
               <div className="pt-2 border-t" style={{ borderColor: '#F3F4F6' }}>
-                <button onClick={() => { setMotivoCancelar(''); setObsCancelar(''); setModalCancelar(true) }}
+                <button onClick={() => {
+                    setMotivoCancelar(''); setObsCancelar(''); setLiqCancel(LIQ_VACIA); setModalCancelar(true)
+                    // Los traslados deciden si hay que liquidar. Si la 246 aún no está
+                    // aplicada, se cancela como siempre (sin liquidación).
+                    cargarTraslados(selected.servicio_id)
+                      .then(ts => setLiqCancel(p => ({ ...p, traslados: ts })))
+                      .catch(() => setLiqCancel(p => ({ ...p, sinLiquidacion: true })))
+                  }}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[12px] font-bold transition-all hover:bg-red-50"
                   style={{ color: '#DC2626', border: '1.5px solid #FECACA' }}>
                   <X size={13} /> Cancelar servicio
@@ -5663,7 +5832,8 @@ export default function Kanban() {
                 className="px-4 py-2 rounded-xl text-[12px] font-bold text-gray-600 border border-gray-200 hover:bg-gray-50 transition-all disabled:opacity-50">
                 Cancelar
               </button>
-              <button onClick={cancelarServicio} disabled={cancelando || !motivoCancelar}
+              <button onClick={cancelarServicio}
+                disabled={cancelando || !motivoCancelar || (liqCancel.traslados === null && !liqCancel.sinLiquidacion)}
                 className="px-5 py-2 rounded-xl text-[12px] font-bold text-white disabled:opacity-50 transition-all hover:opacity-90"
                 style={{ background: '#DC2626' }}>
                 {cancelando ? 'Cancelando…' : 'Confirmar cancelación'}
@@ -5713,6 +5883,68 @@ export default function Kanban() {
                 className="w-full px-3 py-2 rounded-xl border text-[13px] outline-none resize-none"
                 style={{ borderColor: '#E5E7EB' }} />
             </div>
+
+            {/* ── Liquidación (migr. 246): con traslados o con plata pagada ── */}
+            {liqCancel.traslados === null && !liqCancel.sinLiquidacion && (
+              <p className="text-[11px] text-gray-400">Revisando traslados y pagos…</p>
+            )}
+            {liqCancel.traslados !== null && requiereLiquidacion({ traslados: liqCancel.traslados, pagado: selected.valor_pagado }) && (() => {
+              const liq = liquidacionCancelacion({
+                traslados: liqCancel.traslados, cargoCuartoFrio: liqCancel.cuartoFrio,
+                cargoServicio: liqCancel.servicio, pagado: selected.valor_pagado,
+              })
+              const campo = (k, label, ayuda) => (
+                <div>
+                  <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wide block mb-1">{label}</label>
+                  <div className="relative">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-[12px]">$</span>
+                    <Input type="number" min={0} className="pl-6 text-[13px]" placeholder="0"
+                      value={liqCancel[k]} onChange={e => setLiqCancel(p => ({ ...p, [k]: e.target.value }))} />
+                  </div>
+                  <p className="text-[10px] text-gray-400 mt-0.5">{ayuda}</p>
+                </div>
+              )
+              return (
+                <div className="rounded-xl p-3 space-y-3" style={{ background: '#F8FAFC', border: '1.5px solid #CBD5E1' }}>
+                  <div>
+                    <p className="text-[12px] font-bold text-gray-800">Liquidación de la cancelación</p>
+                    <p className="text-[11px] text-gray-500 leading-snug">
+                      Se le devuelve a la familia lo pagado <strong>menos</strong> lo que se retiene. El servicio queda valiendo lo retenido.
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">Traslados (automático)</p>
+                    {trasladosVigentes(liqCancel.traslados).length === 0
+                      ? <p className="text-[11px] text-gray-400">Sin traslados. Si hay que devolverle la mascota, regístralo primero en «Traslados adicionales» de la ficha.</p>
+                      : trasladosVigentes(liqCancel.traslados).map(t => (
+                        <div key={t.id} className="flex justify-between text-[12px]">
+                          <span className="text-gray-600">{TIPOS_TRASLADO[t.tipo]?.icono} {TIPOS_TRASLADO[t.tipo]?.corto} → {t.destino}</span>
+                          <span className="font-semibold tabular-nums">{fmt(t.valor)}</span>
+                        </div>
+                      ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {campo('cuartoFrio', 'Días de cuarto frío', 'Lo que se cobra por la custodia.')}
+                    {campo('servicio', 'Servicio', 'Recogida, gestión u otro cargo.')}
+                  </div>
+                  <textarea value={liqCancel.nota} onChange={e => setLiqCancel(p => ({ ...p, nota: e.target.value }))}
+                    rows={2} placeholder="Nota de la liquidación (opcional): ej. 3 días de cuarto frío a $15.000"
+                    className="w-full px-3 py-2 rounded-xl border text-[12px] outline-none resize-none" style={{ borderColor: '#E5E7EB' }} />
+                  <div className="rounded-lg bg-white border border-gray-200 px-3 py-2 space-y-1">
+                    <div className="flex justify-between text-[12px]"><span className="text-gray-500">Valor actual del servicio</span><span className="font-semibold">{fmt(selected.valor_total || 0)}</span></div>
+                    <div className="flex justify-between text-[12px]"><span className="text-gray-500">Se retiene</span><span className="font-semibold">{fmt(liq.retenido)}</span></div>
+                    <div className="flex justify-between text-[12px]"><span className="text-gray-500">Ya pagado</span><span className="font-semibold">{fmt(liq.pagado)}</span></div>
+                    <div className="flex justify-between text-[13px] border-t border-gray-200 pt-1.5 mt-1">
+                      {liq.aFavor > 0
+                        ? <><span className="font-bold text-[#1E40AF]">A devolver a la familia</span><span className="font-extrabold text-[#1E40AF] tabular-nums">{fmt(liq.aFavor)}</span></>
+                        : liq.porCobrar > 0
+                          ? <><span className="font-bold text-[#B45309]">Queda por cobrar</span><span className="font-extrabold text-[#B45309] tabular-nums">{fmt(liq.porCobrar)}</span></>
+                          : <><span className="font-bold text-gray-700">Cuenta en cero</span><span className="font-extrabold tabular-nums">{fmt(0)}</span></>}
+                    </div>
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         </Modal>
       )}

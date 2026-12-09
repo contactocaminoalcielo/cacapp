@@ -406,6 +406,27 @@ export default function Finanzas() {
     }
   }
 
+  // Cancelados con liquidación (migr. 246) que aún le deben a Camino: el traslado
+  // de la devolución, los días de cuarto frío… Sin la 246 la columna no existe y
+  // simplemente no aparecen.
+  async function cargarCanceladosPorCobrar() {
+    try {
+      const data = await dbTodo(() => db.from('servicios')
+        .select('id, valor_total, valor_pagado')
+        .eq('estado', 'CANCELADO')
+        .not('cancel_liquidada_en', 'is', null)
+        .order('id', { ascending: false }))
+      const ids = (data || [])
+        .filter(s => (s.valor_total || 0) - (s.valor_pagado || 0) > 0)
+        .map(s => s.id)
+      if (!ids.length) return []
+      return await dbIn('servicios', SERVICIO_SELECT, 'id', ids)
+    } catch (err) {
+      if (!/cancel_liquidada_en/.test(err?.message || '')) console.error('[Finanzas] No se pudieron revisar los cancelados por cobrar:', err)
+      return []
+    }
+  }
+
   // Carga inicial: la cartera aparece primero; KPIs, comisiones e historial se
   // actualizan despues para no bloquear la entrada al modulo.
   async function cargar() {
@@ -414,7 +435,7 @@ export default function Finanzas() {
     try {
       // `dbTodo` y no un select suelto: la cartera es la lista de lo que se
       // debe, y un corte mudo en 1000 filas se lee como "ya no deben nada".
-      const [data, descuadrados] = await Promise.all([
+      const [data, descuadrados, canceladosPorCobrar] = await Promise.all([
         dbTodo(() => db.from('servicios')
           .select(SERVICIO_SELECT)
           .not('estado', 'eq', 'CANCELADO')
@@ -423,9 +444,10 @@ export default function Finanzas() {
           .order('fecha_ingreso', { ascending: false })
           .order('id', { ascending: false })),
         cargarCompletosConSaldo(),
+        cargarCanceladosPorCobrar(),
       ])
 
-      const filas = [...(data || []), ...descuadrados]
+      const filas = [...(data || []), ...descuadrados, ...canceladosPorCobrar]
         .sort((a, b) => String(b.fecha_ingreso || '').localeCompare(String(a.fecha_ingreso || '')))
       const { enriched, comprobantes } = await enriquecerServicios(filas, { incluirComprobantes: true })
       setServicios(enriched.filter(s => s.saldo > 0 && s.estado_pago !== 'CORTESIA'))
@@ -1223,7 +1245,7 @@ export default function Finanzas() {
   // y en ambos casos está cuadrado. Solo es diferencia si recogió DE MENOS (< neto)
   // o DE MÁS (> bruto). NULL si no aplica.
   function diferenciaItem(it) {
-    if (it.es_cancelado || esFactMensual(it)) return null
+    if (it.es_cancelado || it.es_traslado || esFactMensual(it)) return null
     const neto = valorARecoger(it)
     if (neto == null) return null
     // El techo de la banda también sin lo vendido después: si no, el tope
@@ -1237,7 +1259,7 @@ export default function Finanzas() {
   // Cobro por encima del valor a recoger visible para gerencia. Aunque la
   // comision explique parte del valor, debe quedar como pendiente de gestion.
   function excesoValorARecoger(it) {
-    if (it.es_cancelado || esFactMensual(it)) return 0
+    if (it.es_cancelado || it.es_traslado || esFactMensual(it)) return 0
     const neto = valorARecoger(it)
     if (neto == null) return 0
     const recogido = Number(it.total_cobrado) || 0
@@ -1295,6 +1317,15 @@ export default function Finanzas() {
     if (it.es_cancelado) {
       const recon = (Number(it.pago_servicio) || 0) + (Number(it.recargo_aplicado) || 0)
       return `Servicio cancelado: se le reconoce ${fmt(recon)} al técnico por el viaje; no hay cobro al cliente. Puedes ajustar ese pago con el lápiz de "Pago téc." (y el recargo o la lejanía si el viaje lo justifica).`
+    }
+    // Traslado adicional (migr. 246): un viaje extra de un servicio (devolución,
+    // reingreso, otra sede). El cobro a la familia vive en el servicio; aquí solo
+    // va lo que se le reconoce al técnico, escrito a mano.
+    if (it.es_traslado) {
+      const recon = (Number(it.transporte_reconocido) || 0) + (Number(it.pago_servicio) || 0) + (Number(it.recargo_aplicado) || 0)
+      return `Traslado adicional: se le reconoce ${fmt(recon)} al técnico` +
+        (Number(it.transporte_reconocido) > 0 ? ` (incluye ${fmt(it.transporte_reconocido)} de transporte fuera de Bogotá según su vehículo)` : '') +
+        '. Escribe lo que se le paga con el lápiz de "Pago téc.". No hay cobro aquí: la familia lo paga dentro de su servicio.'
     }
     if (it.conciliacion_resuelta)
       return 'Pendiente ya resuelto: el cobro se gestionó.'
@@ -2047,7 +2078,9 @@ export default function Finanzas() {
                         (pagoNotas.trim() ? ` · ${pagoNotas.trim()}` : ''),
         valor_ajuste:   abono,
         registrado_por: personalData?.id || null,
-        servicio_recordatorio_id: itemDelPago?.id || null,
+        servicio_recordatorio_id: itemDelPago && !itemDelPago.trasladoId ? itemDelPago.id : null,
+        // Un traslado (migr. 246) se ata por traslado_id; un ítem, por servicio_recordatorio_id.
+        ...(itemDelPago?.trasladoId ? { traslado_id: itemDelPago.trasladoId } : {}),
         concepto_pago:            conceptoTexto || null,
       })
       // No se revierte el pago si esto falla —el dinero ya quedó registrado y
@@ -2392,7 +2425,17 @@ export default function Finanzas() {
                                   <BadgeCanal canal={s.canal_entrada} />
                                 )}
                               </td>
-                              <td className="py-3 pr-4 text-gray-600 text-[12px]">{nombrePlan(s)}</td>
+                              <td className="py-3 pr-4 text-gray-600 text-[12px]">
+                                {nombrePlan(s)}
+                                {s.estado === 'CANCELADO' && (
+                                  <div className="mt-0.5">
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-700"
+                                      title="Servicio cancelado con liquidación: lo que se cobra es lo retenido (traslados, cuarto frío, servicio).">
+                                      CANCELADO · liquidado
+                                    </span>
+                                  </div>
+                                )}
+                              </td>
                               <td className="py-3 pr-4 tabular-nums">
                                 <span className="font-semibold text-gray-900">{fmt(s.valor_total)}</span>
                                 {s.descuento_adicional > 0 && (
@@ -3454,6 +3497,7 @@ export default function Finanzas() {
                                     <div className="flex flex-wrap gap-1 mt-0.5">
                                       {esFilaIngreso(it) && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-teal-100 text-teal-700" title="Plata que el técnico recibió por fuera de los servicios de este cuadre (saldo viejo, cartera de una vet, abono). No mueve el pago de ningún servicio.">INGRESO ADICIONAL</span>}
                                       {it.es_cancelado && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-red-100 text-red-600">CANCELADO</span>}
+                                      {it.es_traslado && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-sky-100 text-sky-700" title="Viaje extra de un servicio (devolución, reingreso, otra sede). El pago al técnico se escribe a mano.">TRASLADO</span>}
                                       {it.sin_recibo && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-rose-100 text-rose-700" title="El técnico recogió este servicio pero no generó recibo (no cobró). Pendiente por cobrar.">SIN RECIBO</span>}
                                       {it.es_entrega && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-indigo-100 text-indigo-700" title="Plata que recibió al ENTREGAR, no al recoger. Va fechada el día del cobro y no lleva transporte ni recargos.">COBRO EN ENTREGA</span>}
                                       {esFactMensual(it) && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-[#FFF3DC] text-[#9A5500]">FACT. MENSUAL</span>}
@@ -3503,12 +3547,12 @@ export default function Finanzas() {
                                   <td className="px-3 py-2.5 font-semibold text-gray-900 tabular-nums">
                                     <div className="flex items-center gap-1.5">
                                       {it.total_cobrado > 0 ? fmt(it.total_cobrado)
-                                        : (it.es_cancelado ? '—'
+                                        : (it.es_cancelado || it.es_traslado ? '—'
                                           : <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">no cobró</span>)}
                                       {/* Un ingreso adicional no se edita aquí: su valor y su medio
                                           viven en el ingreso (se anula y se registra otro), o la
                                           fila diría una cosa y el ingreso otra. El cierre lo exige. */}
-                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_cancelado && !esFilaIngreso(it) && (
+                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_cancelado && !it.es_traslado && !esFilaIngreso(it) && (
                                         <button type="button" onClick={() => setValorRecogidoItem(it)}
                                           className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-gray-400 hover:text-[#1A5CD8] hover:bg-[#EFF6FF] transition-colors"
                                           title="Modificar valor recogido">
@@ -3546,7 +3590,7 @@ export default function Finanzas() {
                                   <td className="px-3 py-2.5 font-semibold text-[#16a34a] tabular-nums">
                                     <div className="flex items-center gap-1.5">
                                       {fmt(it.efectivo)}
-                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_cancelado && !esFilaIngreso(it)
+                                      {puedeEditarCuadre && !cuadreCerrado && !it.es_cancelado && !it.es_traslado && !esFilaIngreso(it)
                                         && (Number(it.efectivo) > 0 || Number(it.digital) > 0) && (
                                         <button type="button" onClick={() => setMediosItem(it)}
                                           className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-2 text-[10px] font-bold text-[#1A5CD8] hover:bg-[#DBEAFE] transition-colors whitespace-nowrap"
@@ -5391,7 +5435,7 @@ async function generarCuadrePDF(c, items, tecnicoNombre) {
   const EST = { VERIFICADO: 'OK', PENDIENTE_GESTIONAR: 'Pendiente' }
   // Diferencia por fila (misma regla que la pantalla: banda neto..bruto; FM = a cobrar al aliado).
   const difFila = it => {
-    if (it.es_cancelado) return '—'
+    if (it.es_cancelado || it.es_traslado) return '—'
     if (it.modalidad_comision === 'FACTURACION_MENSUAL') return 'FM ' + fmt((Number(it.valor_a_cobrar) || 0) - (Number(it.comision) || 0))
     const neto = netoCuadreItem(it)
     if (neto == null) return '—'
@@ -5457,7 +5501,7 @@ async function generarCuadrePDF(c, items, tecnicoNombre) {
       (it.plan_nombre || '—').slice(0, 12),
       netoFila(it),
       Number(it.comision) > 0 ? fmt(it.comision) : '—',
-      it.es_cancelado ? '—' : fmt(it.total_cobrado),
+      it.es_cancelado || it.es_traslado ? '—' : fmt(it.total_cobrado),
       difFila(it),
       fmt(it.efectivo),
       Number(it.digital) > 0 ? fmt(it.digital) : '—',
@@ -5467,6 +5511,7 @@ async function generarCuadrePDF(c, items, tecnicoNombre) {
       it.es_lejania ? 'Sí' : '—',
       it.es_cancelado
         ? (EST[it.estado_conciliacion] ? `CANCEL./${EST[it.estado_conciliacion]}` : 'CANCELADO')
+        : it.es_traslado ? 'TRASLADO'
         : (EST[it.estado_conciliacion] || '—'),
       (it.observaciones || '').slice(0, 24),
     ]

@@ -13,12 +13,16 @@ const ICONO = {
   COMISION:     '🏥',
   CORRECCION:   '✏️',
   PRIORIDAD:    '⚡',
+  TRASLADO:     '🚐',
+  CANCELACION:  '🧾',
 }
 
 // Motivos nuevos que todavía no están en MOTIVO_VALOR_LABEL (lib/servicios.js).
 // PRIORIDAD = recargo de recogida prioritaria del Desamparado (migr. 222).
 const ETIQUETA_EXTRA = {
   PRIORIDAD: 'Recogida con prioridad',
+  TRASLADO: 'Traslado adicional',
+  CANCELACION: 'Liquidación de la cancelación',
 }
 
 const signo = d => (d > 0 ? '+' : '−')

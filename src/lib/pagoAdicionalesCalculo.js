@@ -77,8 +77,11 @@ export function veterinariaPagaPlan(svc, recibos = []) {
  * @param {object} p.abonos      { [servicio_recordatorio_id]: Σ PAGO_RECIBIDO atado }
  * @param {Array}  p.recibos     recibos_tecnico del servicio: tipo, created_at
  * @param {object} p.plantas     { extras: planta_adicionales[], eleccion: planta_elecciones }
+ * @param {Array}  p.traslados   servicio_traslados (migr. 246): id, tipo, destino, valor,
+ *                               estado, created_at. Los paga SIEMPRE la familia, nunca la vet.
+ * @param {object} p.abonosTraslado { [traslado_id]: Σ PAGO_RECIBIDO atado }
  */
-export function calcularPagoServicio({ svc, adicionales = [], abonos = {}, recibos = [], plantas = {} } = {}) {
+export function calcularPagoServicio({ svc, adicionales = [], abonos = {}, recibos = [], plantas = {}, traslados = [], abonosTraslado = {} } = {}) {
   const total  = num(svc?.valor_total)
   const pagado = num(svc?.valor_pagado)
   const saldo  = Math.max(0, total - pagado)
@@ -118,6 +121,20 @@ export function calcularPagoServicio({ svc, adicionales = [], abonos = {}, recib
       key: 'restos', itemId: null, tipo: 'RESTOS', nombre: 'Restos cálcicos',
       precio: num(plantas.eleccion.restos_calcicos_valor), abonado: 0,
       fecha: plantas.eleccion.fecha_eleccion || plantas.eleccion.created_at || '', enVeterinaria: false,
+    })
+  }
+
+  // Traslados adicionales (migr. 246): un viaje extra que pidió la familia. Si no
+  // fuera concepto, su saldo caería en «el plan» y, con la vet pagando el plan, se
+  // le atribuiría a ella.
+  const CORTO = { DEVOLUCION: 'Devolución', REINGRESO: 'Reingreso', TRASLADO: 'Traslado', OTRO: 'Otro' }
+  for (const t of traslados || []) {
+    if (!t || t.estado === 'ANULADO') continue
+    const precio = num(t.valor)
+    conceptos.push({
+      key: `traslado:${t.id}`, itemId: null, trasladoId: t.id, tipo: 'TRASLADO',
+      nombre: `Traslado · ${CORTO[t.tipo] || 'Traslado'}${t.destino ? ` → ${t.destino}` : ''}`,
+      precio, abonado: Math.min(precio, num(abonosTraslado[t.id])), fecha: t.created_at || '', enVeterinaria: false,
     })
   }
 
