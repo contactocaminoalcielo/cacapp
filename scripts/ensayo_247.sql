@@ -371,6 +371,7 @@ EXCEPTION WHEN insufficient_privilege THEN
 END $$;
 SELECT count(*) AS b_ve_el_traslado_debe_ser_0 FROM public.servicio_traslados WHERE id = :'tid';
 RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
 
 -- ── 2. Como el técnico A: lo ve con la mascota y la familia ─────────────────
 SELECT set_config('request.jwt.claims', json_build_object('role','authenticated','sub',:'uid_a','email',:'mail_a')::text, true);
@@ -397,6 +398,8 @@ END $$;
 -- 5. Realizado: aunque mande otro técnico y otra fecha, queda a su nombre y ahora
 SELECT public.marcar_traslado_realizado(:'tid', :'tec_b', now() - interval '3 days') AS realizado;
 RESET ROLE;
+-- Fuera la identidad del técnico: lo que sigue lo hace postgres (como el backend).
+SELECT set_config('request.jwt.claims', '', true);
 
 -- ── Comprobaciones como postgres ────────────────────────────────────────────
 DO $$
