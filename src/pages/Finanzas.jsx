@@ -27,7 +27,7 @@ import { FiltroChecklist, valoresParaConsulta } from '@/components/ui/filtro-che
 import ComprasCartera from '@/components/finanzas/ComprasCartera'
 import PagoComisionModal from '@/components/finanzas/PagoComisionModal'
 import HistorialPagosComision from '@/components/finanzas/HistorialPagosComision'
-import { etiquetaViaComision, pendienteComision } from '@/lib/pagoComisionesCalculo'
+import { etiquetaViaComision, pendienteComision, comisionEnFiltro, filtrarGruposComision, conteoFiltrosComision } from '@/lib/pagoComisionesCalculo'
 import IngresosAdicionalesPanel from '@/components/finanzas/IngresosAdicionales'
 import { esFilaIngreso, resumenIngresosCuadre, recogidoServiciosCuadre } from '@/lib/ingresosAdicionales'
 import { abrirSoporteDeIngresoId } from '@/lib/ingresosAdicionalesApi'
@@ -246,6 +246,8 @@ export default function Finanzas() {
   // Buscador de veterinarias (REPORTE ORBIT 2026-11-25): por nombre, sin tildes
   // y en cualquier orden de palabras (lib/busqueda).
   const [busquedaAliado,    setBusquedaAliado]    = useState('')
+  // Filtro de la pestaña Comisiones: PENDIENTES (lo que se le debe a la vet), PAGADAS o TODAS.
+  const [filtroComision,    setFiltroComision]    = useState('PENDIENTES')
 
   // ── State cuadre con técnicos ───────────────────────────────────────────────
   const [tecnicos,        setTecnicos]        = useState([])
@@ -1888,9 +1890,17 @@ export default function Finanzas() {
     return Object.values(mapa)
   }, [comisionesServicios])
 
-  const comisionesFiltradas = useMemo(
+  // Búsqueda por nombre + filtro por estado (por servicio: una vet sale si tiene
+  // al menos una comisión en ese estado; con «Con pendiente», la que más se le
+  // debe va primero).
+  const comisionesBuscadas = useMemo(
     () => filtrarPorBusqueda(comisionesPorAliado, busquedaAliado, g => g.aliado?.nombre || ''),
     [comisionesPorAliado, busquedaAliado]
+  )
+  const conteoComisiones = useMemo(() => conteoFiltrosComision(comisionesBuscadas), [comisionesBuscadas])
+  const comisionesFiltradas = useMemo(
+    () => filtrarGruposComision(comisionesBuscadas, filtroComision),
+    [comisionesBuscadas, filtroComision]
   )
 
   // ── Toggle comision_descontada individual (optimistic) ─────────────────────
@@ -2518,15 +2528,37 @@ export default function Finanzas() {
                           </button>
                         )}
                       </div>
+                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar comisiones por estado">
+                        {[
+                          ['PENDIENTES', 'Con pendiente', '#d97706'],
+                          ['PAGADAS',    'Pagadas',       '#16a34a'],
+                          ['TODAS',      'Todas',         '#475569'],
+                        ].map(([k, label, color]) => {
+                          const activo = filtroComision === k
+                          return (
+                            <button key={k} type="button" onClick={() => setFiltroComision(k)} aria-pressed={activo}
+                              className="px-3 py-1.5 rounded-xl text-[12px] font-semibold border transition-colors whitespace-nowrap"
+                              style={activo
+                                ? { background: color, borderColor: color, color: '#fff' }
+                                : { background: '#fff', borderColor: '#E5E7EB', color: '#4B5563' }}>
+                              {label} <span className={`ml-1 text-[11px] ${activo ? 'opacity-90' : 'text-gray-400'}`}>{conteoComisiones[k]}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
                       <span className="text-[12px] text-gray-400">
-                        {busquedaAliado
-                          ? `${comisionesFiltradas.length} de ${comisionesPorAliado.length} veterinarias`
-                          : `${comisionesPorAliado.length} veterinarias`}
+                        {comisionesFiltradas.length === comisionesPorAliado.length
+                          ? `${comisionesPorAliado.length} veterinarias`
+                          : `${comisionesFiltradas.length} de ${comisionesPorAliado.length} veterinarias`}
                       </span>
                     </div>
                     {comisionesFiltradas.length === 0 && (
                       <div className="py-10 text-center text-[13px] text-gray-500">
-                        Ninguna veterinaria con comisiones coincide con «{busquedaAliado}».
+                        {busquedaAliado
+                          ? <>Ninguna veterinaria coincide con «{busquedaAliado}»{filtroComision !== 'TODAS' ? ' en este filtro' : ''}.</>
+                          : filtroComision === 'PENDIENTES'
+                            ? '✓ No hay comisiones pendientes: todas las veterinarias están al día.'
+                            : 'No hay comisiones pagadas todavía.'}
                       </div>
                     )}
                     {comisionesFiltradas.map(({ aliado, servicios: svcAliado }) => {
@@ -2603,6 +2635,15 @@ export default function Finanzas() {
                           {/* Tabla de servicios del aliado */}
                           {isExpanded && (
                             <div className="border-t overflow-x-auto" style={{ borderColor: 'rgba(30,80,40,0.08)' }}>
+                              {filtroComision !== 'TODAS' && (() => {
+                                const n = svcAliado.filter(s => comisionEnFiltro(s, filtroComision)).length
+                                return n < svcAliado.length ? (
+                                  <div className="px-4 py-2 text-[11px] text-gray-500 bg-[#FFFBEB] flex items-center justify-between gap-2">
+                                    <span>Mostrando {n} de {svcAliado.length} servicios ({filtroComision === 'PENDIENTES' ? 'solo los pendientes' : 'solo los pagados'}).</span>
+                                    <button type="button" onClick={() => setFiltroComision('TODAS')} className="font-semibold text-[#1A5CD8] hover:underline">Ver todos</button>
+                                  </div>
+                                ) : null
+                              })()}
                               <table className="w-full min-w-[500px]">
                                 <thead style={{ background: '#FAFAFA' }}>
                                   <tr style={{ borderBottom: '1px solid rgba(30,80,40,0.06)' }}>
@@ -2612,7 +2653,7 @@ export default function Finanzas() {
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {svcAliado.map(s => (
+                                  {svcAliado.filter(s => comisionEnFiltro(s, filtroComision)).map(s => (
                                     <tr key={s.id} className="text-[13px] border-b hover:bg-gray-50 transition-colors" style={{ borderColor: 'rgba(30,80,40,0.06)' }}>
                                       <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{fmtFecha(s.fecha_ingreso)}</td>
                                       <td className="px-4 py-3">

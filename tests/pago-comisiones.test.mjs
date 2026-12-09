@@ -105,3 +105,23 @@ test('pendiente redondeado: un resto de centavos NO cuenta como pendiente', () =
   assert.equal(pendienteComision(svc('a', '2026-11-01', 49999.6, 0)), 50000)
   assert.equal(pendienteComision(svc('a', '2026-11-01', '50000.00', '20000.00')), 30000)
 })
+
+// ── Filtro de la pestaña Comisiones ──────────────────────────────────────────
+import { comisionEnFiltro, filtrarGruposComision, conteoFiltrosComision } from '../src/lib/pagoComisionesCalculo.js'
+
+test('filtro de comisiones: pendientes, pagadas y todas, por servicio', () => {
+  const grupos = [
+    { aliado: { nombre: 'Al día' }, servicios: [svc('a1', '2026-11-01', 20000, 0, true), svc('a2', '2026-11-02', 15000, 15000)] },
+    { aliado: { nombre: 'Debe poco' }, servicios: [svc('b1', '2026-11-03', 10000), svc('b2', '2026-11-04', 8000, 0, true)] },
+    { aliado: { nombre: 'Debe mucho' }, servicios: [svc('c1', '2026-11-05', 50000, 10000)] },
+  ]
+  assert.equal(comisionEnFiltro(grupos[1].servicios[0], 'PENDIENTES'), true)
+  assert.equal(comisionEnFiltro(grupos[1].servicios[1], 'PENDIENTES'), false)
+  assert.equal(comisionEnFiltro(grupos[1].servicios[1], 'PAGADAS'), true)
+  // Con pendiente: la que más se debe primero; la vet al día no sale
+  assert.deepEqual(filtrarGruposComision(grupos, 'PENDIENTES').map(g => g.aliado.nombre), ['Debe mucho', 'Debe poco'])
+  // Pagadas: toda vet con al menos un servicio sin deuda
+  assert.deepEqual(filtrarGruposComision(grupos, 'PAGADAS').map(g => g.aliado.nombre), ['Al día', 'Debe poco'])
+  assert.equal(filtrarGruposComision(grupos, 'TODAS').length, 3)
+  assert.deepEqual(conteoFiltrosComision(grupos), { PENDIENTES: 2, PAGADAS: 3, TODAS: 5 })
+})

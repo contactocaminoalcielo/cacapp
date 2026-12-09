@@ -110,3 +110,39 @@ export function etiquetaViaComision(via) {
        : via === 'PAGO_REGISTRADO' ? 'Pagado con comprobante:'
        : ''
 }
+
+// ── Filtro de la pestaña Comisiones (reporte Orbit dic-2026: «encontrar más
+// fácilmente las comisiones pendientes y las que ya están pagas») ───────────
+// Por SERVICIO: PENDIENTES = todavía se le debe algo a la vet; PAGADAS = nada
+// (descontada al cobrar, o pagada aparte); TODAS = sin filtro.
+export const FILTROS_COMISION = ['PENDIENTES', 'PAGADAS', 'TODAS']
+
+export function comisionEnFiltro(s, filtro) {
+  if (filtro === 'PENDIENTES') return pendienteComision(s) > 0
+  if (filtro === 'PAGADAS') return pendienteComision(s) <= 0
+  return true
+}
+
+/**
+ * Veterinarias que tienen al menos un servicio en el filtro. Con PENDIENTES,
+ * de la que más se le debe a la que menos (lo urgente arriba).
+ * @param {Array<{aliado, servicios}>} grupos
+ */
+export function filtrarGruposComision(grupos, filtro) {
+  const out = (grupos || []).filter(g => (g.servicios || []).some(s => comisionEnFiltro(s, filtro)))
+  if (filtro === 'PENDIENTES') {
+    const debe = g => g.servicios.reduce((a, s) => a + pendienteComision(s), 0)
+    return out.map(g => [g, debe(g)]).sort((a, b) => b[1] - a[1]).map(([g]) => g)
+  }
+  return out
+}
+
+/** Cuántos servicios caen en cada filtro (para los chips). */
+export function conteoFiltrosComision(grupos) {
+  let pendientes = 0, pagadas = 0
+  for (const g of grupos || []) for (const s of g.servicios || []) {
+    if (pendienteComision(s) > 0) pendientes++
+    else pagadas++
+  }
+  return { PENDIENTES: pendientes, PAGADAS: pagadas, TODAS: pendientes + pagadas }
+}
