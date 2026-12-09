@@ -50,6 +50,7 @@ const TIPO_ICON = {
   PLANTAS_PENDIENTES:    '🌱',
   VENTA_POSTERIOR:       '🛍️',
   RECATEGORIZACION_PESO: '⚖️',   // trigger de la migr. 241: cada recategorización por peso/especie
+  TRASLADO_AVANCE:       '🚐',   // el técnico recogió / entregó un traslado adicional (migr. 247)
   INGRESO_ADICIONAL:     '💵',   // el técnico registró plata por fuera del servicio (migr. 244)
 }
 

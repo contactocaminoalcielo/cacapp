@@ -24,6 +24,8 @@ import { orbitApi } from '@/lib/orbitApi'
 import { completarEntregaCompra } from '@/lib/comprasRecordatorios'
 import { EMPRESA } from '@/lib/reciboPdf'
 import { cargarPagoServicios, cargarPagoServicio } from '@/lib/pagoAdicionales'
+import TrasladosTecnico from '@/components/tecnico/TrasladosTecnico'
+import { cargarTrasladosTecnico } from '@/lib/traslados'
 import { PagoTag } from '@/components/produccion/PagoAdicional'
 import { calcularEstadoPago, insertarNovedadPago } from '@/lib/servicios'
 import {
@@ -2236,6 +2238,9 @@ export default function TecnicoApp() {
     if (tecnico?.rol === 'MENSAJERO' && !['entregas', 'mis_cuadres'].includes(tab)) setTab('entregas')
   }, [tecnico, tab])
   const [recogidas, setRecogidas] = useState([])
+  // Traslados adicionales asignados (migr. 246/247): devolver la mascota a la
+  // familia, reingresarla, llevarla a otra sede. Van con las recogidas.
+  const [traslados, setTraslados] = useState([])
   const [entregas, setEntregas]   = useState([])
   // Pool: entregas publicadas sin dueño, que cualquiera puede tomar
   const [disponibles, setDisponibles] = useState([])
@@ -2434,7 +2439,7 @@ export default function TecnicoApp() {
     try {
       // ── A. Lo que necesita la pantalla, TODO en paralelo ──
       const todayStr = hoyLocalISO()
-      const [svcRes, cfMiosRes, cfRezagRes, entRes, poolRes, reporteRes, neverasRes] = await Promise.all([
+      const [svcRes, cfMiosRes, cfRezagRes, entRes, poolRes, reporteRes, neverasRes, trasRes] = await Promise.all([
         // 1. Servicios asignados (sin join cuarto_frio para evitar errores)
         db.from('servicios')
           .select(SELECT_SVC)
@@ -2477,6 +2482,9 @@ export default function TecnicoApp() {
           .select('codigo, capacidad_kg')
           .eq('activa', true)
           .order('codigo'),
+        // 6. Mis traslados pendientes (migr. 246/247). Si falla (migración aún no
+        //    aplicada), la app sigue sin ellos: no se toca el resto.
+        cargarTrasladosTecnico(tecnico.id),
       ])
 
       if (svcRes.error) { setQueryErr(svcRes.error.message); return }
@@ -2503,7 +2511,8 @@ export default function TecnicoApp() {
         ultimoPoolRef.current = ahora
       }
 
-      const total = nuevasR.length
+      const nuevosT = trasRes || []
+      const total = nuevasR.length + nuevosT.length
       if (silent && prevCountRef.current !== null && total > prevCountRef.current) {
         const diff = total - prevCountRef.current
         setNotif(`¡Nueva recogida asignada! (${diff} nueva${diff > 1 ? 's' : ''})`)
@@ -2524,6 +2533,7 @@ export default function TecnicoApp() {
         s.estado === 'EN_CUARTO_FRIO' && s.cuarto_frio_data?.nevera_codigo
       ))
       setRecogidas(nuevasR)
+      setTraslados(nuevosT)
       setEntregas(nuevasE)
 
       // Primer pintado: la pantalla ya tiene todo lo suyo. Lo que sigue corre
@@ -3565,7 +3575,7 @@ export default function TecnicoApp() {
   const sinReporteHoy = !reporteHoy
   // Orden = flujo real del técnico: recoger → recibo → comprobante → cuarto frío → entregar
   const TABS_TODOS = [
-    { key: 'recogidas',   label: 'Recogidas', Icon: Truck,     count: recogidas.length,      color: '#1A5CD8' },
+    { key: 'recogidas',   label: 'Recogidas', Icon: Truck,     count: recogidas.length + traslados.length, color: '#1A5CD8' },
     { key: 'recibo',      label: 'Recibos',   Icon: CreditCard, count: recibosPend,           color: '#7C3AED' },
     { key: 'comprobantes', label: 'Comprob.',  Icon: Receipt,   count: compPend,             color: '#EA580C' },
     { key: 'cuarto_frio', label: 'C. Frío',   Icon: Snowflake, count: pendientesCF.length + (sinReporteHoy ? 1 : 0), color: '#0E7490' },
@@ -3821,11 +3831,12 @@ export default function TecnicoApp() {
           </div>
         ) : tab === 'recogidas' ? (
           <div className="space-y-3">
+            <TrasladosTecnico traslados={traslados} tecnico={tecnico} onCambio={() => cargar(true)} />
             {recogidas.length > 0 && (
               <FiltroFechas desde={recDesde} hasta={recHasta} setDesde={setRecDesde} setHasta={setRecHasta} />
             )}
             {recogidasFiltradas.length === 0
-              ? <EmptyState icon="🚐"
+              ? (traslados.length > 0 && recogidas.length === 0) ? null : <EmptyState icon="🚐"
                   texto={recogidas.length ? 'Sin recogidas en ese rango' : 'Sin recogidas asignadas'}
                   sub={recogidas.length ? 'Ajusta o quita el filtro de fechas para ver las demás.' : 'Cuando el coordinador te asigne una recogida, aparecerá aquí.'} />
               : <RecogidaList

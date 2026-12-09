@@ -5,8 +5,10 @@ import { db } from '@/lib/supabase'
 
 export * from '@/lib/trasladosCalculo'
 
-const COLS = 'id, servicio_id, tipo, origen, destino, ciudad, vehiculo, motivo, valor, tecnico_id, fecha_programada, estado, realizado_en, anulado_en, anulado_motivo, created_at, ' +
+const COLS_BASE = 'id, servicio_id, tipo, origen, destino, ciudad, vehiculo, motivo, valor, tecnico_id, fecha_programada, estado, realizado_en, anulado_en, anulado_motivo, created_at, ' +
   'tecnico:tecnico_id(nombre, apellido), registrador:registrado_por(nombre, apellido)'
+// `recogido_en` llega con la 247: sin ella, la lectura cae a COLS_BASE.
+const COLS = COLS_BASE + ', recogido_en'
 
 /**
  * Error de una RPC en palabras de la pantalla: las funciones lanzan
@@ -23,16 +25,19 @@ export function mensajeTraslado(err) {
 /** Traslados de un servicio, del más viejo al más nuevo (con lo abonado a cada uno). */
 export async function cargarTraslados(servicioId) {
   if (!servicioId) return []
-  const [{ data, error }, { data: pagos }] = await Promise.all([
-    db.from('servicio_traslados').select(COLS)
-      .eq('servicio_id', servicioId)
-      .order('created_at', { ascending: true })
-      .order('id', { ascending: true }),
+  const leer = cols => db.from('servicio_traslados').select(cols)
+    .eq('servicio_id', servicioId)
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
+  const [primera, { data: pagos }] = await Promise.all([
+    leer(COLS),
     db.from('novedades_servicio').select('traslado_id, valor_ajuste')
       .eq('servicio_id', servicioId)
       .eq('tipo_novedad', 'PAGO_RECIBIDO')
       .not('traslado_id', 'is', null),
   ])
+  let { data, error } = primera
+  if (error && /recogido_en/.test(error.message || '')) ({ data, error } = await leer(COLS_BASE))
   if (error) throw new Error(mensajeTraslado(error))
   const abonado = {}
   for (const p of pagos || []) abonado[p.traslado_id] = (abonado[p.traslado_id] || 0) + (Number(p.valor_ajuste) || 0)
@@ -69,6 +74,30 @@ export function marcarTrasladoRealizado({ trasladoId, tecnicoId, realizadoEn }) 
     p_tecnico_id:   tecnicoId || null,
     p_realizado_en: realizadoEn || null,
   })
+}
+
+/** El técnico recogió la mascota y va al destino (migr. 247). En una devolución, sale del cuarto frío. */
+export function marcarTrasladoRecogido({ trasladoId }) {
+  return rpc('marcar_traslado_recogido', { p_traslado_id: trasladoId })
+}
+
+/**
+ * Traslados PROGRAMADOS del técnico, con la mascota y la familia, para su app.
+ * Nunca lanza: si falla (p. ej. la 247 aún no está), devuelve [] y la app sigue.
+ */
+export async function cargarTrasladosTecnico(tecnicoId) {
+  if (!tecnicoId) return []
+  const { data, error } = await db.from('servicio_traslados')
+    .select(`id, servicio_id, tipo, origen, destino, ciudad, vehiculo, motivo, fecha_programada, recogido_en, created_at,
+      servicios:servicio_id ( id, estado,
+        mascotas:mascota_id ( nombre, peso_kg, especies ( nombre ),
+          clientes:cliente_id ( nombre, apellido, whatsapp, telefono, telefono2 ) ) )`)
+    .eq('tecnico_id', tecnicoId)
+    .eq('estado', 'PROGRAMADO')
+    .order('fecha_programada', { ascending: true, nullsFirst: false })
+    .order('created_at', { ascending: true })
+  if (error) { console.warn('[traslados] no se pudieron leer los del técnico:', error.message); return [] }
+  return data || []
 }
 
 export function anularTraslado({ trasladoId, motivo }) {

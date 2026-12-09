@@ -237,6 +237,10 @@ export default function TrasladosServicio({ servicio, puedeEditar, tecnicos = []
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[12px] font-bold text-gray-800">{tipo.icono} {tipo.label}</span>
               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: est.bg, color: est.color }}>{est.label}</span>
+              {t.estado === 'PROGRAMADO' && t.recogido_en && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800"
+                  title={`El técnico la recogió ${fmtDateTime(t.recogido_en)} y va hacia el destino`}>🚐 En camino</span>
+              )}
               {t.estado !== 'ANULADO' && (valor <= 0
                 ? <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">Sin costo</span>
                 : falta <= 0
@@ -257,6 +261,7 @@ export default function TrasladosServicio({ servicio, puedeEditar, tecnicos = []
               {tec ? `Técnico: ${tec}` : 'Sin técnico asignado'}
               {t.estado === 'REALIZADO' && t.realizado_en && ` · realizado ${fmtDateTime(t.realizado_en)}`}
               {t.estado === 'PROGRAMADO' && t.fecha_programada && ` · programado ${fmtDateTime(t.fecha_programada)}`}
+              {t.recogido_en && ` · recogida ${fmtDateTime(t.recogido_en)}`}
               {t.registrador && ` · registró ${t.registrador.nombre || ''}`}
             </p>
             {t.estado === 'ANULADO' && <p className="text-[10px] text-gray-500">Anulado: {t.anulado_motivo}</p>}
@@ -270,7 +275,7 @@ export default function TrasladosServicio({ servicio, puedeEditar, tecnicos = []
                     <Check size={11} /> Marcar realizado
                   </button>
                 )}
-                {!cancelado && (
+                {!cancelado && !t.recogido_en && (
                   <button onClick={() => { setRealizando(null); setAnulando({ id: t.id, motivo: '' }) }}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold text-red-600 hover:bg-red-50">
                     <X size={11} /> Anular
@@ -296,7 +301,7 @@ export default function TrasladosServicio({ servicio, puedeEditar, tecnicos = []
                   </div>
                 </div>
                 <p className="text-[10px] text-green-800">
-                  {t.tipo === 'DEVOLUCION' && 'La mascota saldrá del cuarto frío. '}
+                  {t.tipo === 'DEVOLUCION' && !t.recogido_en && 'La mascota saldrá del cuarto frío. '}
                   {t.tipo === 'REINGRESO' && 'La mascota volverá a figurar en el cuarto frío. '}
                   El técnico lo verá en su cuadre; lo que se le reconoce se escribe allá a mano.
                 </p>
@@ -413,7 +418,8 @@ export default function TrasladosServicio({ servicio, puedeEditar, tecnicos = []
           )}
 
           <p className="text-[10px] text-sky-800 leading-snug">
-            El valor se suma a lo que debe el servicio. Al marcarlo realizado, al técnico le sale en su cuadre: lo que se le reconoce se escribe allá.
+            El valor se suma a lo que debe el servicio. Si asignas un técnico, le sale en su app (pestaña Recogidas): marca cuando la recoge y cuando la entrega.
+            Al quedar realizado le sale en su cuadre: lo que se le reconoce se escribe allá.
           </p>
           {errForm && <p className="text-[11px] font-semibold text-red-600">{errForm}</p>}
           <div className="flex gap-2 justify-end">
