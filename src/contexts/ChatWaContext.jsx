@@ -12,6 +12,7 @@ import { listarConversaciones, claveConversacion } from '@/lib/whatsappInbox'
 import { lecturaSerial } from '@/lib/lecturas'
 
 const POLL_MS = 10000
+const POLL_OCULTO_MS = 30000
 // Se lee del documento en vez de escribirlo a mano: puesto a pelo ("Orbit")
 // renombraría la pestaña en silencio la primera vez que llegue un mensaje.
 const TITULO_BASE = typeof document !== 'undefined' ? document.title : 'Orbit'
@@ -220,10 +221,24 @@ export function ChatWaProvider({ children }) {
 
     const actualizar = lecturaSerial(() => vivo ? mirar() : null)
     refrescoRef.current = actualizar
-    const tick = () => actualizar().catch(() => {})
-    tick()
+    // Con la pestaña oculta se sigue mirando —el título "(N)" y el pitido son
+    // el aviso con Orbit en otra pestaña—, pero cada POLL_OCULTO_MS y no cada
+    // 10 s. Cada pestaña abierta sondeaba por su cuenta: 17.000 listas (1,4 GB)
+    // en un día, casi todas de pestañas que nadie miraba (24-nov-2026).
+    let ultima = 0
+    const consultar = () => { ultima = Date.now(); return actualizar().catch(() => {}) }
+    const tick = () => {
+      if (document.visibilityState === 'hidden' && Date.now() - ultima < POLL_OCULTO_MS) return
+      consultar()
+    }
+    const alVolver = () => { if (document.visibilityState === 'visible') consultar() }
+    consultar()
     const id = setInterval(tick, POLL_MS)
-    return () => { vivo = false; refrescoRef.current = null; clearInterval(id) }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => {
+      vivo = false; refrescoRef.current = null; clearInterval(id)
+      document.removeEventListener('visibilitychange', alVolver)
+    }
   }, [vigila])
 
   // El título de la pestaña. Es el aviso que funciona con Orbit en otra

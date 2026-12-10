@@ -1410,8 +1410,14 @@ export default function Kanban() {
         && !novedadVistasRef.current.has(n.id)))
     }
     verificar()
-    const iv = setInterval(verificar, 20_000)
-    return () => clearInterval(iv)
+    // Con la pestaña oculta no se consulta (nadie ve la alerta ahí); al volver
+    // se mira de inmediato. Cada pestaña del Kanban sondeaba cada 20 s, mirada o no.
+    const iv = setInterval(() => {
+      if (document.visibilityState === 'visible') verificar().catch(() => {})
+    }, 20_000)
+    const alVolver = () => { if (document.visibilityState === 'visible') verificar().catch(() => {}) }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', alVolver) }
   }, [personalData?.id, personalData?.rol])
 
   // Marca leídas todas las alertas de inicio de ruta mostradas (botón "limpiar").

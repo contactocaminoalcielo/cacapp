@@ -181,17 +181,31 @@ export async function recategorizacionesPorServicio(servicioIds) {
   const ids = [...new Set((servicioIds || []).filter(Boolean))]
   if (!ids.length) return {}
   try {
-    const marcadores = cols => dbIn('novedades_servicio', cols, 'servicio_id', ids,
-      q => q.in('tipo_novedad', ['CAMBIO_PLAN', 'RECATEGORIZACION_PESO'])
-        .order('created_at', { ascending: false }).order('id', { ascending: false }))
+    // 🩸 Con listas grandes NO se filtra por id. El Kanban pasa TODOS los
+    // servicios desde FECHA_CORTE (~2.100): con `dbIn` eran ~35 lotes de 60 ×
+    // 2 consultas, EN SERIE, en cada recarga del tablero — 9.700 peticiones por
+    // hora a `novedades_servicio` el 9-dic-2026, la mayor fuente de tráfico de
+    // Orbit. En toda la base hay ~220 marcadores y ~90 notas de cambio de plan:
+    // se traen por TIPO (idx_novedades_tipo_servicio; 4 ms y 38 ms) en 1-2
+    // peticiones y se filtran aquí. Las listas cortas (ficha, Gestión,
+    // Finanzas) siguen por id.
+    const porTipo = ids.length > 120
+    const idSet = new Set(ids)
+    const leer = (select, filtro) => porTipo
+      ? dbTodo(() => filtro(db.from('novedades_servicio').select(select))
+          .order('created_at', { ascending: false }).order('id', { ascending: false }))
+          .then(rs => rs.filter(r => idSet.has(r.servicio_id)))
+      : dbIn('novedades_servicio', select, 'servicio_id', ids,
+          q => filtro(q).order('created_at', { ascending: false }).order('id', { ascending: false }))
+    const marcadores = cols => leer(cols, q => q.in('tipo_novedad', ['CAMBIO_PLAN', 'RECATEGORIZACION_PESO']))
     // 🪤 Si el frontend llega antes que la 241, pedir sus columnas revienta la
     // consulta entera y TODAS las etiquetas desaparecerían. Se reintenta con las
     // de siempre: la etiqueta vuelve a ser la de antes, sin rango.
     const markersP = marcadores(COLS_RECAT_241).catch(() => marcadores(COLS_RECAT_BASE))
     const [markers, planNotas] = await Promise.all([
       markersP,
-      dbIn('novedades_servicio', 'servicio_id, descripcion, created_at', 'servicio_id', ids,
-        q => q.eq('tipo_novedad', 'NOTA').ilike('descripcion', 'Plan cambiado:%').order('created_at', { ascending: false })),
+      leer('id, servicio_id, descripcion, created_at',
+        q => q.eq('tipo_novedad', 'NOTA').ilike('descripcion', 'Plan cambiado:%')),
     ])
     const out = {}
     const rec = id => out[id] || (out[id] = {
