@@ -6478,10 +6478,18 @@ async function contarComprobantesPorSubir(tecnicoId) {
 // patrón: lista liviana + cargador inline (sin desmontar/montar pantallas
 // pesadas, sin <img> de la imagen completa). El ReciboForm pesado ni se monta.
 
+// Comprobantes: bajo este peso se suben tal cual (un pantallazo liviano no gana
+// nada); por encima se reducen a COMPROBANTE_MAX_PX de ancho, que deja legibles
+// los números de una transferencia o de un voucher fotografiado.
+const COMPROBANTE_SIN_COMPRIMIR_BYTES = 700 * 1024
+const COMPROBANTE_MAX_PX = 1600
+
 // Cargador inline de un comprobante — copia las mecánicas probadas de FotoEvidencia
-// (stash antes de subir, original sin comprimir, sin decodificar, reset de inputs).
+// (stash antes de subir, compresión segura, reintentos, sin <img>, reset de inputs).
 function ComprobanteUploader({ servicioId, onSubido, actualUrl = '', reemplazo = false, stashId = '', onSubiendo = null }) {
   const [uploading, setUploading] = useState(false)
+  const [pasoSubida, setPasoSubida] = useState('Subiendo comprobante…')
+  const subidaEnCurso             = useRef(false)
   const [err, setErr]             = useState('')
   const [okUrl, setOkUrl]         = useState('')
   const [cambiando, setCambiando] = useState(!actualUrl)
@@ -6507,28 +6515,54 @@ function ComprobanteUploader({ servicioId, onSubido, actualUrl = '', reemplazo =
   }
 
   async function subir(file, { recuperado = false } = {}) {
+    if (subidaEnCurso.current) return   // la reanudación y un toque no suben dos veces
     const val = validarArchivo(file, { permitirPdf: true })
     if (val.error) { setErr(val.error); limpiar(); return }
-    // Respaldar ANTES de subir (sobrevive a un reinicio del teléfono)
-    if (!recuperado) await stashPut(stashKey, file)
+    subidaEnCurso.current = true
     setUploading(true); setErr('')
+    setPasoSubida('Preparando comprobante…')
     onSubiendo?.(true)   // el recibo lo usa para no guardar a mitad de la subida
     try {
-      // Original sin comprimir ni decodificar (igual que el comprobante de hoy)
-      const path = `comprobantes/${servicioId}/${Date.now()}.${val.ext}`
-      const { data, error: upErr } = await conTimeout(
-        db.storage.from('evidencias').upload(path, file, { upsert: false, contentType: val.mime }),
-        'La subida tardó demasiado — revisa la señal'
-      )
-      if (upErr) throw upErr
+      // Respaldar ANTES de tocar la imagen (sobrevive a un reinicio del teléfono)
+      if (!recuperado) await stashPut(stashKey, file)
+      // 🩸 9-dic-2026: el original pesaba 2-4,6 MB (las fotos de recogida, 0,2 MB)
+      // y con la señal de la calle no alcanzaba a subir en 55 s: «se queda
+      // cargando y se cumplió la espera». Se comprime como la recogida y el
+      // cuarto frío (createImageBitmap con resizeWidth: nunca a resolución
+      // completa). Si algo falla, compressImage devuelve el original.
+      // La REANUDACIÓN nunca recomprime: si Android mató la app al procesar la
+      // imagen, volver a procesarla la mataría otra vez (bucle de reinicios).
+      let cuerpo = file
+      if (!recuperado && !val.esPdf && file.size > COMPROBANTE_SIN_COMPRIMIR_BYTES) {
+        cuerpo = await compressImage(file, COMPROBANTE_MAX_PX, 0.85)
+        // Si quedó más liviano, ESE es el respaldo: si la señal falla, la
+        // reanudación sube lo liviano sin volver a procesar la imagen.
+        if (cuerpo !== file && cuerpo.size < file.size) await stashPut(stashKey, cuerpo)
+        else cuerpo = file
+      }
+      const formato = cuerpo === file ? val : { ...val, mime: cuerpo.type || 'image/jpeg', ext: 'jpg' }
+      // Con reintentos (cada uno con ruta nueva) como la foto de la recogida:
+      // un corte de señal ya no obliga al técnico a empezar de cero.
+      const data = await conReintentos(async intento => {
+        setPasoSubida(intento ? `Reintentando subida (${intento + 1} de 3)…` : 'Subiendo comprobante…')
+        const path = `comprobantes/${servicioId}/${Date.now()}.${formato.ext}`
+        const { data: subido, error: upErr } = await conTimeout(
+          db.storage.from('evidencias').upload(path, cuerpo, { upsert: false, contentType: formato.mime }),
+          'La subida tardó demasiado — revisa la señal'
+        )
+        if (upErr) throw upErr
+        return subido
+      })
       const { data: { publicUrl } } = db.storage.from('evidencias').getPublicUrl(data.path)
-      await onSubido(publicUrl, data.path, { ...val, size: file.size || null })   // persistencia (recibo_comprobantes + jsonb)
+      setPasoSubida('Guardando comprobante…')
+      await onSubido(publicUrl, data.path, { ...formato, size: cuerpo.size || null })   // persistencia (recibo_comprobantes + jsonb)
       await stashDelete(stashKey)
       setOkUrl(publicUrl)
       setCambiando(false)
     } catch (e) {
       setErr(String(e.message || e).slice(0, 120))
     } finally {
+      subidaEnCurso.current = false
       setUploading(false)
       onSubiendo?.(false)
       limpiar()
@@ -6556,7 +6590,7 @@ function ComprobanteUploader({ servicioId, onSubido, actualUrl = '', reemplazo =
       ) : uploading ? (
         <div className="flex items-center gap-3 rounded-xl px-3 py-3" style={{ background: '#EFF6FF', border: '1px solid #BFDBFE' }}>
           <div className="spinner flex-shrink-0" style={{ width: 18, height: 18 }} />
-          <span className="text-[12px] font-bold text-blue-800">Subiendo comprobante…</span>
+          <span className="text-[12px] font-bold text-blue-800">{pasoSubida}</span>
         </div>
       ) : actualUrl && !cambiando ? (
         <div className="rounded-xl border border-green-100 bg-green-50 p-3">
