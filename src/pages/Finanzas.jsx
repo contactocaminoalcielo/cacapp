@@ -27,6 +27,7 @@ import { FiltroChecklist, valoresParaConsulta } from '@/components/ui/filtro-che
 import ComprasCartera from '@/components/finanzas/ComprasCartera'
 import PagoComisionModal from '@/components/finanzas/PagoComisionModal'
 import HistorialPagosComision from '@/components/finanzas/HistorialPagosComision'
+import CruceComisionCarteraModal from '@/components/finanzas/CruceComisionCarteraModal'
 import { etiquetaViaComision, pendienteComision, comisionEnFiltro, filtrarGruposComision, conteoFiltrosComision } from '@/lib/pagoComisionesCalculo'
 import IngresosAdicionalesPanel from '@/components/finanzas/IngresosAdicionales'
 import { esFilaIngreso, resumenIngresosCuadre, recogidoServiciosCuadre } from '@/lib/ingresosAdicionales'
@@ -240,6 +241,8 @@ export default function Finanzas() {
   // pendientes», que marcaba todo pagado sin comprobante ni responsable: David la
   // mandó QUITAR el 2-dic-2026 (todo pago de comisión lleva comprobante).
   const [pagoComisionGrupo, setPagoComisionGrupo] = useState(null)  // null | { aliado, servicios }
+  // Cruce de comisiones con la cartera de la vet (migr. 249): mismo grupo, otro modal.
+  const [cruceComisionGrupo, setCruceComisionGrupo] = useState(null)
   const [pagosComision,     setPagosComision]     = useState({})    // { aliado_id: [pago + detalle] }
   const [personalPagos,     setPersonalPagos]     = useState({})    // { personal.id: { nombre, apellido } }
   const [expandedAliados,   setExpandedAliados]   = useState(new Set())
@@ -515,11 +518,23 @@ export default function Finanzas() {
         'pago_id, servicio_id, monto, pendiente_al_pagar', 'pago_id', (cab || []).map(p => p.id))
       const detPorPago = {}
       for (const d of det || []) (detPorPago[d.pago_id] ||= []).push(d)
+      // Cruces con cartera (migr. 249): a qué servicios se abonó cada uno. Aparte
+      // y sin tumbar el historial si la 249 aún no está aplicada.
+      const carPorPago = {}
+      try {
+        const cruces = (cab || []).filter(p => p.metodo === 'CRUCE_CARTERA').map(p => p.id)
+        const car = await dbIn('pagos_comision_cartera', 'pago_id, servicio_id, monto, saldo_antes', 'pago_id', cruces)
+        const nombres = await dbIn('servicios', 'id, mascotas ( nombre )', 'id', [...new Set((car || []).map(c => c.servicio_id))])
+        const mascotaDe = Object.fromEntries((nombres || []).map(s => [s.id, s.mascotas?.nombre || null]))
+        for (const c of car || []) (carPorPago[c.pago_id] ||= []).push({ ...c, mascota: mascotaDe[c.servicio_id] })
+      } catch (e) {
+        console.warn('[Finanzas] Abonos de cartera de los cruces no disponibles (¿falta la migración 249?):', e?.message || e)
+      }
       const idsPersonal = [...new Set((cab || [])
         .flatMap(p => [p.pagado_por, p.registrado_por, p.anulado_por]).filter(Boolean))]
       const gente = await dbIn('personal', 'id, nombre, apellido', 'id', idsPersonal)
       const porAliado = {}
-      for (const p of cab || []) (porAliado[p.aliado_id] ||= []).push({ ...p, detalle: detPorPago[p.id] || [] })
+      for (const p of cab || []) (porAliado[p.aliado_id] ||= []).push({ ...p, detalle: detPorPago[p.id] || [], cartera: carPorPago[p.id] || [] })
       setPagosComision(porAliado)
       setPersonalPagos(Object.fromEntries((gente || []).map(g => [g.id, g])))
     } catch (err) {
@@ -1932,8 +1947,14 @@ export default function Finanzas() {
     if (grupo) setPagoComisionGrupo(grupo)
   }
 
+  function abrirCruceComision(aliadoId) {
+    const grupo = comisionesPorAliado.find(g => g.aliado.id_aliado === aliadoId)
+    if (grupo) setCruceComisionGrupo(grupo)
+  }
+
   async function pagoComisionGuardado(res) {
     setPagoComisionGrupo(null)
+    setCruceComisionGrupo(null)
     await Promise.all([cargar(), cargarComisiones(true)])
     if (res?.repetido)
       await showAlert('Ese pago ya estaba registrado (doble clic): no se guardó dos veces.', { title: 'Pago ya registrado', variant: 'warning' })
@@ -2609,8 +2630,8 @@ export default function Finanzas() {
                                   Pendiente: <span className="font-semibold">{fmt(totalPendiente)}</span>
                                 </span>
                                 {pagosAliado.length > 0 && (
-                                  <span className="text-gray-500" title="Pagos registrados con comprobante: ábrela para ver el historial">
-                                    🧾 {pagosAliado.filter(p => !p.anulado_en).length} pago{pagosAliado.filter(p => !p.anulado_en).length !== 1 ? 's' : ''} con comprobante
+                                  <span className="text-gray-500" title="Pagos con comprobante y cruces con cartera: ábrela para ver el historial">
+                                    🧾 {pagosAliado.filter(p => !p.anulado_en).length} pago{pagosAliado.filter(p => !p.anulado_en).length !== 1 ? 's' : ''} o cruce{pagosAliado.filter(p => !p.anulado_en).length !== 1 ? 's' : ''} registrado{pagosAliado.filter(p => !p.anulado_en).length !== 1 ? 's' : ''}
                                   </span>
                                 )}
                               </div>
@@ -2624,6 +2645,15 @@ export default function Finanzas() {
                                   className="px-3 py-1.5 bg-[#1A5CD8] hover:bg-[#1550C0] text-white text-[11px] font-semibold rounded-xl transition-colors disabled:opacity-60 whitespace-nowrap"
                                 >
                                   {`Registrar pago (${pendientes.length})`}
+                                </button>
+                              )}
+                              {pendientes.length > 0 && puedeEditarCuadre && (
+                                <button
+                                  onClick={e => { e.stopPropagation(); abrirCruceComision(aliado.id_aliado) }}
+                                  title="Descontar estas comisiones de los servicios que la veterinaria tiene pendientes de pago (sin transferencia)"
+                                  className="px-3 py-1.5 bg-white hover:bg-[#EFF6FF] text-[#1A5CD8] border border-[#BFDBFE] text-[11px] font-semibold rounded-xl transition-colors whitespace-nowrap"
+                                >
+                                  Cruzar con cartera
                                 </button>
                               )}
                               <span className="text-gray-400">
@@ -4096,6 +4126,16 @@ export default function Finanzas() {
           aliado={pagoComisionGrupo.aliado}
           servicios={pagoComisionGrupo.servicios}
           onClose={() => setPagoComisionGrupo(null)}
+          onGuardado={pagoComisionGuardado}
+        />
+      )}
+
+      {/* ── Modal cruce de comisiones con la cartera de la vet (migr. 249) ── */}
+      {cruceComisionGrupo && (
+        <CruceComisionCarteraModal
+          aliado={cruceComisionGrupo.aliado}
+          servicios={cruceComisionGrupo.servicios}
+          onClose={() => setCruceComisionGrupo(null)}
           onGuardado={pagoComisionGuardado}
         />
       )}

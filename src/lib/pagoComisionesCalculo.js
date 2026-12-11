@@ -16,8 +16,11 @@ export const METODOS_PAGO_COMISION = [
   { k: 'DAVIPLATA',     label: 'Daviplata' },
 ]
 
+// CRUCE_CARTERA (migr. 249) no es un método que se elija al pagar: es el cruce
+// contra servicios que la vet debía. Por eso no está en la lista de arriba.
 export const etiquetaMetodoComision = k =>
-  METODOS_PAGO_COMISION.find(m => m.k === k)?.label || k || '—'
+  k === 'CRUCE_CARTERA' ? 'Cruce con cartera'
+    : METODOS_PAGO_COMISION.find(m => m.k === k)?.label || k || '—'
 
 // Pesos enteros: la plata de las comisiones no lleva centavos, y comparar
 // 49999.999 con 50000 es lo que hace que un pago «no cuadre» sin razón.
@@ -102,12 +105,73 @@ export function validarPagoComision({ valor, fecha, hoy, metodo, pagadoPor, arch
   return null
 }
 
+// ── Cruce de comisiones con la cartera de la vet (migr. 249) ───────────────
+// Nadie transfiere: lo que Camino le debe a la vet en comisiones se compensa
+// con lo que la vet le debe a Camino en servicios, por el MISMO valor.
+//   · Tope del cruce = el menor entre las comisiones elegidas y la cartera elegida.
+//   · Con un valor menor (cruce parcial) los dos lados se reparten de lo más
+//     viejo a lo más nuevo, y lo último que toca queda parcial.
+//   · Suma de comisiones cruzadas = suma de abonos a cartera, peso a peso (lo
+//     mismo que valida `registrar_cruce_comision_cartera`).
+
+// Lo que la vet debe por un servicio de su cartera (`saldoVet` de carteraVetCalculo).
+export const saldoCartera = d => Math.max(0, pesos(d?.saldoVet))
+
+// deudas: servicios de la cartera elegidos (id, fecha_ingreso, saldoVet).
+// Devuelve { lineas: [{ servicio_id, monto, saldo, parcial }], totalSaldo, sobrante }.
+export function repartirAbonoCartera(valor, deudas) {
+  let resto = valorPesos(valor)
+  const lineas = []
+  let totalSaldo = 0
+  for (const d of [...(deudas || [])].sort(ordenReparto)) {
+    const saldo = saldoCartera(d)
+    totalSaldo += saldo
+    if (saldo <= 0 || resto <= 0) continue
+    const monto = Math.min(saldo, resto)
+    resto -= monto
+    lineas.push({ servicio_id: d.id, monto, saldo, parcial: monto < saldo })
+  }
+  return { lineas, totalSaldo, sobrante: Math.max(0, resto) }
+}
+
+// Lo máximo que se puede cruzar con lo elegido en los dos lados.
+export function maximoCruce(comisiones, cartera) {
+  const com = (comisiones || []).reduce((a, s) => a + pendienteComision(s), 0)
+  const car = (cartera || []).reduce((a, d) => a + saldoCartera(d), 0)
+  return Math.min(com, car)
+}
+
+/**
+ * Arma el cruce completo. `problema` es el texto del primer impedimento (o null
+ * si está listo para guardar); las líneas son las que viajan a la RPC.
+ * @returns {{ valor, maximo, lineasComision, lineasCartera, problema }}
+ */
+export function planCruce({ valor, comisiones = [], cartera = [], fecha, hoy } = {}) {
+  const v = valorPesos(valor)
+  const maximo = maximoCruce(comisiones, cartera)
+  const com = repartirPago(v, comisiones)
+  const car = repartirAbonoCartera(v, cartera)
+  let problema = null
+  if (!comisiones.length) problema = 'Elige al menos una comisión para cruzar.'
+  else if (!cartera.length) problema = 'Elige al menos un servicio pendiente de la veterinaria.'
+  else if (!(v > 0)) problema = 'Escribe el valor a cruzar.'
+  else if (v > maximo) problema = `El valor supera lo que se puede cruzar con lo elegido (${maximo}). Elige más o baja el valor.`
+  else if (fecha && hoy && fecha > hoy) problema = 'La fecha del cruce no puede ser futura.'
+  else {
+    const sc = com.lineas.reduce((a, l) => a + l.monto, 0)
+    const sk = car.lineas.reduce((a, l) => a + l.monto, 0)
+    if (sc !== v || sk !== v) problema = 'El reparto no coincide con el valor a cruzar.'
+  }
+  return { valor: v, maximo, lineasComision: com.lineas, lineasCartera: car.lineas, problema }
+}
+
 // Etiqueta de cada forma en que una comisión quedó pagada (libro comisiones_aliados).
 export function etiquetaViaComision(via) {
   return via === 'CRUCE_REGISTRO'  ? 'Cruce al registrar:'
        : via === 'CRUCE_RECIBO'    ? 'Cruce en recibo:'
        : via === 'LIQUIDACION'     ? 'Liquidado:'
        : via === 'PAGO_REGISTRADO' ? 'Pagado con comprobante:'
+       : via === 'CRUCE_CARTERA'   ? 'Cruzada con cartera:'
        : ''
 }
 

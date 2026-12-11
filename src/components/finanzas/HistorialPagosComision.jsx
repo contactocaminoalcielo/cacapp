@@ -60,6 +60,9 @@ export default function HistorialPagosComision({ pagos, personalPorId, mascotaPo
       )}
       {pagos.map(p => {
         const anulado = !!p.anulado_en
+        // Cruce con cartera (migr. 249): sin transferencia ni comprobante; además
+        // de las comisiones que cubrió, muestra los servicios que abonó.
+        const esCruce = p.metodo === 'CRUCE_CARTERA'
         return (
           <div key={p.id} className={`rounded-xl border bg-white p-3 text-[12px] ${anulado ? 'opacity-70' : ''}`}
             style={{ borderColor: anulado ? '#FECACA' : 'rgba(30,80,40,0.1)' }}>
@@ -74,10 +77,12 @@ export default function HistorialPagosComision({ pagos, personalPorId, mascotaPo
                   </span>
                   {anulado
                     ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">ANULADO</span>
-                    : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F0FDF4] text-[#166534] border border-[#bbf7d0]">PAGADO</span>}
+                    : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F0FDF4] text-[#166534] border border-[#bbf7d0]">{esCruce ? 'CRUZADO' : 'PAGADO'}</span>}
                 </div>
                 <div className="text-gray-600 mt-1">
-                  Pagado el <strong>{fmtFecha(p.fecha_pago)}</strong> por <strong>{nombrePersona(personalPorId[p.pagado_por])}</strong>
+                  {esCruce
+                    ? <>Cruzado el <strong>{fmtFecha(p.fecha_pago)}</strong> · sin transferencia</>
+                    : <>Pagado el <strong>{fmtFecha(p.fecha_pago)}</strong> por <strong>{nombrePersona(personalPorId[p.pagado_por])}</strong></>}
                   {p.referencia ? <> · ref. {p.referencia}</> : null}
                 </div>
                 <div className="text-[11px] text-gray-400">
@@ -92,6 +97,19 @@ export default function HistorialPagosComision({ pagos, personalPorId, mascotaPo
                     </span>
                   ))}
                 </div>
+                {esCruce && (p.cartera || []).length > 0 && (
+                  <div className="mt-1.5">
+                    <div className="text-[10.5px] font-semibold text-gray-500 mb-1">Se abonó a estos servicios de la veterinaria:</div>
+                    <div className="flex flex-wrap gap-1">
+                      {p.cartera.map(c => (
+                        <span key={c.servicio_id} className="text-[10.5px] px-2 py-0.5 rounded-lg border" style={{ background: '#F0F9FF', borderColor: '#BAE6FD', color: '#075985' }}>
+                          {c.mascota || mascotaPorServicio[c.servicio_id] || 'Servicio'} · {fmt(c.monto)}
+                          {Number(c.saldo_antes) > Number(c.monto) ? ' (parcial)' : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {anulado && (
                   <div className="mt-1.5 text-[11px] text-red-700">
                     Anulado el {fmtDateTime(p.anulado_en)} por {nombrePersona(personalPorId[p.anulado_por])}: {p.anulado_motivo}
@@ -99,11 +117,13 @@ export default function HistorialPagosComision({ pagos, personalPorId, mascotaPo
                 )}
               </div>
               <div className="flex items-center gap-1.5">
-                <button type="button" onClick={() => verComprobante(p)} disabled={abriendo === p.id}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold text-[#1A5CD8] hover:bg-[#EFF6FF] transition-colors disabled:opacity-60"
-                  style={{ borderColor: 'rgba(30,80,40,0.15)' }}>
-                  <Eye size={12} /> Comprobante
-                </button>
+                {!esCruce && p.comprobante_path && (
+                  <button type="button" onClick={() => verComprobante(p)} disabled={abriendo === p.id}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold text-[#1A5CD8] hover:bg-[#EFF6FF] transition-colors disabled:opacity-60"
+                    style={{ borderColor: 'rgba(30,80,40,0.15)' }}>
+                    <Eye size={12} /> Comprobante
+                  </button>
+                )}
                 {puedeAnular && !anulado && anulando !== p.id && (
                   <button type="button" onClick={() => { setAnulando(p.id); setMotivo(''); setError('') }}
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors"
@@ -116,7 +136,9 @@ export default function HistorialPagosComision({ pagos, personalPorId, mascotaPo
             {anulando === p.id && (
               <div className="mt-2 pt-2 border-t space-y-2" style={{ borderColor: 'rgba(30,80,40,0.08)' }}>
                 <p className="text-[11px] text-gray-600">
-                  Las comisiones que cubrió este pago vuelven a <strong>pendiente</strong>. El pago queda en el historial como anulado.
+                  {esCruce
+                    ? <>Las comisiones vuelven a <strong>pendiente</strong> y los servicios que se abonaron <strong>vuelven a deber</strong> ese valor. El cruce queda en el historial como anulado.</>
+                    : <>Las comisiones que cubrió este pago vuelven a <strong>pendiente</strong>. El pago queda en el historial como anulado.</>}
                 </p>
                 <textarea rows={2} value={motivo} onChange={e => setMotivo(e.target.value)} autoFocus
                   placeholder="Motivo de la anulación (obligatorio)"

@@ -125,3 +125,49 @@ test('filtro de comisiones: pendientes, pagadas y todas, por servicio', () => {
   assert.equal(filtrarGruposComision(grupos, 'TODAS').length, 3)
   assert.deepEqual(conteoFiltrosComision(grupos), { PENDIENTES: 2, PAGADAS: 3, TODAS: 5 })
 })
+
+// ── Cruce con la cartera de la vet (migr. 249) ──────────────────────────────
+import { planCruce, maximoCruce, repartirAbonoCartera } from '../src/lib/pagoComisionesCalculo.js'
+
+const deuda = (id, fecha, saldoVet) => ({ id, fecha_ingreso: fecha, saldoVet })
+
+test('cruce: el tope es el menor de los dos lados', () => {
+  assert.equal(maximoCruce([svc('a', '2026-11-01', 50000), svc('b', '2026-11-02', 30000)], [deuda('x', '2026-10-01', 60000)]), 60000)
+  assert.equal(maximoCruce([svc('a', '2026-11-01', 50000)], [deuda('x', '2026-10-01', 200000)]), 50000)
+  assert.equal(maximoCruce([svc('a', '2026-11-01', 50000, 0, true)], [deuda('x', '2026-10-01', 200000)]), 0)   // descontada: no se debe
+})
+
+test('cruce total: los dos lados suman lo mismo y lo último queda parcial', () => {
+  const p = planCruce({
+    valor: 60000,
+    comisiones: [svc('b', '2026-11-05', 30000), svc('a', '2026-11-01', 50000)],
+    cartera: [deuda('x', '2026-10-01', 60000)],
+  })
+  assert.equal(p.problema, null)
+  assert.deepEqual(p.lineasComision.map(l => [l.servicio_id, l.monto, l.parcial]), [['a', 50000, false], ['b', 10000, true]])
+  assert.deepEqual(p.lineasCartera.map(l => [l.servicio_id, l.monto, l.parcial]), [['x', 60000, false]])
+})
+
+test('cruce parcial: la cartera se abona de lo más viejo a lo más nuevo', () => {
+  const r = repartirAbonoCartera(70000, [deuda('y', '2026-10-09', 50000), deuda('x', '2026-10-01', 40000)])
+  assert.deepEqual(r.lineas.map(l => [l.servicio_id, l.monto, l.parcial]), [['x', 40000, false], ['y', 30000, true]])
+  assert.equal(r.sobrante, 0)
+  const p = planCruce({ valor: '20.000', comisiones: [svc('a', '2026-11-01', 50000)], cartera: [deuda('x', '2026-10-01', 40000)] })
+  assert.equal(p.problema, null)
+  assert.equal(p.lineasComision[0].monto, 20000)
+  assert.equal(p.lineasCartera[0].monto, 20000)
+})
+
+test('cruce: no deja pasar del tope ni cruzar sin los dos lados', () => {
+  const com = [svc('a', '2026-11-01', 50000)], car = [deuda('x', '2026-10-01', 40000)]
+  assert.match(planCruce({ valor: 45000, comisiones: com, cartera: car }).problema, /supera/)
+  assert.match(planCruce({ valor: 10000, comisiones: [], cartera: car }).problema, /comisión/)
+  assert.match(planCruce({ valor: 10000, comisiones: com, cartera: [] }).problema, /servicio pendiente/)
+  assert.match(planCruce({ valor: 0, comisiones: com, cartera: car }).problema, /valor/)
+  assert.match(planCruce({ valor: 10000, comisiones: com, cartera: car, fecha: '2026-12-12', hoy: '2026-12-11' }).problema, /futura/)
+})
+
+test('etiquetas del cruce', () => {
+  assert.equal(etiquetaMetodoComision('CRUCE_CARTERA'), 'Cruce con cartera')
+  assert.equal(etiquetaViaComision('CRUCE_CARTERA'), 'Cruzada con cartera:')
+})
