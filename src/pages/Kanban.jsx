@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useConfirm } from '@/contexts/ConfirmContext'
 import Topbar from '@/components/layout/Topbar'
 import { EstadoBadge } from '@/components/ui/badge'
@@ -37,9 +37,11 @@ import {
 } from 'lucide-react'
 import RecibosServicio from '@/components/servicio/RecibosServicio'
 import TrasladosServicio from '@/components/servicio/TrasladosServicio'
+import TrasladosTablero from '@/components/servicio/TrasladosTablero'
 import {
   cargarTraslados, cancelarConLiquidacion, cargarLiquidacion, registrarDevolucionDinero,
   liquidacionCancelacion, requiereLiquidacion, trasladosVigentes, mensajeTraslado, TIPOS_TRASLADO,
+  cargarTrasladosTablero, etapaTraslado,
 } from '@/lib/traslados'
 import BitacoraTecnico from '@/components/servicio/BitacoraTecnico'
 import PqrServicio, { metaTipoPqr } from '@/components/servicio/PqrServicio'
@@ -607,6 +609,7 @@ export default function Kanban() {
   // ── Data ──────────────────────────────────────────────────────────────────
   const [servicios, setServicios]         = useState([])
   const [recatMap,  setRecatMap]          = useState({})   // recategorizaciones (plan/peso) por servicio_id
+  const [trasladosTab, setTrasladosTab]   = useState([])   // traslados en curso + entregados hoy (migr. 248)
   const [loading, setLoading]             = useState(true)
   const primeraCarga                      = useRef(true)
   const cargar = useLecturaSerial(cargarDatos)
@@ -1385,6 +1388,47 @@ export default function Kanban() {
     const iv = setInterval(() => setAhoraTick(Date.now()), 30_000)
     return () => clearInterval(iv)
   }, [])
+
+  // ── Traslados en curso (migr. 248): la franja encima de las columnas ───────
+  // Lectura aparte y liviana (un puñado de filas). Los pasos del técnico («ya
+  // la recogí», «ya la entregué») no tocan `servicios`, así que el realtime del
+  // tablero no se entera: se relee cada minuto, y solo con la pestaña a la vista.
+  async function cargarTrasladosTab() {
+    try {
+      const hoy = new Date(); hoy.setHours(0, 0, 0, 0)
+      const lista = await cargarTrasladosTablero(hoy.toISOString())
+      if (lista) setTrasladosTab(lista)
+    } catch (e) {
+      console.warn('[traslados] el tablero no pudo leerlos:', e?.message)
+    }
+  }
+  useEffect(() => {
+    if (!esAdmin) return
+    cargarTrasladosTab()
+    const leer = () => { if (document.visibilityState === 'visible') cargarTrasladosTab() }
+    const iv = setInterval(leer, 60_000)
+    document.addEventListener('visibilitychange', leer)
+    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', leer) }
+  }, [esAdmin]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // El traslado vivo de cada servicio (el primero sin entregar), para el chip de su tarjeta.
+  const trasladoVivo = useMemo(() => {
+    const m = {}
+    for (const t of trasladosTab) if (t.estado === 'PROGRAMADO' && !m[t.servicio_id]) m[t.servicio_id] = t
+    return m
+  }, [trasladosTab])
+
+  // Desde la franja se abre la ficha. Un servicio cancelado o anterior al corte
+  // puede no estar entre los cargados: se trae su fila suelta.
+  async function abrirServicioDeTraslado(servicioId) {
+    let s = servicios.find(x => x.servicio_id === servicioId)
+    if (!s) {
+      const { data } = await db.from('v_kanban').select('*').eq('servicio_id', servicioId).maybeSingle()
+      s = data
+    }
+    if (s) abrirModal(s)
+    else showAlert('No se pudo abrir la ficha de ese servicio.', { title: 'Servicio no encontrado', variant: 'warning' })
+  }
 
   // Polling alertas de inicio de ruta para coordinador/admin
   useEffect(() => {
@@ -3801,6 +3845,18 @@ export default function Kanban() {
           </div>
         )}
 
+        {/* ── Traslados en curso (migr. 248): avisar al técnico y seguirlos ── */}
+        {esAdmin && !esVistaProd && (
+          <TrasladosTablero
+            traslados={trasladosTab}
+            tecnicos={tecnicos}
+            puedeEditar={esAdmin}
+            ahora={ahoraTick}
+            onAbrir={abrirServicioDeTraslado}
+            onCambio={cargarTrasladosTab}
+          />
+        )}
+
         {/* ── KANBAN VIEW ─────────────────────────────────────────────────── */}
         {vista === 'kanban' && (
           <div className="overflow-x-auto flex-1 pb-2 min-h-0">
@@ -4186,6 +4242,18 @@ export default function Kanban() {
                                   <Camera size={9} /> Imágenes {fmtDiaMes(s.fecha_imagenes_recibidas)}
                                 </div>
                               )}
+                              {trasladoVivo[s.servicio_id] && (() => {
+                                const tv = trasladoVivo[s.servicio_id]
+                                const et = etapaTraslado(tv, ahoraTick)
+                                return (
+                                  <div className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full mb-2 mr-1 max-w-full"
+                                    style={{ background: et.bg, color: et.color }}
+                                    title={`Traslado adicional: ${tv.origen ? `${tv.origen} → ` : ''}${tv.destino}. Míralo arriba, en «Traslados en curso».`}>
+                                    <span className="flex-shrink-0">🚐</span>
+                                    <span className="truncate">{TIPOS_TRASLADO[tv.tipo]?.corto || 'Traslado'} · {et.label.toLowerCase()}</span>
+                                  </div>
+                                )
+                              })()}
                               {s.tiene_adicional && (
                                 <div className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full mb-2 bg-amber-100 text-amber-700"
                                   title="Este servicio tiene un recordatorio adicional agregado">
@@ -5549,7 +5617,7 @@ export default function Kanban() {
               tecnicos={tecnicos}
               tarifas={tarifasTransporte}
               personalId={personalData?.id}
-              onCambio={() => refrescarPlataServicio(selected.servicio_id)}
+              onCambio={() => { cargarTrasladosTab(); return refrescarPlataServicio(selected.servicio_id) }}
             />
 
             {/* ── Agregar recordatorio adicional (solo COORDINADOR/ADMIN) ── */}

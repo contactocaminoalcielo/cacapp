@@ -86,3 +86,48 @@ test('pago por concepto: un traslado pagado y uno anulado no quedan pendientes',
   assert.equal(r.conceptos.filter(c => c.tipo === 'TRASLADO').length, 1)
   assert.equal(r.pendienteConceptos, 0)
 })
+
+// ── Seguimiento en el tablero (migr. 248) ────────────────────────────────────
+import { etapaTraslado, mensajeAvisoTraslado, PASOS_TRASLADO } from '../src/lib/trasladosCalculo.js'
+
+test('etapa del traslado: sin técnico → sin avisar → por recoger → en camino → entregada', () => {
+  const base = { estado: 'PROGRAMADO', tecnico_id: null, avisado_en: null, recogido_en: null }
+  assert.equal(etapaTraslado(base).clave, 'SIN_TECNICO')
+  assert.equal(etapaTraslado({ ...base, tecnico_id: 't1' }).clave, 'POR_AVISAR')
+  assert.equal(etapaTraslado({ ...base, tecnico_id: 't1', avisado_en: '2026-12-11T15:00:00Z' }).clave, 'POR_RECOGER')
+  assert.equal(etapaTraslado({ ...base, tecnico_id: 't1', recogido_en: '2026-12-11T16:00:00Z' }).clave, 'EN_CAMINO')
+  assert.equal(etapaTraslado({ ...base, tecnico_id: 't1', estado: 'REALIZADO' }).clave, 'ENTREGADO')
+  // Los pasos cumplidos caben en la lista que se pinta.
+  assert.equal(etapaTraslado({ ...base, estado: 'REALIZADO' }).paso, PASOS_TRASLADO.length)
+})
+
+test('etapa: sin la 248 no se acusa a nadie de «sin avisar»', () => {
+  const t = { estado: 'PROGRAMADO', tecnico_id: 't1', avisado_en: null, sin_registro_aviso: true }
+  assert.equal(etapaTraslado(t).clave, 'POR_RECOGER')
+})
+
+test('etapa: atrasado solo si pasó la hora programada y nadie la recogió', () => {
+  const ahora = Date.parse('2026-12-11T18:00:00Z')
+  const t = { estado: 'PROGRAMADO', tecnico_id: 't1', avisado_en: 'x', fecha_programada: '2026-12-11T17:00:00Z' }
+  assert.equal(etapaTraslado(t, ahora).atrasado, true)
+  assert.equal(etapaTraslado({ ...t, fecha_programada: '2026-12-11T19:00:00Z' }, ahora).atrasado, false)
+  assert.equal(etapaTraslado({ ...t, fecha_programada: null }, ahora).atrasado, false)
+  assert.equal(etapaTraslado({ ...t, recogido_en: '2026-12-11T17:30:00Z' }, ahora).atrasado, false)   // ya va en camino
+})
+
+test('mensaje al técnico: trae el viaje y no habla de plata', () => {
+  const m = mensajeAvisoTraslado({
+    t: { tipo: 'DEVOLUCION', origen: 'Cuarto frío', destino: 'Calle 1 # 2-3', ciudad: 'Chía', motivo: 'La familia la quiere en casa', valor: 40000 },
+    mascota: 'LUNA', especie: 'Canino', pesoKg: 12, cliente: 'Ana Pérez', contacto: '3001234567', programado: 'vie, 12 dic, 3:00 p. m.',
+  })
+  assert.match(m, /Devolución a la familia/)
+  assert.match(m, /Mascota: LUNA \(Canino\) - 12 kg/)
+  assert.match(m, /Recoger en: Cuarto frío/)
+  assert.match(m, /Entregar en: Calle 1 # 2-3, Chía/)
+  assert.match(m, /Programado: vie, 12 dic/)
+  assert.doesNotMatch(m, /40000|40\.000|cobr/i)
+  // Bogotá no se repite como ciudad; lo que falta no deja líneas «undefined».
+  const b = mensajeAvisoTraslado({ t: { tipo: 'OTRO', destino: 'Clínica X', ciudad: 'Bogotá' }, mascota: 'TOBY' })
+  assert.match(b, /Entregar en: Clínica X\n/)
+  assert.doesNotMatch(b, /undefined|null/)
+})
