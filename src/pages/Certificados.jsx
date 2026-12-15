@@ -9,7 +9,7 @@ import { db } from '@/lib/supabase'
 import { FECHA_CORTE } from '@/lib/constants'
 import { petEmoji, fmtDateTime } from '@/lib/utils'
 import {
-  generarHTMLIndividual, imprimirCertificado, registrarCertificado,
+  generarHTMLIndividual, certificableIndividual, imprimirCertificado, registrarCertificado,
   marcarEnviadoWA, generarYSubirPDF,
 } from '@/lib/certificados'
 import {
@@ -296,18 +296,13 @@ export default function Certificados() {
       // 2. Certificados individuales (flujo previo, sin cambios)
       const { data: traslados } = await db
         .from('traslados_tenjo')
-        .select('id, fecha_completado, servicio_id, servicios!inner(id, estado, aliados:aliado_origen_id(vip), mascotas(nombre, peso_kg, especie_id, especies(nombre), clientes(nombre, apellido, whatsapp)), planes(nombre, tipo_proceso))')
+        .select('id, fecha_completado, servicio_id, servicios!inner(id, estado, aliados:aliado_origen_id(vip), mascotas(nombre, peso_kg, especie_id, especies(nombre), clientes(nombre, apellido, whatsapp)), planes(nombre, tipo_proceso), lotes_tenjo_items(estado, fecha_fin_proceso))')
         .eq('estado', 'COMPLETADO')
         .gte('servicios.fecha_ingreso', FECHA_CORTE)
         .order('fecha_completado', { ascending: false })
 
       const indItems = (traslados || [])
-        .filter(t => {
-          const tipo = t.servicios?.planes?.tipo_proceso
-          const est  = t.servicios?.estado
-          return (tipo === 'CREMACION_INDIVIDUAL' || tipo === 'COMPOSTAJE_INDIVIDUAL')
-            && ['EN_PRODUCCION', 'LISTO', 'EN_ENTREGA', 'ENTREGADO'].includes(est)
-        })
+        .filter(t => certificableIndividual(t.servicios))
         .map(t => {
           const svc = t.servicios, m = svc?.mascotas, c = m?.clientes
           return {

@@ -1,5 +1,5 @@
 import { db } from './supabase'
-import { today, waLink } from './utils'
+import { today, waLink, hoyLocalISO } from './utils'
 import { LOGO_CAMINO } from './logoCamino'
 import { FIRMA_CAMINO } from './firmaCamino'
 
@@ -382,6 +382,29 @@ export function generarHTMLCompostajeGrupal({ lote, servicios, coordinador }) {
 }
 
 // ─── Certificado individual (cremación o compostaje) ──────────────────────────
+// El certificado sale apenas se FINALIZA el proceso en la Jornada de Tenjo
+// (David, 15-dic-2026), no cuando se confirman las cenizas 5 días después, y
+// lleva la fecha de ese día: fue cuando de verdad se hizo el proceso.
+// `svc` debe traer `lotes_tenjo_items(estado, fecha_fin_proceso)`.
+const ESTADOS_CERT_INDIVIDUAL = ['EN_PRODUCCION', 'LISTO', 'EN_ENTREGA', 'ENTREGADO']
+
+/** Día (YYYY-MM-DD local) en que se finalizó el proceso individual, o null. */
+export function fechaProcesoIndividual(svc) {
+  const fin = (svc?.lotes_tenjo_items || [])
+    .filter(i => i.estado === 'PROCESADO' && i.fecha_fin_proceso)
+    .map(i => i.fecha_fin_proceso).sort().pop()
+  return fin ? hoyLocalISO(new Date(fin)) : null
+}
+
+/** ¿Ya se le puede emitir el certificado individual a este servicio? */
+export function certificableIndividual(svc) {
+  const tipo = svc?.planes?.tipo_proceso
+  if (tipo !== 'CREMACION_INDIVIDUAL' && tipo !== 'COMPOSTAJE_INDIVIDUAL') return false
+  if (svc?.estado === 'CANCELADO') return false
+  // Proceso finalizado en la Jornada, o servicios viejos que avanzaron sin ella.
+  return !!fechaProcesoIndividual(svc) || ESTADOS_CERT_INDIVIDUAL.includes(svc?.estado)
+}
+
 export function generarHTMLIndividual({ traslado }) {
   const svc      = traslado.servicios
   const m        = svc?.mascotas
@@ -392,7 +415,7 @@ export function generarHTMLIndividual({ traslado }) {
   const mascota  = m?.nombre || '-'
   const especie  = m?.especies?.nombre || '-'
   const cliente  = `${c?.nombre || ''} ${c?.apellido || ''}`.trim() || '-'
-  const fecha    = traslado.fecha_completado || today()
+  const fecha    = fechaProcesoIndividual(svc) || traslado.fecha_completado || today()
 
   return `<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">

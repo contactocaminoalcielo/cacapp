@@ -19,6 +19,7 @@ import { registrarSalidaCuartoFrio } from '@/lib/cuartoFrio'
 import { cargarConfigTenjo, sincronizarAlertasTenjo, CONFIG_DEFAULTS } from '@/lib/tenjo'
 import PlanificacionTab from '@/pages/tenjo/PlanificacionTab'
 import JornadaTab from '@/pages/tenjo/JornadaTab'
+import { certificableIndividual, fechaProcesoIndividual } from '@/lib/certificados'
 import CandidatasTab from '@/pages/tenjo/CandidatasTab'
 import ControlTab from '@/pages/tenjo/ControlTab'
 import CubiculosTab from '@/pages/tenjo/CubiculosTab'
@@ -47,7 +48,7 @@ function CertificadoIndividualModal({ traslado, onClose }) {
   const mascota  = m?.nombre    || '-'
   const especie  = m?.especies?.nombre || '-'
   const cliente  = `${c?.nombre || ''} ${c?.apellido || ''}`.trim() || '-'
-  const fechaProc = traslado.fecha_completado || today()
+  const fechaProc = fechaProcesoIndividual(svc) || traslado.fecha_completado || today()
   const certFecha = addDiasHabiles(fechaProc, 3)
 
   function imprimir() {
@@ -278,9 +279,9 @@ export default function Tenjo() {
           .eq('estado', 'REFRIGERADO')
           .gte('servicios.fecha_ingreso', FECHA_CORTE),
         db.from('personal').select('*').eq('activo', true).order('nombre'),
-        // Individuales procesados (cenizas ya confirmadas) — para emitir certificados
+        // Individuales con el proceso ya finalizado — para emitir certificados
         db.from('traslados_tenjo')
-          .select('*, servicios!inner(id,estado,aliados:aliado_origen_id(vip),mascotas(nombre,peso_kg,especie_id,especies(nombre),clientes(nombre,apellido)),planes(nombre,codigo,tipo_proceso)), tecnico:tecnico_id(nombre,apellido)')
+          .select('*, servicios!inner(id,estado,aliados:aliado_origen_id(vip),mascotas(nombre,peso_kg,especie_id,especies(nombre),clientes(nombre,apellido)),planes(nombre,codigo,tipo_proceso),lotes_tenjo_items(estado,fecha_fin_proceso)), tecnico:tecnico_id(nombre,apellido)')
           .eq('estado', 'COMPLETADO')
           .gte('servicios.fecha_ingreso', FECHA_CORTE)
           .order('fecha_completado', { ascending: false })
@@ -304,13 +305,8 @@ export default function Tenjo() {
       setCenizasListas(listas)
       setCenizasPendientes(cremaciones) // total para el stat
 
-      // Individuales con cenizas confirmadas (servicio ya avanzó de EN_PROCESO)
-      setProcesados((procComp || []).filter(t => {
-        const estado = t.servicios?.estado
-        const tipo   = t.servicios?.planes?.tipo_proceso
-        return (tipo === 'CREMACION_INDIVIDUAL' || tipo === 'COMPOSTAJE_INDIVIDUAL')
-          && ['EN_PRODUCCION', 'LISTO', 'EN_ENTREGA', 'ENTREGADO'].includes(estado)
-      }))
+      // Certificables desde que se finaliza el proceso en la Jornada (no esperan las cenizas)
+      setProcesados((procComp || []).filter(t => certificableIndividual(t.servicios)))
       // Mascotas en cuarto_frio aptas para traslado individual, excluyendo las que ya tienen traslado activo
       const serviciosConTraslado = new Set((tras || []).map(t => t.servicio_id))
       setAptosTraslado((cuarto || []).filter(r => {
@@ -810,7 +806,7 @@ export default function Tenjo() {
                       <div className="flex items-center gap-1"><span className="font-semibold text-ink">{m?.nombre}</span>{esAliadoVip(t.servicios) && <VipStar size={12} />}</div>
                       <div className="text-[11px] text-ink3">{c?.nombre} {c?.apellido} · {p?.nombre}</div>
                       <div className="text-[11px] text-ink2 mt-0.5">
-                        Procesado: {fmtFecha(t.fecha_completado)}
+                        Procesado: {fmtFecha(fechaProcesoIndividual(t.servicios) || t.fecha_completado)}
                       </div>
                     </div>
                     <Button size="sm" variant="secondary" onClick={() => setCertIndModal(t)}>
