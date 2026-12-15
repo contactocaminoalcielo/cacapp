@@ -44,6 +44,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // El retorno de Google lo procesa el servidor de Videos, incluso con la PWA instalada.
+        navigateFallbackDenylist: [/^\/api\/digitales\/cine\/google\/callback\/?(?:\?|$)/],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         cleanupOutdatedCaches: true,
         // skipWaiting NO: el SW nuevo espera en cola hasta que el usuario acepta
