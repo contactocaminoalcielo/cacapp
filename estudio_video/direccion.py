@@ -7,7 +7,7 @@ from pelicula import cv,np,sound
 from campanita import Prado
 from motor import centered,wrap,width,photo,sha,run,ASSETS
 from opciones import bgr,layer,over,blend,V,X,Y
-from vuelo import ease,flight,FPS,glow
+from vuelo import ease,flight,FPS,pollen
 import equipo
 from control_cine import audit
 
@@ -29,17 +29,18 @@ def plan(p):
     out=[]
     def add(style,copy,seconds,**extra):
         out.append(dict(style=style,copy=copy,seconds=seconds,**extra))
-    add('title',p['name'],10)
+    add('title',p['name'],8)
     for i,q in enumerate(p['qualities']):
-        add('photo',q,max(7,math.ceil(len(q)/13)+2),image=i,mount='cine')
+        add('photo',q,max(6,math.ceil(len(q)/13)+2),image=i,mount='prado')
         for j,f in enumerate(p['phrases']):
             if f['after']!=i+1:continue
-            for n,page in enumerate(pages(f['text'])):
+            lines=list(pages(f['text']))
+            for n,page in enumerate(lines):
                 if page.strip():
                     extra=2 if p.get('styleChoice')=='lectura' else 0
-                    add('quote',page,max(6,math.ceil(len(page)/13)+1)+extra,phrase=j,page=n)
+                    add('quote',page,max(15 if len(lines)==1 else 8,math.ceil(len(page)/13)+1)+extra,phrase=j,page=n)
     duration=sum(s['seconds'] for s in out)
-    closing=max(10,60-duration)
+    closing=max(7,60-duration)
     add('end',p['name'],closing+(-(duration+closing))%3)
     return out
 
@@ -105,12 +106,14 @@ class Film:
         if end:
             logo=Image.open(ASSETS/'img/logo.png').convert('RGBA')
             logo=logo.crop(logo.getbbox())
-            logo.thumbnail((345,191),Image.Resampling.LANCZOS)
-            paper.paste((255,242,210),(640-logo.width//2,360-logo.height//2,640-logo.width//2+logo.width,360-logo.height//2+logo.height),logo.getchannel('A'))
+            logo.thumbnail((275,145),Image.Resampling.LANCZOS)
+            # El logo aparece en el cielo lateral y deja visible la carrera.
+            paper.paste((255,242,210),(197-logo.width//2,245-logo.height//2,197-logo.width//2+logo.width,245-logo.height//2+logo.height),logo.getchannel('A'))
+            fit(d,p['name'],640,680,1050,51,1,(255,239,199))
         elif title:
-            fit(d,s['copy'],640,657,1050,58,1,(255,239,199))
+            fit(d,s['copy'],640,680,1050,56,1,(255,239,199))
         else:
-            fit(d," ".join(s['copy'].split()),640,661,1140,34 if mode=='quote' else 38,2,(255,241,214))
+            fit(d," ".join(s['copy'].split()),640,680,1140,32 if mode=='quote' else 40,2,(255,241,214))
         text=layer(paper)
         if mode=='photo':
             i=s['image']
@@ -120,50 +123,71 @@ class Film:
             original.thumbnail((1750,1750),Image.Resampling.LANCZOS)
             ref=bgr(original)
             h,w=ref.shape[:2]
-            # Un único encuadre óptico. La imagen abre hasta revelar el original completo.
-            scale=min(1280/w,564/h)
-            backdrop=cv.GaussianBlur(cv.resize(ref,(100,75)),(25,25),6)
-            backdrop=cv.convertScaleAbs(backdrop,alpha=.62)
-            yy,xx=np.mgrid[0:564,0:1280].astype('f')
+            # El borde de la fotografía queda fijo y se mezcla con la luz del prado.
+            scale=min(640/w,564/h)
+            zoom=min(zoom,1.18)
+            backdrop=cv.resize(cv.GaussianBlur(cv.resize(ref,(48,36)),(19,19),5),(760,564))
+            yy,xx=np.mgrid[0:564,0:760].astype('f')
+            edge=np.clip((xx-38+16*np.sin(yy*.012))/238,0,1)
+            veil=np.uint8(255*edge*edge*(3-2*edge))
         def frame(elapsed):
             t=start+elapsed
             u=elapsed/duration
             r=ease(u)
+            speed=1.21 if self.cat else 3.64
             if mode=='photo':
-                move=ease(min(1,u*1.39))
-                z=scale*(1+(zoom-1)*(1-move))
-                x0=640+dx*(1-move)
-                y0=282+dy*(1-move)
-                mat=np.float32([[z,0,x0-z*w/2],[0,z,y0-z*h/2]])
-                img=cv.warpAffine(ref,mat,(1280,564),borderMode=cv.BORDER_REPLICATE)
-                haze=cv.resize(backdrop,(1460,685))[50:614,int(165*r):int(165*r)+1280]
-                feather=np.clip((z*w/2-abs(xx-x0))/(min(104,z*w*.16)),0,1)
-                img=blend(haze,img,np.uint8(feather*255))
-                glow(img,1160-900*u,50,500,.23+.63*(1-r)**5)
+                jog=i%2==1
+                img=self.camera.frame(t,angle=(-.64,-1.23,.48,-.98,-.28)[i%5]+.61*r,
+                    distance=5.38-.49*r if jog else 3.42+.39*r,
+                    aim=(.93 if jog else 1.16)-.09*self.french,offset=-.342,
+                    height=.91+.34*cos(1.6*u),look=-.035 if jog else .33+.13*sin(t),
+                    tilt=.165*sin(t*1.66),run=float(jog),travel=speed*t if jog else 0.)
+            elif end:
+                img=self.camera.frame(t,angle=2.64+.556*r,height=.52+1.75*r,aim=1.02,
+                    distance=4.59+13.35*u,offset=0.,run=1.,travel=speed*t,flare=.54)
+            elif title:
+                pull=ease((elapsed-.68)/4.7)
+                img=self.camera.frame(t,angle=-.53+.86*r,distance=2.52+1.47*pull,
+                    aim=1.25-.37*pull-.11*self.french,height=1.31-.39*pull,
+                    offset=.12*pull,look=-.36+.258*pull,tilt=-.18*sin(1.31*t),
+                    focus=1.4*(1.-ease(elapsed/.96)))
             else:
-                speed=1.21 if self.cat else 3.64
-                if end:
-                    img=self.camera.frame(t,angle=2.64+.556*r,height=.52+1.75*r,aim=1.02,
-                        distance=4.59+13.35*u,offset=0.,run=1.,travel=speed*t,flare=.54)
-                elif title:
-                    img=self.camera.frame(t,angle=-.63+.95*r,distance=3.48+1.27*r,
-                        aim=1.26-.36*r,height=1.22-.58*r,look=-.22+.28*r,tilt=.116*sin(t*1.22),
-                        focus=1.9*(1-ease(t/1.65)),flare=.32)
-                elif (s['phrase']+s['page'])%2==0:
-                    img=self.camera.frame(t,angle=.66-.8*r,distance=3.99-.51*r,height=.58-.27*r,
-                            nap=1.,aim=.56,look=-.11,flare=.25)
-                else:
-                    img=self.camera.frame(t,angle=1.42-1.04*r,distance=5.48-.42*r,
-                        height=.56+.53*r,aim=.88,run=1.,travel=t*speed)
-                if img.shape[:2]!=(564,1280):img=cv.resize(img,(1280,564),interpolation=cv.INTER_CUBIC)
-                if end:
-                    flight(img,t,1280*(.36+.33*u),564*(.47-.39*u+.071*sin(3*t)),max(9,47-37*u),.61,14)
-                    img=cv.convertScaleAbs(img,alpha=1-.72*ease((u-.45)/.42))
-                elif title or self.landscape:
-                    flight(img,t,90+1080*u,171+75*sin(t*1.93)-67*r,94-53*r,1.24+.43*cos(t*1.93),14)
+                rest=s['phrase']==0
+                # Travelling de carrera y contraplano sin cortar la dedicatoria.
+                def close():
+                    if rest:
+                        return self.camera.frame(t,angle=.764-.771*r,nap=1.,height=.531-.179*u,
+                            aim=.449,distance=3.36+.436*u,look=-.19,flare=.17)
+                    return self.camera.frame(t,angle=.56-.577*u,aim=1.18-.12*self.french,
+                        distance=3.67-.48*r,height=.83+.45*u,look=-.24,tilt=.243*sin(1.6*t),flare=.58)
+                a=ease((u-.47)/.06)
+                if not rest:a=1.-a
+                if a<1:
+                    img=self.camera.frame(t,angle=1.43-.74*r,aim=.96,distance=5.26-.33*u,
+                        height=.611+.365*u,run=1.,travel=speed*t,flare=.36)
+                if a>0:img=close() if a==1 else cv.addWeighted(img,1-a,close(),a,0)
+            if img.shape[:2]!=(564,1280):img=cv.resize(img,(1280,564),interpolation=cv.INTER_CUBIC)
+            if end or self.landscape and not title:
+                flight(img,t,1280*(.36+.33*u),564*(.47-.39*u+.071*sin(3*t)),max(8,42-37*u),.61,14)
+                if end:img=cv.convertScaleAbs(img,alpha=1.-.48*ease((u-.39)/.43))
+            elif title:
+                bx=1280*(.03+.55*ease(t/2.6)-.78*ease((t-2.6)/2.92))
+                by=564*(.33+.138*sin(2.51*t)+.064*t-.44*ease((t-2.65)/2.8))
+                flight(img,t,bx,by,116-86*ease(t/2.66),1.23+2.7*ease((t-2.22)/1.12),16)
+            pollen(img,t,.56)
+            if mode=='photo':
+                z=scale*(1+(zoom-1)*(1-r))
+                cx=440+np.clip(dx,-max(0,z*w-640)/2,max(0,z*w-640)/2)*(1-r)
+                cy=282+np.clip(dy,-max(0,z*h-564)/2,max(0,z*h-564)/2)*(1-r)
+                mat=np.float32([[z,0,cx-z*w/2],[0,z,cy-z*h/2]])
+                still=cv.warpAffine(ref,mat,(760,564),borderMode=cv.BORDER_REPLICATE)
+                feather=np.minimum((z*w/2-abs(xx-cx))/min(76,z*w*.15),(z*h/2-abs(yy-cy))/42)
+                feather=np.clip(feather,0,1)
+                still=blend(backdrop,still,np.uint8(255*feather*feather*(3-2*feather)))
+                img[:,520:]=blend(img[:,520:],still,veil)
             full=cv.copyMakeBorder(img,78,78,0,0,cv.BORDER_CONSTANT,value=(8,12,13))
             alpha=ease((elapsed-(2.3 if title else .4))/.85)*ease((duration-elapsed)/.8)
-            if end:alpha=ease((u-.54)/.17)*ease((1-u)/.08)
+            if end:alpha=ease((u-.39)/.2)*ease((1-u)/.08)
             return over(full,text,alpha)
         return frame
 

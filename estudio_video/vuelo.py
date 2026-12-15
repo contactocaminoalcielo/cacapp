@@ -48,12 +48,12 @@ def aura():
 def pollen(img,t,power=1):
     for x,y,z,phase,f,rate in DUST:
         d=phase*6
-        px=((x+.026*t*(1+z)+sin(t*.8+d)*.017)%1)*W
-        py=((y-.019*t*(1+z)+cos(t+d)*.013)%1)*H
+        px=((x+.026*t*(1+z)+sin(t*.8+d)*.017)%1)*img.shape[1]
+        py=((y-.019*t*(1+z)+cos(t+d)*.013)%1)*img.shape[0]
         a=(.65+.35*cos(rate*t*2+d))*power
         glow(img,px,py,3+int(z**4*17),a*.56)
-        if z<.82:
-            cv.circle(img,(int(px),int(py)),1,(int(124*a),int(215*a),int(255*a)),-1,cv.LINE_AA)
+        if z<.82 and a>.38:
+            cv.circle(img,(int(px),int(py)),1,(204,242,255),-1,cv.LINE_AA)
 
 
 def flight(img,t,x,y,r,heading,omega):

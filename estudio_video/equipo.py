@@ -61,7 +61,7 @@ def photography(folder,p,film):
         d['moves'][i]=move
         if move[0]<=1:continue
         # Verificar la composición renderizada con una segunda inferencia de YOLOX.
-        sample=film.shot(folder,p,s,0)(0)[78:642]
+        sample=film.shot(folder,p,s,0)(0)[78:642,640:]
         check=detect(Image.fromarray(sample[:,:,::-1]),expected)
         if check['people']:
             p['privateOnly']=True
@@ -97,7 +97,7 @@ def quality(p,folder=None):
             if scene['style']!='photo':continue
             i=scene['image']
             with Image.open(folder/f'{index}.jpg') as frame:
-                check=detect(frame.convert('RGB'),species)
+                check=detect(frame.crop((frame.width//2,58,frame.width,482)).convert('RGB'),species)
             checked+=1
             if check['people'] and not p['direction']['evidence'][i]['people']:
                 p['privateOnly']=True

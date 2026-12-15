@@ -36,3 +36,7 @@ En Digitales → Videos, abrir Equipo de producción en cada corte nuevo. Los co
 5. Control de calidad verifica el archivo decodificado a dos muestras por segundo y comprueba el audio. Un error detiene el corte. Solo una persona puede aprobar el resultado.
 
 El motor funciona sin red. Las etapas no invocan modelos generativos remotos, no publican ni cambian permisos de difusión. Ejecutar desde estudio_video con el entorno del motor `python -m unittest test_equipo test_morfologia`. Probar la API desde la raíz con `node --test tests/cine-orbit.test.mjs tests/registro-estudio.test.mjs`.
+
+## Montaje del prado
+
+El personaje acompaña los cinco recuerdos. Corre en el segundo y cuarto, durante parte de las dedicatorias y detrás de la mariposa en el cierre. Las fotos se funden por la derecha, sin marco ni balanceo. El análisis visual del recuerdo usa solo la mitad derecha para evitar confundir el personaje con la mascota de la foto. Los textos se sitúan en la banda inferior sin sombra. El montaje habitual con textos breves dura 75 segundos. Las dedicatorias extensas pueden ampliar la duración. Se conserva la opción de paisaje y la revisión privada si no hay base compatible.
