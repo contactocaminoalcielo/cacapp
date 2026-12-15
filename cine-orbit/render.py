@@ -1,0 +1,82 @@
+"""Consumidor sin red. No contiene acceso a la base de datos, YouTube ni mensajería."""
+import os,time,json,sys,shutil,fcntl
+from pathlib import Path
+from motor import sha,inspect_image,ASSETS
+from direccion import prepare,render
+from vision_local import detector
+import tempfile
+
+ROOT=Path('/cola')
+
+def write(folder,data):
+    tmp=folder/'resultado.tmp'
+    tmp.write_text(json.dumps(dict(data,updated=time.time()),ensure_ascii=False),encoding='utf8')
+    tmp.replace(folder/'resultado.json')
+
+def process(folder):
+    start=time.monotonic()
+    p=json.loads((folder/'entrada.json').read_text('utf8'))
+    def progress(value):
+        if (folder/'retirado').exists():raise ValueError('Pedido retirado.')
+        write(folder,dict(state='generando',progress=value))
+    progress(1)
+    p.update(photos=[],warnings=[],phrases=[dict(after=i,text=t) for i,t in zip((2,5),p['texts'])])
+    for i,digest in enumerate(p['hashes']):
+        f=inspect_image(folder/f'{i}.img')
+        if f['hash']!=digest:raise ValueError('Cambió un original.')
+        if min(f['width'],f['height'])<600:p['warnings'].append(f'Foto {i+1} de resolución baja.')
+        if any(x['hash']==digest for x in p['photos']):p['warnings'].append(f'La familia repitió la foto {i+1}.')
+        p['photos'].append(f)
+    prepare(folder,p)
+    progress(3)
+    video=render(folder,p,progress)
+    progress(99)
+    write(folder,dict(state='revisar',progress=100,digest=video,seconds=p['seconds'],
+          renderSeconds=round(time.monotonic()-start),character=p['character'],privateOnly=p['privateOnly'],
+          warnings=p['warnings'],quality=p['qualityReport'],style=p['styleChoice']))
+
+def check():
+    from direccion import Film,encode
+    from vision_local import inspect
+    inspect(ASSETS/'img/pet.jpg',16)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder=Path(tmp)
+        p=dict(name='Luna',seconds=6,scenes=[dict(style='title',seconds=6,copy='Luna 🐾')],
+               direction=dict(coat=[.55,.35,.14]))
+        for role in ('felino','paisaje','canino'):
+            p['character']=role
+            film=Film(p)
+            try:
+                shot=film.shot(folder,p,p['scenes'][0],0)
+                if shot(2).std()<10:raise ValueError('Imagen vacía.')
+                if role=='canino':
+                    start=time.monotonic()
+                    encode(film,folder,p,lambda n:None)
+                    print('Prueba correcta',p['qualityReport'],round(time.monotonic()-start,1))
+            finally:film.camera.ctx.release()
+
+def main():
+    with (ROOT/'motor.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        detector()
+        while True:
+            (ROOT/'activo').touch()
+            for src in sorted(ROOT.glob('*/entrada.json'),key=lambda f:f.stat().st_mtime):
+                folder=src.parent
+                result=folder/'resultado.json'
+                if (folder/'retirado').exists():continue
+                if result.exists() and json.loads(result.read_text())['state']!='generando':continue
+                try:
+                    if shutil.disk_usage(ROOT).free<10*1024**3:raise ValueError('Espacio insuficiente.')
+                    process(folder)
+                except Exception as exc:
+                    print('Fallo de montaje',type(exc).__name__)
+                    write(folder,dict(state='error',error=str(exc)[:160] if isinstance(exc,ValueError)
+                          else 'Error técnico de render. Revisa los originales y el motor.'))
+                break
+            else:time.sleep(5)
+
+if __name__=='__main__':
+    os.umask(0o077)
+    if '--prueba' in sys.argv:check()
+    else:main()

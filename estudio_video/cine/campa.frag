@@ -1,0 +1,183 @@
+#version 330
+// Campanita. Unidades en metros de escena. Superficies implícitas articuladas.
+uniform vec2 size;
+uniform vec3 cam;
+uniform vec3 coat;
+uniform bool landscape;
+uniform mat3 axes,head;
+uniform float lens,clockT,travel,run,nap,bob,ear,blink,focusDist,side;
+uniform vec3 legs[16];
+uniform sampler2D valley;
+out vec4 frag;
+float sq(float x){return x*x;}
+float ell(vec3 p,vec3 r){return (length(p/r)-1.)*min(r.x,min(r.y,r.z));}
+float bone(vec3 p,vec3 a,vec3 b,float r,float s){
+ vec3 q=b-a;float h=clamp(dot(p-a,q)/dot(q,q),0.,1.);
+ return length(p-a-q*h)-mix(r,s,h);
+}
+float soft(float a,float b,float k){float v=max(k-abs(a-b),0.);return min(a,b)-v*v*.25/k;}
+mat2 rot(float x){return mat2(cos(x),sin(x),-sin(x),cos(x));}
+vec3 hp(){return vec3(0.,1.27+bob-.79*nap,.59+.33*nap);}
+vec3 body(vec3 p){return p-vec3(0.,.79+bob-.45*nap,0.);}
+vec2 take(vec2 a,float b,float k){return a.x<=b?a:vec2(b,k);}
+vec2 dog(vec3 p){
+ vec3 q=head*(p-hp());
+ vec3 a=q;a.x=abs(a.x);
+ vec3 b=body(p);
+ float d=ell(b,vec3(.326,.35,.849));
+ d=soft(d,ell(b-vec3(0,.012,.39),vec3(.345,.393,.42)),.12);
+ d=soft(d,bone(p,hp()-vec3(0,.06,.05),b*-0.+vec3(0,.83+bob-.46*nap,.37),.267,.295),.11);
+ if(q.z>-.65&&q.y>-.81){
+   d=soft(d,ell(q,vec3(.441,.427,.409)),.072);
+   d=soft(d,ell(a-vec3(.128,-.135,.218),vec3(.265,.225,.21)),.071);
+   d=soft(d,ell(q-vec3(0,-.065,.361),vec3(.174,.167,.207)),.065);
+   d=soft(d,ell(a-vec3(.092,-.16,.431),vec3(.14,.116,.145)),.047);
+   d=soft(d,ell(q-vec3(0,-.287,.342),vec3(.179,.092,.161)),.037);
+ }
+ vec2 hit=vec2(d,1.);
+ if(a.z>-.71&&a.y>-.89){
+   vec3 e=a-vec3(.374,.19,-.018);
+   e.xy=rot(-.27-ear-.078*sign(q.x)*sin(clockT*4.))*e.xy;
+   e.yz=rot(-.13-.67*run-.25*ear)*e.yz;
+   e.y+=.32;
+   e.x+=.041*sin(11.*e.y+.55);
+   float flap=ell(e,vec3(.144,.386,.226));
+   flap=soft(flap,ell(e-vec3(0,-.176,.044),vec3(.164,.233,.215)),.066);
+   flap=soft(flap,ell(e-vec3(.018,-.18,-.105),vec3(.148,.173,.171)),.032);
+   hit=take(hit,flap,2.);
+   vec3 eye=a-vec3(.203,.032,.339);
+   eye.xz=rot(.31)*eye.xz;
+   if(blink>.23)hit=take(hit,ell(eye,vec3(.094,.092*blink+.003,.065*blink+.007)),3.);
+   vec3 brow=a-vec3(.207,.187,.30);
+   brow.xy=rot(.28)*brow.xy;
+   hit=take(hit,ell(brow,vec3(.087,.025,.032)),4.);
+   vec3 nose=a-vec3(0,-.086,.563);
+   nose.x*=1.-2.95*nose.y;
+   float snout=ell(nose,vec3(.118,.081,.068));
+   snout=max(snout,-length(nose-vec3(.071,.002,.058))+.023);
+   hit=take(hit,snout,5.);
+   vec3 lip=a-vec3(0.,-.252,.421);
+   lip.y-=1.32*lip.x*lip.x;
+   hit=take(hit,ell(lip,vec3(.19,.006+(.048+.033*run)*(1.-nap),.118)),6.);
+   if(nap<.92){
+     vec3 tongue=q-vec3(0,-.308-.022*run+.009*sin(12.*clockT),.506);
+     tongue.yz=rot(.44)*tongue.yz;
+     hit=take(hit,ell(tongue,vec3(.099,.095+.037*run,.038)*(1.-nap)),7.);
+   }
+ }
+ if(b.y<.32){
+   for(int i=0;i<16;i+=4){
+     vec3 r=legs[i],k=legs[i+1],j=legs[i+2],f=legs[i+3];
+     float limb=bone(p,r,k,i<8?.138:.178,i<8?.091:.125);
+     limb=soft(limb,bone(p,k,j,i<8?.1:.11,.071),.036);
+     limb=soft(limb,bone(p,j,f,.072,.069),.043);
+     limb=soft(limb,ell(p-f-vec3(0,0,.041),vec3(.11,.086,.137)),.029);
+     hit.x=soft(hit.x,limb,.059);
+   }
+ }
+ if(b.z<-.39){
+   float w=sin(clockT*7.1)*(.36-.3*nap);
+   vec3 tail=vec3(w*.43,.18+.23*(1.-nap),-1.04);
+   vec3 tip=vec3(w,.67-.63*nap+.12*run*sin(clockT*10.),-1.38);
+   float l=bone(b,vec3(0,.08,-.59),tail,.11,.118);
+   hit.x=soft(hit.x,soft(l,bone(b,tail,tip,.125,.044),.091),.092);
+ }
+ if(nap<.5){
+  vec3 c=p-vec3(0,.914+bob,.476);
+  c.yz=rot(.26)*c.yz;
+  float collar=max(abs(c.y)-.045,length(c.xz)-.363);
+  hit=take(hit,collar,8.);
+  vec3 tag=c-vec3(.024*sin(clockT*7.),-.075,.369);
+  hit=take(hit,ell(tag,vec3(.071,.072,.02)),9.);
+ }
+ return hit;
+}
+float hash(vec2 x){vec3 p=fract(vec3(x.xyx)*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
+vec3 shade(vec3 p,vec3 rd,float typ){
+ vec2 k=vec2(.0026,-.0026);
+ vec3 n=normalize(k.xyy*dog(p+k.xyy).x+k.yyx*dog(p+k.yyx).x+k.yxy*dog(p+k.yxy).x+k.xxx*dog(p+k.xxx).x);
+ vec3 a=head*(p-hp());a.x=abs(a.x);
+ vec3 b=body(p);
+ vec3 sun=normalize(vec3(-.8,.73,-.72));
+ float rim=pow(max(.0,1.+dot(rd,n)),2.3);
+ float lambert=dot(n,sun);
+ float occ=clamp(.57+.43*dog(p+.11*n).x/.11,.37,1.);
+ float key=clamp(.46+.53*dot(n,normalize(vec3(-.64,.69,.65))),.0,1.);
+ vec3 fur=vec3(.76,.356,.123);
+ float cream=smoothstep(.335,.52,a.z)*(1.-smoothstep(-.18,-.034,a.y));
+ cream=max(cream,(1.-smoothstep(.16,.265,a.x))*smoothstep(.68,.78,b.z)*(1.-smoothstep(-.12,.14,b.y)));
+ fur=mix(fur,vec3(1.,.814,.57),cream*.95);
+ if(typ==2.)fur=vec3(.505,.192,.071);
+ if(coat.r>0.)fur=mix(coat*(typ==2.?.69:1.),vec3(.96,.87,.76),cream*.55);
+ if(typ==1. && a.z>.203){
+   vec2 eyes=a.xy-vec2(.202,.032);
+   float lid=length(vec2(max(0.,abs(eyes.x)-.081),eyes.y+.018-3.2*sq(eyes.x)));
+   if(blink<.4)fur=mix(vec3(.139,.049,.025),fur,smoothstep(.008,.013,lid));
+   float lip=length(vec2(max(0.,a.x-.182),a.y+.25-1.48*sq(a.x)));
+   fur=mix(vec3(.212,.072,.028),fur,smoothstep(.006,.011,lip));
+ }
+ float strands=sin(a.x*117.+a.z*74.+4.*sin(16.*a.y+7.*a.z))*sin(a.z*181.-a.x*74.+6.*a.y);
+ fur*=.99+.064*strands+.066*(hash(floor(p.xz*520.+p.y*60.))-.5);
+ vec3 spec=vec3(0);
+ vec3 h=normalize(sun-rd);
+ if(typ==3.){
+   vec3 eye=a-vec3(.203,.032,.339);eye.xz=rot(.31)*eye.xz;
+   vec2 uv=eye.xy-vec2(-.012,.001);
+   float r=length(uv);
+   fur=mix(vec3(.061,.025,.01),vec3(.63,.287,.089),smoothstep(.044,.069,r)*(1.-smoothstep(.067,.083,r))*(.7-uv.y*6.));
+   spec+=vec3(.34,.385,.408)*smoothstep(.01,.10,uv.y);
+   spec+=vec3(1.65)*smoothstep(.020,.011,length(uv-vec2(-.026,.035)));
+   spec+=vec3(.81)*smoothstep(.009,.004,length(uv-vec2(.015,.015)));
+   spec*=smoothstep(.15,.74,blink);
+   rim*=.12;
+ }
+ if(typ==4.)fur=vec3(.43,.175,.043);
+ if(typ==5.){
+    fur=vec3(.088,.054,.049);
+    spec=vec3(.34)*pow(max(0.,dot(n,normalize(vec3(-.29,.79,.65)-rd))),14.);
+    rim*=.25;
+ }
+ if(typ==6.)fur=vec3(.15,.031,.027);
+ if(typ==7.)fur=vec3(.984,.392,.425)*(.78+.22*smoothstep(.001,.01,a.x));
+ if(typ==8.)fur=vec3(.915,.063,.203);
+ if(typ==9.){fur=vec3(1.,.711,.18);spec+=.8*pow(max(0.,dot(n,normalize(vec3(-.6,.25,.6)-rd))),9.);}
+ vec3 lit=fur*(vec3(.49,.416,.415)+key*vec3(.75,.71,.635)+max(0.,lambert)*vec3(.85,.61,.315));
+ lit+=vec3(1.,.58,.207)*rim*(.19+1.36*max(.0,lambert+.36));
+ lit+=vec3(1.,.682,.263)*pow(max(.0,dot(h,n)),12.)*.37;
+ return (lit*occ+spec)*(.55+.45*smoothstep(.02,.48,p.y));
+}
+
+void main(){
+ vec2 uv=gl_FragCoord.xy/size;
+ vec2 xy=(uv-.5)*vec2(size.x/size.y,1.);
+ vec3 rd=normalize(axes*vec3(xy,lens));
+ vec3 inv=1./rd;
+ vec3 a=(vec3(-.98,-.03,-1.54)-cam)*inv,b=(vec3(.98,1.988,1.69)-cam)*inv;
+ vec3 lo=min(a,b),hi=max(a,b);
+ float z=max(.04,max(lo.x,max(lo.y,lo.z))),end=min(hi.x,min(hi.y,hi.z));
+ float floorZ=rd.y<0.?-cam.y/rd.y:1000.;
+ end=min(end,floorZ);
+ if(!landscape && z<end){
+  for(int i=0;i<83;i++){
+    vec2 x=dog(cam+rd*z);
+    if(x.x<.0014+.00035*z){
+      vec3 color=shade(cam+rd*z,rd,x.y);
+      frag=vec4(color,clamp(abs(z-focusDist)*.021,0.,.34));gl_FragDepth=z/90.;return;
+    }
+    z+=max(.001,x.x*.88);
+    if(z>end)break;
+  }
+ }
+ vec2 v=vec2(.39+xy.x*.38+axes[2].x*.115,.384-rd.y*.88);
+ vec3 sky=textureLod(valley,clamp(v,vec2(.005),vec2(.995)),2.15).rgb;
+ float haze=smoothstep(-.18,.02,rd.y);
+ vec3 bg=sky+vec3(.19,.115,.051)*haze;
+ if(floorZ<65.){
+   vec3 p=cam+rd*floorZ;
+   float shadow=.35+.65*smoothstep(.05,.48,length(p.xz*vec2(.99,.49)));
+   vec3 meadow=mix(vec3(.094,.155,.097),vec3(.62,.484,.17),smoothstep(1.,14.,floorZ));
+   bg=mix(meadow*(landscape?1.:shadow),bg,smoothstep(7.,20.,floorZ));
+ }
+ gl_FragDepth=min(.999,floorZ/90.);
+ frag=vec4(bg,clamp(abs(floorZ-focusDist)*.206,.0,1.));
+}

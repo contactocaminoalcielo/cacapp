@@ -1,0 +1,95 @@
+import express from 'express'
+import fs from 'node:fs/promises'
+import {createReadStream} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {queue,revision,write,fail} from './cine-cola.js'
+import {registrarVideoEstudio} from './registro-video.js'
+import {redirect} from './cine-google.js'
+
+async function digest(file){
+  const sum=createHash('sha256')
+  for await(const data of createReadStream(file))sum.update(data)
+  return sum.digest('hex')
+}
+export function cineApi({pool,requireAuth,requireRol,google,root,privateDir,enabled=false}){
+  const app=express()
+  app.disable('x-powered-by')
+  const jobs=queue({pool,root,privateDir})
+  const route=fn=>(req,res,next)=>Promise.resolve(fn(req,res)).catch(next)
+  app.use((_req,res,next)=>{res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});next()})
+  app.get('/google/callback',route(async(req,res)=>{
+    await google.finish(req.query)
+    res.type('text').send('Canal conectado. Cierra esta pestaña y vuelve a Videos en Digitales.')
+  }))
+  app.use(requireAuth,requireRol('COORDINADOR','ADMIN','PRODUCTOR'),express.json({limit:'32kb'}))
+  app.get('/bandeja',route(async(req,res)=>{
+    res.json({...await jobs.list(),account:await google.info(),admin:req.personal.rol==='ADMIN',enabled,redirect})
+  }))
+  app.post('/google',requireRol('ADMIN'),route(async(req,res)=>{
+    res.json({url:google.begin(req.body,req.personal.id)})
+  }))
+  app.post('/desconectar',requireRol('ADMIN'),route(async(_req,res)=>{
+    await google.disconnect()
+    res.json({ok:true})
+  }))
+  app.post('/:id/generar',route(async(req,res)=>{
+    const p=await jobs.active(req.params.id)
+    await jobs.create(p,req.body?.choice,req.personal.id)
+    res.json({ok:true})
+  }))
+  app.get('/:id/video/:cut',route(async(req,res)=>{
+    const {id,cut}=req.params
+    await jobs.active(id)
+    const {job,result,folder}=await jobs.load(id)
+    if(job?.cut!==cut||result?.state!=='revisar')fail('El video no está disponible.')
+    res.type('video/mp4').sendFile(folder+'/video.mp4',{cacheControl:false})
+  }))
+  app.post('/:id/aprobar',route(async(req,res)=>{
+    const {id}=req.params,b=req.body||{}
+    await jobs.serial(id,async()=>{
+      const p=await jobs.active(id)
+      const {job,result,folder}=await jobs.load(id)
+      if(!job||result?.state!=='revisar'||!result.quality||job.upload||b.cut!==job.cut||
+         !result.digest||result.digest!==b.digest||b.checked!==true||b.publish!==true&&job.approval)
+        fail('Verifica el corte actual, los textos y el sonido antes de aprobar.')
+      const file=folder+'/video.mp4'
+      if(await digest(file)!==b.digest)fail('El archivo cambió. Vuelve a generarlo.')
+      const actor=req.personal.id
+      if(b.publish===true){
+        if(!enabled||result.privateOnly!==false||b.permission!==true||b.onlyPet!==true||
+           typeof b.kids!=='boolean'||!b.channel||!b.evidence?.trim()||b.evidence.length>160)
+          fail('Faltan permisos de difusión, audiencia o autorización para publicar.',403)
+        const auth=await google.authorize(b.channel)
+        await jobs.active(id)
+        job.upload={state:'subiendo',channel:b.channel,actor,at:Date.now(),evidence:b.evidence,kids:b.kids}
+        job.approval??={actor,at:Date.now(),hash:b.digest}
+        const save=()=>write(jobs.dataFile(id),job)
+        await save()
+        // Persistir la intención antes de cualquier carga. Una respuesta incierta nunca relanza el PUT.
+        const upload=async()=>{
+          try{
+            const url=await google.publish(auth,file,p.name,b.channel,b.kids,async video=>{
+              Object.assign(job.upload,{video,state:'procesando'});await save()
+            })
+            await jobs.active(id)
+            const saved=await registrarVideoEstudio(pool,actor,{service:p.service,item:p.item,url,revision:revision(p),
+              approved:true,deliver:true,privacy:'unlisted'})
+            if(!saved.body?.ok)fail('Verifica el registro en Orbit.')
+            Object.assign(job.upload,{state:'publicado',url})
+          }catch{job.upload.state='verificar en YouTube Studio'}
+          await save()
+        }
+        upload().catch(()=>console.error('Cine requiere conciliación de carga'))
+      }else{
+        job.approval={actor,at:Date.now(),hash:b.digest}
+        await write(jobs.dataFile(id),job)
+      }
+      res.json({ok:true})
+    })
+  }))
+  app.use((err,_req,res,_next)=>{
+    if(!res.headersSent)res.status(err.safe?err.status:500).json({error:err.safe?err.message:'No se pudo completar la operación de video.'})
+    else res.end()
+  })
+  return {app,jobs}
+}

@@ -1,0 +1,106 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import {randomBytes} from 'node:crypto'
+import {hash,idFor,queue,validate,write,read,revision} from '../orbit-backend/src/cine-cola.js'
+import {google,redirect} from '../orbit-backend/src/cine-google.js'
+import {cineApi} from '../orbit-backend/src/cine-api.js'
+
+const service='3b4e0896-0781-4926-8617-f7c999992a53',item='5e261ed9-81aa-4e20-bb4c-9b776c925076'
+const row={service,item,name:'Luna',especie:'Gato',copies:1,expected:5,
+  urls:[1,2,3,4,5].map(i=>'https://db.orbitacac.com/storage/v1/object/public/fotos-clientes/'+service+'/'+item+'/'+i+'.jpg'),
+  words:{Cualidad:['A','B','C','D','E'],'Frase o leyenda':['Te amo','Te extraño']}}
+const id=idFor(row)
+async function setup(t){
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'cine-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+  const root=dir+'/cola',privateDir=dir+'/privado'
+  await fs.mkdir(root);await fs.mkdir(privateDir)
+  const pool={rows:[{pedido:row}],async query(){return {rows:this.rows}}}
+  const fetchPhoto=async url=>Buffer.from(url)
+  return {root,privateDir,pool,fetchPhoto}
+}
+test('Valida las cinco fotos y separa la especie de la huella de registro',()=>{
+  validate(row)
+  for(const change of [{urls:row.urls.slice(1)},{urls:row.urls.map(u=>u.replace(item,service))},
+    {copies:2},{words:{}}])assert.throws(()=>validate({...row,...change}))
+  const dog={...row,especie:'Perro'}
+  assert.notEqual(idFor(dog),id)
+  assert.equal(revision(dog),revision(row))
+})
+test('Cada selección entra una sola vez. Se retira si cambia Orbit',async t=>{
+  const deps=await setup(t)
+  const q=queue(deps)
+  await Promise.all([q.sync(),q.sync()])
+  await q.sync()
+  assert.equal((await fs.readdir(deps.root)).length,1)
+  const {folder}=await q.load(id)
+  assert.deepEqual((await read(folder+'/entrada.json')).texts,row.words['Frase o leyenda'])
+  deps.pool.rows=[]
+  await q.sync()
+  await assert.rejects(q.active(id))
+  assert.equal(await read(folder+'/retirado'),true)
+})
+test('Un corte nuevo conserva la restricción de privacidad y requiere otra revisión',async t=>{
+  const deps=await setup(t),q=queue(deps)
+  await q.sync()
+  const first=await q.load(id)
+  await write(first.folder+'/resultado.json',{state:'revisar',privateOnly:true})
+  await q.create(row,'album','actor')
+  const next=await q.load(id)
+  assert.equal(next.job.previous,first.job.cut)
+  assert.equal(next.job.approval,undefined)
+  assert.equal((await read(next.folder+'/entrada.json')).privateOnly,true)
+  await assert.rejects(q.create(row,'normal','actor'))
+})
+test('API limitadora de roles, huella, aprobación única y publicación apagada',async t=>{
+  const deps=await setup(t)
+  const requireAuth=(req,res,next)=>{
+    if(!req.headers.authorization)return res.sendStatus(401)
+    req.personal={rol:req.headers.authorization,id:'prueba'};next()
+  }
+  const requireRol=(...roles)=>(req,res,next)=>roles.includes(req.personal.rol)?next():res.sendStatus(403)
+  const {app,jobs}=cineApi({...deps,requireAuth,requireRol,google:{info:async()=>null}})
+  await queue(deps).sync()
+  const {folder,job}=await jobs.load(id)
+  const digest=hash('video')
+  await fs.writeFile(folder+'/video.mp4','video')
+  await write(folder+'/resultado.json',{state:'revisar',quality:{shots:9},digest,privateOnly:false})
+  const server=app.listen(0,'127.0.0.1')
+  await new Promise(r=>server.once('listening',r))
+  t.after(()=>server.close())
+  const request=(url,auth='',data)=>fetch('http://127.0.0.1:'+server.address().port+url,
+    {method:data?'POST':'GET',body:data?JSON.stringify(data):undefined,headers:{authorization:auth,'content-type':'application/json'}})
+  const movie='/'+id+'/video/'+job.cut
+  assert.equal((await request(movie)).status,401)
+  assert.equal((await request(movie,'VENTAS')).status,403)
+  assert.equal((await request(movie,'PRODUCTOR')).status,200)
+  assert.equal((await request('/google','PRODUCTOR',{})).status,403)
+  const approve=data=>request('/'+id+'/aprobar','PRODUCTOR',{cut:job.cut,digest,checked:true,...data})
+  assert.equal((await approve({digest:'otro'})).status,409)
+  assert.equal((await approve({publish:true})).status,403)
+  assert.equal((await approve({})).status,200)
+  assert.equal((await approve({})).status,409)
+  assert.equal((await jobs.load(id)).job.upload,undefined)
+  deps.pool.rows=[]
+  assert.equal((await request(movie,'PRODUCTOR')).status,409)
+})
+test('OAuth simulado rechaza estados ajenos y cifra el acceso persistente',async t=>{
+  const {privateDir}=await setup(t),key=randomBytes(32)
+  const g=google(privateDir,key)
+  assert.throws(()=>g.begin({installed:{}},'test'))
+  const url=g.begin({web:{client_id:'test.apps.googleusercontent.com',client_secret:'simulacion',redirect_uris:[redirect]}},'test')
+  await assert.rejects(g.finish({state:'invalido',code:'codigo'}))
+  const state=new URL(url).searchParams.get('state')
+  t.mock.method(globalThis,'fetch',async url=>Response.json(url.includes('channels')?
+    {items:[{id:'canal',snippet:{title:'Prueba'}}]}:{refresh_token:'prueba-secreta',access_token:'temporal'}))
+  await g.finish({state,code:'codigo'})
+  await assert.rejects(g.finish({state,code:'codigo'}))
+  assert.equal((await google(privateDir,key).info()).id,'canal')
+  assert.equal((await fs.readFile(privateDir+'/google.bin','utf8')).includes('prueba-secreta'),false)
+  await assert.rejects(g.authorize('otro'))
+  await g.disconnect()
+  assert.equal(await g.info(),null)
+})

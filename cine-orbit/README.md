@@ -1,0 +1,20 @@
+# Videos conmemorativos en Orbit
+
+Entra en Digitales → Videos. La API consulta los pedidos de VIDEO en proceso cada cinco minutos y arma la cola privada. El pedido debe tener nombre, cinco fotos del mismo servicio, cinco cualidades y dos dedicatorias. Se omiten pedidos cancelados, entregados, enviados o ya publicados. Cada selección tiene una huella y cada corte un identificador. Si se corrigen los datos de origen, el corte anterior pierde acceso desde la bandeja. Para cambiar una foto usa una URL diferente.
+
+El motor sin red genera una ilustración aproximada de perro o gato con el color estimado. Si faltan referencias claras usa el paisaje. Va de un pedido en uno, con dos CPU como límite y Mesa sin GPU. El archivo se compone en 1280 × 720 y se escala a 1920 × 1080. La capa 3D se calcula en 768 × 432. La ilustración no reproduce fielmente cada animal. La detección de personas es orientativa. Examina los originales y el sonido.
+
+Los roles Administrador, Coordinador y Productor pueden acceder si tienen Digitales. Las alternativas de montaje son automático, dedicatorias pausadas, álbum y paisaje. Crear un corte vuelve a tomar la selección de Orbit. Antes de aprobar revisa el MP4. Aprobar sin publicar deja un registro privado y bloquea cambios en ese corte. Un pedido con advertencia de privacidad no se puede subir mediante el módulo.
+
+## Conectar YouTube
+
+1. Un administrador debe activar YouTube Data API v3 en el proyecto de Google Cloud de la empresa y configurar la audiencia. En pruebas incluye al responsable del canal como usuario de prueba.
+2. Crea un cliente OAuth de aplicación web con la URI exacta https://orbit.orbitacac.com/api/digitales/cine/google/callback y descarga el JSON. Evita compartir credenciales por chat o correo.
+3. En Digitales → Videos → YouTube selecciona el archivo y autoriza el canal en Google. Al regresar comprueba el nombre. La cuenta se guarda cifrada en el servidor. Desconectar elimina la copia local. También puedes revocar acceso en la cuenta de Google.
+4. La salida inicial mantiene CINE_PUBLICAR en «no». Solo tras autorización para una prueba interna, habilitar explícitamente en la configuración de la API. Probar con un pedido interno autorizado antes de utilizar datos de familias. Exigir aprobación, permiso documentado, solo mascota y audiencia. Se solicita oculto y se confirma canal, procesamiento y visibilidad antes de registrar el enlace. Ante un resultado incierto, revisar YouTube Studio y conciliar antes de reintentar. La pestaña de videos no envía mensajes.
+
+## Operación técnica
+
+La aplicación de Digitales consume /api/digitales/cine/ por nginx. La API reutiliza la imagen del backend, su verificación de sesión y roles. Requiere la base del backend actual, migración 250 y la configuración externa de Postgres y JWT. El servicio de video no reinicia el backend principal. El modelo YOLOX de OpenCV se instala por separado y se valida por SHA-256 en vision_local.py. Para construir imágenes, usa desde la raíz los archivos cine-orbit/Dockerfile y cine-orbit/API.Dockerfile. Antes de activar el motor prueba render.py --prueba en un contenedor sin red con CAMINO_EGL=1 y el directorio del modelo en /model. Las pruebas de API se ejecutan con node --test tests/cine-orbit.test.mjs tests/registro-estudio.test.mjs. La segunda requiere PGLITE_PATH.
+
+Los datos de la cola, archivos privados y claves residen fuera del repositorio en /opt/orbit-cine. Protege las copias de respaldo. La retención se gestiona según la política de la empresa. La cola persiste tras reinicio y reinicia el plano completo si se interrumpe el render. La publicación incierta nunca se reintenta automáticamente. Para detener generación suspende cine-motor y desactiva CINE_PRODUCIR en el servicio cine-api. Para revertir el acceso público retira únicamente el fragmento de nginx de la ruta de Videos, valida y recarga nginx. Conserva los archivos privados y los registros para conciliación.

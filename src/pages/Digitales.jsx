@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import CineOrbit from './CineOrbit'
 import Topbar from '@/components/layout/Topbar'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -165,7 +166,7 @@ function progresoServicio(s) {
 }
 
 export default function Digitales() {
-  const [tab, setTab] = useState('pipeline')
+  const [tab, setTab] = useState(() => window.location.hash.includes('?videos=1') ? 'cine' : 'pipeline')
   const [formato, setFormato] = useState('1080x1350')
   const [candidatos, setCandidatos] = useState([])
   const [data, setData] = useState({ servicios: [], ig_configurado: false, plantillas: {}, zolutium: {} })
@@ -367,6 +368,7 @@ export default function Digitales() {
   // puesto: antes "Pipeline (N)" cambiaba al tocar un chip y parecía que se
   // habían perdido servicios. Lo filtrado lo dicen los chips.
   const tabs = [
+    ['cine', 'Videos'],
     ['pipeline', `Pipeline (${buscados.length})`],
     ['enviar', `Para enviar (${listos.length})`],
     ['enviados', `Enviados (${enviados.length})`],
@@ -419,6 +421,7 @@ export default function Digitales() {
           </div>
         </div>
 
+        {tab === 'cine' ? <CineOrbit /> : <>
         {/* Buscador + filtros */}
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -498,6 +501,7 @@ export default function Digitales() {
                 : 'Nada coincide con la búsqueda o los filtros.'} />
             : <PipelineTable servicios={pipeline} onOpen={setDetalleId} />
         )}
+        </>}
       </div>
 
       {servicioDetalle && (

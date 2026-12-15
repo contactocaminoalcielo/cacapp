@@ -1,0 +1,46 @@
+name: orbit-cine
+services:
+  cine-api:
+    image: orbit-cine-api:1512
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 0.65
+    mem_limit: 512m
+    ports: ["127.0.0.1:8795:8795"]
+    networks: [supabase_default]
+    environment:
+      PGHOST: ${PGHOST:?}
+      PGPORT: ${PGPORT:?}
+      PGUSER: ${PGUSER:?}
+      PGDATABASE: ${PGDATABASE:?}
+      PGPASSWORD: ${PGPASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      CINE_PRODUCIR: ${CINE_PRODUCIR:-no}
+      CINE_PUBLICAR: "no"
+    volumes:
+      - /opt/orbit-cine/cola:/cola
+      - /opt/orbit-cine/privado:/privado
+      - /opt/orbit-cine/keys:/keys:ro
+  cine-motor:
+    image: orbit-cine-render:1512
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    cpus: 2
+    mem_limit: 2400m
+    pids_limit: 100
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=400m"]
+    environment:
+      CAMINO_EGL: "1"
+    volumes:
+      - /opt/orbit-cine/cola:/cola
+      - /opt/orbit-cine/model:/model:ro
+networks:
+  supabase_default:
+    external: true

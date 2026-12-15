@@ -1,0 +1,223 @@
+"""Dirección local de la serie El vuelo. Los únicos textos personales son los de Orbit."""
+import json, math, subprocess, tempfile, os
+from pathlib import Path
+from math import sin,cos
+from PIL import Image,ImageDraw,ImageEnhance
+from pelicula import cv,np,sound
+from campanita import Prado
+from motor import centered,wrap,width,photo,sha,run,ASSETS
+from opciones import Decorado,INK,BROWN,bgr,mark,layer,over,blend,V,X,Y
+from vuelo import ease,flight,FPS
+from vision_local import profile
+from control_cine import audit
+
+def pages(words):
+    lines=wrap(words,39,496)
+    while len(lines)>5:
+        n=math.ceil(len(lines)/5)
+        def penalty(i):
+            tail=lines[i-1].strip()
+            dangling=bool(tail) and tail.lower().split()[-1] in 'de del a el la las los un una y en con por que'.split()
+            pause=tail.endswith(('.',',','!','?','…'))
+            return abs(i-len(lines)/n)+2*int(dangling)-1.6*int(pause)
+        cut=min(range(max(2,len(lines)-5*(n-1)),6),key=penalty)
+        yield '\n'.join(lines[:cut])
+        lines=lines[cut:]
+    yield '\n'.join(lines)
+
+def plan(p):
+    out=[]
+    def add(style,copy,seconds,**extra):
+        out.append(dict(style=style,copy=copy,seconds=seconds,**extra))
+    add('title',p['name'],8)
+    for i,q in enumerate(p['qualities']):
+        photo_info=p['direction']['evidence'][i]
+        album=(p.get('styleChoice')=='album' or photo_info['people'] or
+               not photo_info['match'] or photo_info['portrait'] or i%2==1)
+        add('photo',q,max(6,math.ceil(len(q)/13)+1),image=i,mount='album' if album else 'luz')
+        for j,f in enumerate(p['phrases']):
+            if f['after']!=i+1:continue
+            for n,page in enumerate(pages(f['text'])):
+                if page.strip():
+                    extra=2 if p.get('styleChoice')=='lectura' else 0
+                    add('quote',page,max(6,math.ceil(len(page)/13)+1)+extra,phrase=j,page=n)
+    add('end',p['name'],7+(-(sum(s['seconds'] for s in out)+7))%3)
+    return out
+
+def verify(p):
+    if len(p['photos'])!=len(p['qualities']) or len(p['phrases'])!=2:
+        raise ValueError('Selección incompleta.')
+    if p['scenes']!=plan(p) or sum(s['seconds'] for s in p['scenes'])!=p['seconds']:
+        raise ValueError('Cambió el montaje.')
+    norm=lambda t:''.join(t.split())
+    for j,f in enumerate(p['phrases']):
+        transcript=''.join(s['copy'] for s in p['scenes'] if s.get('phrase')==j)
+        if not transcript or norm(transcript)!=norm(f['text']):
+            raise ValueError('Dedicatoria incompleta.')
+    if p['seconds']>240:raise ValueError('Revisar duración del pedido.')
+
+def prepare(folder,p):
+    import criterio
+    restricted=p.get('privateOnly',False)
+    profile(folder,p)
+    p['privateOnly']=restricted or p['privateOnly']
+    criterio.apply(p,p.get('choice') or p.get('preference',{}).get('style','normal'))
+    scenes=plan(p)
+    p.update(edition='prado',scenes=scenes,seconds=sum(s['seconds'] for s in scenes))
+    verify(p)
+
+def fit(d,words,x,y,limit,size,rows,color):
+    for fs in range(size,23,-2):
+        lines=wrap(words,fs,limit)
+        if len(lines)<=rows and all(width(l,fs)<=limit for l in lines):
+            centered(d,lines,x,y,fs,color)
+            return
+    raise ValueError('Texto demasiado largo para la zona segura.')
+
+def clean_borders(original):
+    # Solo filas casi negras, continuas y simétricas, fuera de la fotografía.
+    a=np.asarray(original)
+    visible=np.flatnonzero(a.max(axis=(1,2))>14)
+    if len(visible):
+        top=int(visible[0])
+        bottom=original.height-int(visible[-1])-1
+        if (min(top,bottom)>=original.height*.05 and abs(top-bottom)<original.height*.02
+                and top+bottom<original.height*.78):
+            return original.crop((0,top,original.width,original.height-bottom))
+    return original
+
+class Film(Decorado):
+    def __init__(self,p):
+        self.rng=np.random.default_rng(73)
+        self.sky=self.daybreak()
+        self.base=self.table()
+        self.leaves=self.shade()
+        self.cat=p['character']=='felino'
+        self.landscape=p['character']=='paisaje'
+        # El servidor usa Mesa sin GPU. Componer texto y fotografías siempre a 1280 × 720.
+        w,h=(768,432) if os.environ.get('CAMINO_EGL')=='1' else V
+        self.camera=Prado(w,h,felino=self.cat,coat=p['direction']['coat'],landscape=self.landscape)
+        self.y,self.x=np.mgrid[0:1:180j,0:1:320j]
+
+    def shot(self,folder,p,s,start):
+        mode=s['style']
+        duration=s['seconds']
+        copy=s['copy']
+        title=mode in ('title','end')
+        paper=Image.new('RGBA',V)
+        d=ImageDraw.Draw(paper)
+        if mode=='photo':
+            i=s['image']
+            original=clean_borders(photo(folder/f'{i}.img'))
+            original=ImageEnhance.Brightness(original).enhance(min(p['photos'][i]['gain'],1.14))
+            original.thumbnail((1500,1500),Image.Resampling.LANCZOS)
+            self.ref=bgr(original)
+            if s['mount']=='album':
+                def caption(draw):
+                    fit(draw,p['name'],378,136,545,36,2,BROWN)
+                    mark(draw,378,223,80,BROWN)
+                    fit(draw,copy,378,403,550,64,4,INK)
+                    mark(draw,378,605,46,BROWN)
+                    fit(draw,'Camino al Cielo',378,681,525,24,1,BROWN)
+                self.pages=self.book(caption)
+                return lambda t:self.album(t if i==0 else t+4, t/duration if i%2==0 else 1-t/duration)
+            # La toma comienza en detalle y abre hasta mostrar la foto completa.
+            h,w=self.ref.shape[:2]
+            scale=min(704/w,Y/h)
+            back=cv.GaussianBlur(cv.resize(self.ref,(96,96)),(25,25),9)
+            surround=cv.resize(back,V)
+        if mode=='end':
+            logo=Image.open(ASSETS/'img/logo.png').convert('RGBA')
+            logo=logo.crop(logo.getbbox())
+            logo.thumbnail((234,104),Image.Resampling.LANCZOS)
+            paper.paste(BROWN,(303-logo.width//2,490,303-logo.width//2+logo.width,490+logo.height),logo.getchannel('A'))
+        if mode!='quote':
+            mark(d,303,213,70,BROWN)
+            if mode=='title':fit(d,'En memoria de',303,155,480,30,1,BROWN)
+            if mode=='photo':fit(d,p['name'],303,138,480,30,2,BROWN)
+        else:mark(d,303,152,73,BROWN)
+        fit(d,copy,303,351 if title else 369,496,76 if title else (54 if mode=='photo' else 39),
+            2 if title else (4 if mode=='photo' else 5),INK)
+        text=layer(paper)
+        def frame(elapsed):
+            u=elapsed/duration
+            r=ease(u)
+            t=start+elapsed
+            if mode=='photo':
+                scale_now=scale*(1+.18*(1-ease(min(u*1.6,1))))
+                m=np.float32([[scale_now,0,928-w*scale_now/2],[0,scale_now,(Y-h*scale_now)/2]])
+                img=cv.warpAffine(self.ref,m,V,dst=surround.copy(),borderMode=cv.BORDER_TRANSPARENT)
+            else:
+                walking=mode=='end' or (mode=='quote' and s['page']%2==1)
+                if walking:
+                    angle=2.52+.52*r if mode=='end' else 1.29-.69*r
+                    img=self.camera.frame(t,angle=angle,distance=5.3+(2.15 if mode=='end' else -.5)*r,
+                          height=.69+.45*r,aim=.95,offset=.31,run=1.,travel=t*(1.21 if self.cat else 3.64))
+                elif mode=='quote' and s['phrase']==0:
+                    img=self.camera.frame(t,angle=.59-.62*r,distance=3.92-.53*r,height=.62-.18*r,
+                            nap=1.,aim=.48,offset=.305,look=-.11,flare=.25)
+                else:
+                    img=self.camera.frame(t,angle=-.49+.83*r,distance=3.99-.48*r,height=.97+.38*r,
+                            aim=1.08,offset=.305,look=-.25+.11*sin(t),tilt=.115*sin(1.53*t),flare=.32)
+                if img.shape[:2]!=(Y,X):img=cv.resize(img,V,interpolation=cv.INTER_CUBIC)
+                if mode=='title' or self.landscape or mode=='end':
+                    flight(img,t,595+533*u,197+65*sin(t*1.9)-95*u,74-42*r,1.19+.44*cos(t*1.9),14)
+            edge=.447+.009*np.sin(self.y*4.54+u*3.26)+.007*np.cos(self.y*10.+t*.52)
+            m=np.clip((self.x-edge+.04)/.095,0,1)
+            img=blend(self.sky,img,cv.resize(np.uint8(255*m*m*(3.-2.*m)),V))
+            return over(img,text,ease((elapsed-.3)/.71)*ease((duration-elapsed)/.6))
+        return frame
+
+def render(folder,p,progress):
+    verify(p)
+    for i,f in enumerate(p['photos']):
+        if sha(folder/f'{i}.img')!=f['hash']:raise ValueError('Cambió una fotografía.')
+    film=Film(p)
+    try:
+        return encode(film,folder,p,progress)
+    finally:
+        film.camera.ctx.release()
+
+def encode(film,folder,p,progress):
+    duration=p['seconds']
+    total=duration*FPS
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        work=Path(tmp)
+        sound(work/'mix.wav',duration,p['scenes'])
+        progress(4)
+        cmd=['ffmpeg','-v','error','-nostdin','-f','rawvideo','-pix_fmt','bgr24','-s',f'{X}x{Y}',
+             '-r',str(FPS),'-i','pipe:0','-i','mix.wav','-vf','scale=1920:1080:flags=lanczos,setsar=1',
+             '-c:v','libx264','-pix_fmt','yuv420p','-threads','3','-preset','veryfast','-crf','16',
+             '-c:a','aac','-b:a','192k','-movflags','+faststart','final.mp4']
+        with subprocess.Popen(cmd,stdin=subprocess.PIPE,cwd=work) as encoder:
+            k=0
+            last=None
+            for i,s in enumerate(p['scenes']):
+                shot=film.shot(folder,p,s,k/FPS)
+                count=s['seconds']*FPS
+                for j in range(count):
+                    img=shot(j/FPS)
+                    if j==count//2:
+                        jpg=cv.imencode('.jpg',cv.resize(img,(960,540)))[1]
+                        (work/'frame.jpg').write_bytes(jpg.tobytes())
+                        (work/'frame.jpg').replace(folder/f'{i}.jpg')
+                    if j<14 and last is not None:
+                        a=ease(j/14)
+                        img=cv.addWeighted(last,1-a,img,a,0)
+                    if k<20 or total-k<22:
+                        img=cv.convertScaleAbs(img,alpha=ease(min(k,total-k-1)/20))
+                    encoder.stdin.write(img.tobytes())
+                    k+=1
+                    if k%48==0:progress(4+int(90*k/total))
+                last=img
+            encoder.stdin.close()
+            if encoder.wait(timeout=120):raise ValueError('Error al comprimir la película.')
+        progress(96)
+        v,a=json.loads(run(['ffprobe','-v','error','-show_streams','-of','json','final.mp4'],work))['streams']
+        if (v['codec_name']!='h264' or int(v['nb_frames'])!=total or a['codec_name']!='aac' or
+            a['channels']!=2 or v['avg_frame_rate']!='24/1' or
+            abs(float(a['duration'])-duration)>.1 or (v['width'],v['height'])!=(1920,1080)):
+            raise ValueError('Archivo incompleto o audio desincronizado.')
+        p['qualityReport']=audit(folder,p['scenes'],work/'final.mp4')
+        (work/'final.mp4').replace(folder/'video.mp4')
+    return sha(folder/'video.mp4')
