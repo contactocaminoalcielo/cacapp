@@ -40,3 +40,9 @@ El motor funciona sin red. Las etapas no invocan modelos generativos remotos, no
 ## Montaje del prado
 
 El personaje acompaña los cinco recuerdos. Corre en el segundo y cuarto, durante parte de las dedicatorias y detrás de la mariposa en el cierre. Las fotos se funden por la derecha, sin marco ni balanceo. El análisis visual del recuerdo usa solo la mitad derecha para evitar confundir el personaje con la mascota de la foto. Los textos se sitúan en la banda inferior sin sombra. El montaje habitual con textos breves dura 75 segundos. Las dedicatorias extensas pueden ampliar la duración. Se conserva la opción de paisaje y la revisión privada si no hay base compatible.
+
+## Frase de cualidades
+
+Cada montaje nuevo agrupa las cinco respuestas en una frase durante la carrera después de la tercera fotografía. Los planos de fotos no llevan rótulos individuales. La frase se puede revisar en Equipo de producción → Montaje. Las dos dedicatorias mantienen su orden y contenido. Los textos largos se distribuyen en varias tomas de hasta dos líneas y la duración se adapta a la lectura.
+
+El módulo semblanza.py usa reglas locales en español. Distingue adjetivos y sustantivos conocidos, corrige algunas tildes en la frase generada y conserva la selección original. Si no reconoce la combinación, cita las respuestas sin asumir que son rasgos. Revisar nombres propios y respuestas ambiguas antes de aprobar. Ejecutar python -m unittest test_semblanza test_prado test_morfologia test_equipo en el entorno del motor.

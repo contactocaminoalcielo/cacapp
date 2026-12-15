@@ -1,4 +1,4 @@
-"""Dirección local de la serie El vuelo. Los únicos textos personales son los de Orbit."""
+"""El vuelo. Dedicatorias originales y semblanza compuesta con las cualidades de Orbit."""
 import json, math, subprocess, tempfile, os
 from pathlib import Path
 from math import sin,cos
@@ -9,36 +9,63 @@ from motor import centered,wrap,width,photo,sha,run,ASSETS
 from opciones import bgr,layer,over,blend,V,X,Y
 from vuelo import ease,flight,FPS,pollen
 import equipo
+from semblanza import sentence
 from control_cine import audit
 
 def pages(words):
-    lines=wrap(words,39,496)
-    while len(lines)>5:
-        n=math.ceil(len(lines)/5)
-        def penalty(i):
-            tail=lines[i-1].strip()
-            dangling=bool(tail) and tail.lower().split()[-1] in 'de del a el la las los un una y en con por que'.split()
-            pause=tail.endswith(('.',',','!','?','…'))
-            return abs(i-len(lines)/n)+2*int(dangling)-1.6*int(pause)
-        cut=min(range(max(2,len(lines)-5*(n-1)),6),key=penalty)
-        yield '\n'.join(lines[:cut])
-        lines=lines[cut:]
-    yield '\n'.join(lines)
+    # Dos renglones por plano, con un corte próximo a la pausa natural.
+    words=' '.join(words.split())
+    while words:
+        lines=wrap(words,31,1100)
+        if len(lines)<=2:
+            yield words
+            return
+        limit=len(' '.join(line.strip() for line in lines[:2]))
+        stops=[i+1 for i,c in enumerate(words[:limit]) if c in '.!?…, ' and i>=limit*.6 and
+               (c==' ' or words[i+1:i+2]==' ')]
+        cut=max(stops,key=lambda i:i+(40 if words[i-1]!=' ' else 0)) if stops else limit
+        yield words[:cut].strip()
+        words=words[cut:].lstrip()
+
+def caption(d,copy):
+    words=copy.split()
+    if not words:return
+    if width(copy,36)<=1110:
+        centered(d,[copy],640,680,36,(255,241,214))
+        return
+    for size in (31,30,29,28,27,26):
+        candidates=[]
+        for i in range(1,len(words)):
+            a,b=' '.join(words[:i]),' '.join(words[i:])
+            x,y=width(a,size),width(b,size)
+            if max(x,y)>1110:continue
+            penalty=abs(x-y)-(130 if a.endswith((',', '.', '…')) else 0)
+            if words[i-1].lower() in ('te','de','lo','y','e','el','la','que','por','tu','con'):penalty+=290
+            candidates.append((penalty,[a,b]))
+        if candidates:
+            first,second=min(candidates)[1]
+            centered(d,[first],640,661,size,(255,241,214))
+            centered(d,[second],640,697,size,(255,241,214))
+            return
+    fit(d,copy,640,679,1120,30,2,(255,241,214))
 
 def plan(p):
     out=[]
     def add(style,copy,seconds,**extra):
         out.append(dict(style=style,copy=copy,seconds=seconds,**extra))
     add('title',p['name'],8)
-    for i,q in enumerate(p['qualities']):
-        add('photo',q,max(6,math.ceil(len(q)/13)+2),image=i,mount='prado')
+    extra=2 if p.get('styleChoice')=='lectura' else 0
+    for i in range(len(p['qualities'])):
+        add('photo','',6,image=i,mount='prado')
+        if i==min(2,len(p['qualities'])-1):
+            for n,page in enumerate(pages(sentence(p))):
+                add('tribute',page,max(10,math.ceil(len(page)/13)+2)+extra,page=n)
         for j,f in enumerate(p['phrases']):
             if f['after']!=i+1:continue
             lines=list(pages(f['text']))
             for n,page in enumerate(lines):
                 if page.strip():
-                    extra=2 if p.get('styleChoice')=='lectura' else 0
-                    add('quote',page,max(15 if len(lines)==1 else 8,math.ceil(len(page)/13)+1)+extra,phrase=j,page=n)
+                    add('quote',page,max(10 if len(lines)==1 else 7,math.ceil(len(page)/13)+2)+extra,phrase=j,page=n)
     duration=sum(s['seconds'] for s in out)
     closing=max(7,60-duration)
     add('end',p['name'],closing+(-(duration+closing))%3)
@@ -50,6 +77,8 @@ def verify(p):
     if p['scenes']!=plan(p) or sum(s['seconds'] for s in p['scenes'])!=p['seconds']:
         raise ValueError('Cambió el montaje.')
     norm=lambda t:''.join(t.split())
+    tribute=''.join(s['copy'] for s in p['scenes'] if s['style']=='tribute')
+    if norm(tribute)!=norm(sentence(p)):raise ValueError('Frase de cualidades incompleta.')
     for j,f in enumerate(p['phrases']):
         transcript=''.join(s['copy'] for s in p['scenes'] if s.get('phrase')==j)
         if not transcript or norm(transcript)!=norm(f['text']):
@@ -61,6 +90,7 @@ def prepare(folder,p):
     p['team']=[]
     equipo.identity(folder,p)
     equipo.editor(p)
+    p['team'][-1]['decision']+=' Frase de recuerdo · '+sentence(p)
     scenes=plan(p)
     p.update(edition='prado',scenes=scenes,seconds=sum(s['seconds'] for s in scenes))
     verify(p)
@@ -112,8 +142,8 @@ class Film:
             fit(d,p['name'],640,680,1050,51,1,(255,239,199))
         elif title:
             fit(d,s['copy'],640,680,1050,56,1,(255,239,199))
-        else:
-            fit(d," ".join(s['copy'].split()),640,680,1140,32 if mode=='quote' else 40,2,(255,241,214))
+        elif mode!='photo':
+            caption(d,s['copy'])
         text=layer(paper)
         if mode=='photo':
             i=s['image']
@@ -142,6 +172,11 @@ class Film:
                     aim=(.93 if jog else 1.16)-.09*self.french,offset=-.342,
                     height=.91+.34*cos(1.6*u),look=-.035 if jog else .33+.13*sin(t),
                     tilt=.165*sin(t*1.66),run=float(jog),travel=speed*t if jog else 0.)
+            elif mode=='tribute':
+                # Cámara baja que acompaña la carrera y termina frente al personaje.
+                img=self.camera.frame(t,angle=-1.18+1.32*r,distance=5.38-.93*r,
+                    height=.39+.68*r,aim=.94-.10*self.french,offset=-.21+.16*r,
+                    run=1.,travel=speed*t,look=.15+.11*sin(t*1.34),flare=.29)
             elif end:
                 img=self.camera.frame(t,angle=2.64+.556*r,height=.52+1.75*r,aim=1.02,
                     distance=4.59+13.35*u,offset=0.,run=1.,travel=speed*t,flare=.54)
@@ -167,7 +202,9 @@ class Film:
                         height=.611+.365*u,run=1.,travel=speed*t,flare=.36)
                 if a>0:img=close() if a==1 else cv.addWeighted(img,1-a,close(),a,0)
             if img.shape[:2]!=(564,1280):img=cv.resize(img,(1280,564),interpolation=cv.INTER_CUBIC)
-            if end or self.landscape and not title:
+            if mode=='tribute':
+                flight(img,t,917+145*sin(u*3.8),207-67*r+46*sin(4.7*elapsed),45-14*r,.92,14)
+            elif end or self.landscape and not title:
                 flight(img,t,1280*(.36+.33*u),564*(.47-.39*u+.071*sin(3*t)),max(8,42-37*u),.61,14)
                 if end:img=cv.convertScaleAbs(img,alpha=1.-.48*ease((u-.39)/.43))
             elif title:
@@ -188,7 +225,7 @@ class Film:
             full=cv.copyMakeBorder(img,78,78,0,0,cv.BORDER_CONSTANT,value=(8,12,13))
             alpha=ease((elapsed-(2.3 if title else .4))/.85)*ease((duration-elapsed)/.8)
             if end:alpha=ease((u-.39)/.2)*ease((1-u)/.08)
-            return over(full,text,alpha)
+            return full if mode=='photo' else over(full,text,alpha)
         return frame
 
 def render(folder,p,progress):

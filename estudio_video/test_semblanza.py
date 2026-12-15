@@ -1,0 +1,56 @@
+import unittest
+from copy import deepcopy
+from PIL import Image,ImageDraw
+from direccion import caption,plan,verify
+from semblanza import sentence
+
+def case(items):
+    p=dict(name='Luna',qualities=items,photos=[{}]*5,phrases=[dict(after=2,text='Mi amor'),dict(after=5,text='Te queremos siempre.')])
+    p['scenes']=plan(p)
+    p['seconds']=sum(s['seconds'] for s in p['scenes'])
+    verify(p)
+    return p
+
+class Semblanza(unittest.TestCase):
+    def test_adjetivos(self):
+        raw=['Amorosa ','Fiel','Tierna ','Alegré','Noble']
+        before=deepcopy(raw)
+        p=case(raw)
+        self.assertEqual(sentence(p),'Luna, siempre recordaremos lo amorosa, fiel, tierna, alegre y noble que eras.')
+        self.assertEqual(raw,before)
+        self.assertEqual([s['copy'] for s in p['scenes'] if s['style']=='photo'],['']*5)
+        self.assertEqual([s['copy'] for s in p['scenes'] if s['style']=='tribute'],[sentence(p)])
+        self.assertEqual([s['copy'] for s in p['scenes'] if s['style']=='quote'],['Mi amor','Te queremos siempre.'])
+
+    def test_sustantivos(self):
+        p=case(['Inteligencia','Lealtad','Amor','Alegria','Compañia'])
+        self.assertEqual(sentence(p),'Luna, gracias por tu inteligencia, tu lealtad, tu amor, tu alegría y tu compañía.')
+
+    def test_conjuncion(self):
+        p=case(['Fiel','Noble','Tierna','Alegre','Inolvidable'])
+        self.assertIn('alegre e inolvidable',sentence(p))
+
+    def test_mixta(self):
+        p=case(['Ternura','Belleza','Amorosa','Elegante','Cariñosa'])
+        self.assertIn('tu ternura y tu belleza y lo amorosa, elegante y cariñosa que eras',sentence(p))
+
+    def test_otros(self):
+        items=['Nacho','Paz','Inés','Amor','María']
+        p=case(items)
+        for item in items:self.assertIn(item,sentence(p))
+        self.assertNotIn('que eras',sentence(p))
+
+    def test_texto_extenso(self):
+        p=case(['El amor que tenías por los paseos de la tarde junto al parque']*5)
+        pages=[s for s in p['scenes'] if s['style']=='tribute']
+        self.assertGreater(len(pages),1)
+        self.assertEqual(' '.join(s['copy'] for s in pages),sentence(p))
+        for s in pages:
+            im=Image.new('RGBA',(1280,720))
+            caption(ImageDraw.Draw(im),s['copy'])
+            x,y,r,b=im.getbbox()
+            self.assertTrue(x>=60 and r<=1220 and y>=642 and b<720)
+        pages[0]['copy']='Incompleto'
+        with self.assertRaises(ValueError):verify(p)
+
+if __name__=='__main__':unittest.main()
