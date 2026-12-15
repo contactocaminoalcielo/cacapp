@@ -23,8 +23,10 @@ def detector():
     return net,np.concatenate(grids)
 
 def inspect(path,expected):
+    return detect(photo(path),expected)
+
+def detect(im,expected):
     net,grid=detector()
-    im=photo(path)
     ratio=640/max(im.size)
     w,h=[max(1,round(n*ratio)) for n in im.size]
     rgb=np.asarray(im.resize((w,h)))
@@ -50,7 +52,8 @@ def inspect(path,expected):
     result=dict(people=human,animals=len(candidates),match=False,portrait=h>1.84*w)
     if len(candidates)==1 and candidates[0][0]==expected:
         _,score,x,y,a,b=candidates[0]
-        result.update(match=True,confidence=round(score,2))
+        result.update(match=True,confidence=round(score,2),
+                      box=np.clip([x/w,y/h,(x+a)/w,(y+b)/h],0,1).tolist())
         if not human and score>=.60:
             patch=rgb[max(0,int(y+b*.23)):min(h,int(y+b*.72)),max(0,int(x+a*.25)):min(w,int(x+a*.75))]
             if patch.size>300:

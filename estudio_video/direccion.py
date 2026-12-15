@@ -8,8 +8,7 @@ from campanita import Prado
 from motor import centered,wrap,width,photo,sha,run,ASSETS
 from opciones import bgr,layer,over,blend,V,X,Y
 from vuelo import ease,flight,FPS,glow
-from morfologia import adapt
-from vision_local import profile
+import equipo
 from control_cine import audit
 
 def pages(words):
@@ -58,12 +57,9 @@ def verify(p):
     if p['seconds']>240:raise ValueError('Revisar duración del pedido.')
 
 def prepare(folder,p):
-    import criterio
-    restricted=p.get('privateOnly',False)
-    profile(folder,p)
-    p['privateOnly']=restricted or p['privateOnly']
-    criterio.apply(p,p.get('choice') or p.get('preference',{}).get('style','normal'))
-    adapt(p)
+    p['team']=[]
+    equipo.identity(folder,p)
+    equipo.editor(p)
     scenes=plan(p)
     p.update(edition='prado',scenes=scenes,seconds=sum(s['seconds'] for s in scenes))
     verify(p)
@@ -118,7 +114,8 @@ class Film:
         text=layer(paper)
         if mode=='photo':
             i=s['image']
-            original=clean_borders(photo(folder/f'{i}.img'))
+            original=photo(folder/f'{i}.img')
+            zoom,dx,dy=p['direction'].get('moves',{}).get(i,(1.,0.,0.))
             original=ImageEnhance.Brightness(original).enhance(min(p['photos'][i]['gain'],1.14))
             original.thumbnail((1750,1750),Image.Resampling.LANCZOS)
             ref=bgr(original)
@@ -134,9 +131,9 @@ class Film:
             r=ease(u)
             if mode=='photo':
                 move=ease(min(1,u*1.39))
-                z=scale*(1+.74*(1-move))
-                x0=640+(-1)**i*54*(1-move)
-                y0=282+60*(1-move)
+                z=scale*(1+(zoom-1)*(1-move))
+                x0=640+dx*(1-move)
+                y0=282+dy*(1-move)
                 mat=np.float32([[z,0,x0-z*w/2],[0,z,y0-z*h/2]])
                 img=cv.warpAffine(ref,mat,(1280,564),borderMode=cv.BORDER_REPLICATE)
                 haze=cv.resize(backdrop,(1460,685))[50:614,int(165*r):int(165*r)+1280]
@@ -176,6 +173,7 @@ def render(folder,p,progress):
         if sha(folder/f'{i}.img')!=f['hash']:raise ValueError('Cambió una fotografía.')
     film=Film(p)
     try:
+        equipo.photography(folder,p,film)
         return encode(film,folder,p,progress)
     finally:
         film.camera.ctx.release()
@@ -186,6 +184,7 @@ def encode(film,folder,p,progress):
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         work=Path(tmp)
         sound(work/'mix.wav',duration,p['scenes'])
+        equipo.mix(p,work/'mix.wav')
         progress(4)
         cmd=['ffmpeg','-v','error','-nostdin','-f','rawvideo','-pix_fmt','bgr24','-s',f'{X}x{Y}',
              '-r',str(FPS),'-i','pipe:0','-i','mix.wav','-vf','scale=1920:1080:flags=lanczos,setsar=1',
@@ -221,5 +220,6 @@ def encode(film,folder,p,progress):
             abs(float(a['duration'])-duration)>.1 or (v['width'],v['height'])!=(1920,1080)):
             raise ValueError('Archivo incompleto o audio desincronizado.')
         p['qualityReport']=audit(folder,p['scenes'],work/'final.mp4')
+        equipo.quality(p,folder)
         (work/'final.mp4').replace(folder/'video.mp4')
     return sha(folder/'video.mp4')

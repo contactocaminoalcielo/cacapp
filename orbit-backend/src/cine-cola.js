@@ -90,6 +90,23 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
     busy.add(id)
     try{return await fn()}finally{busy.delete(id)}
   }
+  // Una muestra por selección. Excluir los cortes automáticos para no reforzar el valor predeterminado.
+  async function preference(species){
+    const votes=[]
+    if(!species)return null
+    for(const file of await fs.readdir(privateDir)){
+      if(!/^[a-f0-9]{64}\.json$/.test(file))continue
+      const previous=await read(path.join(privateDir,file))
+      if(!previous?.actor || !previous.approval?.hash || previous.species!==species ||
+         !['normal','lectura'].includes(previous.choice))continue
+      const result=await read(path.join(jobDir(previous.cut),'resultado.json'))
+      if(result?.state==='revisar' && result.digest===previous.approval.hash && result.style===previous.choice)
+        votes.push({choice:previous.choice,at:previous.approval.at})
+    }
+    const recent=votes.sort((a,b)=>b.at-a.at).slice(0,20)
+    const slow=recent.filter(v=>v.choice==='lectura').length
+    return {count:recent.length,votes:slow,style:slow>recent.length/2?'lectura':'normal'}
+  }
   async function create(p,choice,actor){
     validate(p)
     const id=idFor(p)
@@ -109,9 +126,10 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
           await fs.writeFile(path.join(dir,i+'.img'),raw,{mode:0o600,flag:'wx'})
         }
         await active(id)
-        const input={name:p.name,species:p.especie,breed:p.raza,choice,qualities:p.words.Cualidad,texts:p.words['Frase o leyenda'],hashes,
+        const input={name:p.name,species:p.especie,breed:p.raza,choice,automatic:!actor,
+          preference:actor?null:await preference(p.especie),qualities:p.words.Cualidad,texts:p.words['Frase o leyenda'],hashes,
           privateOnly:!!result?.privateOnly}
-        const next={cut,hashes,created:Date.now(),choice,actor,previous:job?.cut||null}
+        const next={cut,hashes,species:p.especie,created:Date.now(),choice,actor,previous:job?.cut||null}
         await write(path.join(dir,'entrada.tmp'),input)
         await write(dataFile(id),next)
         try{await fs.rename(path.join(dir,'entrada.tmp'),path.join(dir,'entrada.json'))}
@@ -154,8 +172,8 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
       const id=idFor(p),{job,result}=await load(id)
       const state=job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
       return {id,name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
-        choice:job?.choice,progress:result?.progress||0,seconds:result?.seconds,
-        model:result?.model,quality:result?.quality,digest:result?.digest,privateOnly:result?.privateOnly,
+        choice:result?.style||job?.choice,progress:result?.progress||0,seconds:result?.seconds,
+        team:result?.team,model:result?.model,quality:result?.quality,digest:result?.digest,privateOnly:result?.privateOnly,
         warnings:result?.warnings||[],error:result?.error||issues.get(id),
         qualities:p.words?.Cualidad,texts:p.words?.['Frase o leyenda'],channel:job?.upload?.channel}
     }))

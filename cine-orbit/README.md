@@ -4,7 +4,7 @@ Entra en Digitales → Videos. La API consulta los pedidos de VIDEO en proceso c
 
 La edición de cine dura al menos un minuto y termina con el logo durante la carrera tras la mariposa. El motor sin red genera una ilustración aproximada de perro o gato con el color estimado. Si faltan referencias claras usa el paisaje. Va de un pedido en uno, con dos CPU como límite y Mesa sin GPU. El archivo se compone en 1280 × 720 y se escala a 1920 × 1080. La capa 3D se calcula en 816 × 360. La ilustración no reproduce fielmente cada animal. La detección de personas es orientativa. Examina los originales y el sonido.
 
-Los roles Administrador, Coordinador y Productor pueden acceder si tienen Digitales. Las alternativas de montaje son automático, dedicatorias pausadas, álbum y paisaje. Crear un corte vuelve a tomar la selección de Orbit. Antes de aprobar revisa el MP4. Aprobar sin publicar deja un registro privado y bloquea cambios en ese corte. Un pedido con advertencia de privacidad no se puede subir mediante el módulo.
+Los roles Administrador, Coordinador y Productor pueden acceder si tienen Digitales. Las alternativas de montaje son automático, dedicatorias pausadas y paisaje. Crear un corte vuelve a tomar la selección de Orbit. Antes de aprobar revisa el MP4. Aprobar sin publicar deja un registro privado y bloquea cambios en ese corte. Un pedido con advertencia de privacidad no se puede subir mediante el módulo.
 
 ## Conectar YouTube
 
@@ -24,3 +24,15 @@ Los datos de la cola, archivos privados y claves residen fuera del repositorio e
 El motor prepara 15 perfiles caninos y 4 felinos en /cola/modelos. Las proporciones proceden de morfologia.py. Los nombres equivalentes comparten la misma base. Las fotos, los colores y las señales de contraste se calculan por pedido y quedan fuera del catálogo. El caché de Mesa se conserva en el mismo volumen. Cada película se vuelve a renderizar.
 
 Para usar un personaje se requiere una base compatible y dos archivos distintos con una sola mascota de la especie registrada, confianza suficiente y sin personas detectadas en esas referencias. Si faltan, se genera un paisaje y se restringe la revisión. El sistema no determina identidad ni aprende anatomía a partir de aprobaciones. Comparar siempre cara, orejas, color y marcas con las fotos. Si se corrige la raza en Orbit, solicitar otro corte antes de aprobar.
+
+## Equipo de producción de video
+
+En Digitales → Videos, abrir Equipo de producción en cada corte nuevo. Los cortes anteriores mantienen sus aprobaciones y no se procesan de nuevo hasta que se solicita otro montaje. Cada etapa registra en resultado.json el rol y la decisión, sin duplicar los textos ni las fotos de la familia.
+
+1. Identidad usa YOLOX sobre originales, comprueba la especie, estima el pelaje y consulta el catálogo según la raza registrada. Requiere revisión humana del parecido.
+2. Montaje consulta hasta 20 decisiones manuales aprobadas por especie desde esta versión. Con al menos cinco muestras y 80 % de lectura pausada, añade dos segundos a cada página de dedicatoria de futuros pedidos automáticos. Un ajuste manual tiene prioridad. Se excluyen los paisajes, las decisiones automáticas y las aprobaciones cuyo hash no corresponde al archivo. La memoria de preferencias se reconstruye a partir del historial privado. No hay reentrenamiento neuronal.
+3. Fotografía calcula el encuadre a partir de los límites detectados y usa YOLOX otra vez sobre el inicio de cada acercamiento. Si falla, muestra la fotografía completa. Una posible persona en el segundo análisis mantiene el pedido privado.
+4. Sonido calcula el nivel medio y limita el pico de la mezcla estéreo antes de comprimirla.
+5. Control de calidad verifica el archivo decodificado a dos muestras por segundo y comprueba el audio. Un error detiene el corte. Solo una persona puede aprobar el resultado.
+
+El motor funciona sin red. Las etapas no invocan modelos generativos remotos, no publican ni cambian permisos de difusión. Ejecutar desde estudio_video con el entorno del motor `python -m unittest test_equipo test_morfologia`. Probar la API desde la raíz con `node --test tests/cine-orbit.test.mjs tests/registro-estudio.test.mjs`.

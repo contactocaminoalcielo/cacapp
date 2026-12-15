@@ -20,7 +20,7 @@ def process(folder):
     p=json.loads((folder/'entrada.json').read_text('utf8'))
     def progress(value):
         if (folder/'retirado').exists():raise ValueError('Pedido retirado.')
-        write(folder,dict(state='generando',progress=value))
+        write(folder,dict(state='generando',progress=value,team=p.get('team',[])))
     progress(1)
     p.update(photos=[],warnings=[],phrases=[dict(after=i,text=t) for i,t in zip((2,5),p['texts'])])
     for i,digest in enumerate(p['hashes']):
@@ -35,7 +35,7 @@ def process(folder):
     progress(99)
     write(folder,dict(state='revisar',progress=100,digest=video,seconds=p['seconds'],
           renderSeconds=round(time.monotonic()-start),character=p['character'],model=p['direction'].get('model'),privateOnly=p['privateOnly'],
-          warnings=p['warnings'],quality=p['qualityReport'],style=p['styleChoice']))
+          team=p['team'],warnings=p['warnings'],quality=p['qualityReport'],style=p['styleChoice']))
 
 def check():
     from direccion import Film,encode
@@ -76,7 +76,7 @@ def main():
                     process(folder)
                 except Exception as exc:
                     print('Fallo de montaje',type(exc).__name__)
-                    write(folder,dict(state='error',error=str(exc)[:160] if isinstance(exc,ValueError)
+                    write(folder,dict(state='error',team=json.loads(result.read_text()).get('team',[]) if result.exists() else [],error=str(exc)[:160] if isinstance(exc,ValueError)
                           else 'Error técnico de render. Revisa los originales y el motor.'))
                 break
             else:time.sleep(5)

@@ -106,3 +106,26 @@ test('OAuth simulado rechaza estados ajenos y cifra el acceso persistente',async
   await g.disconnect()
   assert.equal(await g.info(),null)
 })
+
+test('Montaje aprende solo de elecciones manuales aprobadas con la misma huella y especie',async t=>{
+  const deps=await setup(t),q=queue(deps)
+  for(let i=0;i<9;i++){
+    const key=hash(String(i)),cut='test-'+i
+    await fs.mkdir(path.join(deps.root,cut))
+    await write(path.join(deps.privateDir,key+'.json'),{actor:i===5?null:'editor',cut,
+      species:i===6?'Perro':'Gato',choice:'lectura',approval:i===7?null:{at:i,hash:key}})
+    await write(path.join(deps.root,cut,'resultado.json'),{state:'revisar',digest:i===8?'otro':key,style:'lectura'})
+  }
+  await q.sync()
+  const {folder}=await q.load(id)
+  const input=await read(folder+'/entrada.json')
+  assert.equal(input.automatic,true)
+  assert.deepEqual(input.preference,{count:5,votes:5,style:'lectura'})
+  const team=[{role:'Montaje',decision:'Lectura'}]
+  await write(folder+'/resultado.json',{state:'revisar',team})
+  assert.deepEqual((await q.list()).jobs[0].team,team)
+  await q.create(row,'normal','editor')
+  const manual=await read((await q.load(id)).folder+'/entrada.json')
+  assert.equal(manual.automatic,false)
+  assert.equal(manual.preference,null)
+})

@@ -4,7 +4,7 @@ import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Button } from '@/components/ui/button'
 
 const base='/digitales/cine/'
-const styles={normal:'El vuelo · automático',lectura:'Lectura más pausada',paisaje:'Paisaje sin personaje'}
+const styles={normal:'El vuelo · ritmo habitual',lectura:'Lectura más pausada',paisaje:'Paisaje sin personaje'}
 const format=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
 
 function Corte({job,run,busy,account,enabled}){
@@ -40,6 +40,12 @@ function Corte({job,run,busy,account,enabled}){
         <progress className="mt-3 w-full accent-[#456138]" value={job.progress} max="100"/></>}
       </div>}
     {job.quality&&<p className="flex items-center gap-2 text-sm text-green-800"><CheckCircle2 size={16}/>{format(job.seconds)} · {job.quality.shots} planos · Imagen y sonido verificados</p>}
+    {job.team?.length>0&&<details className="rounded-lg border p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Equipo de producción · {job.team.length} de 5 etapas</summary>
+      <dl className="mt-3 space-y-2">{job.team.map(({role,decision})=><div key={role}>
+        <dt className="font-medium">{role}</dt><dd>{decision}</dd>
+      </div>)}</dl>
+    </details>}
     {job.model&&<p className="text-sm">Base 3D · {job.model}. Compara cara, orejas y pelaje con las fotos antes de aprobar.</p>}
     {job.warnings?.length>0&&<div className="bg-amber-50 text-amber-900 text-sm p-3 rounded-lg">{job.warnings.map((w,i)=><p key={i}>{w}</p>)}</div>}
     <details className="text-sm"><summary className="cursor-pointer font-semibold">Selección de la familia</summary>
