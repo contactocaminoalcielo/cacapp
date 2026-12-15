@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { capacidadTotalFrio, textoReporteCapacidad } from '../src/lib/capacidadFrio.js'
+import { capacidadTotalFrio, textoReporteCapacidad, ultimoReporteConCapacidad, diasDesde } from '../src/lib/capacidadFrio.js'
 
 const nev = (codigo, capacidad_kg, activa = true) => ({ codigo, capacidad_kg, activa })
 const reg = (nevera_codigo, peso_kg, pesoMascota = null) =>
@@ -61,13 +61,52 @@ test('sobrecupo se avisa y sin neveras no revienta', () => {
   const v = capacidadTotalFrio()
   assert.equal(v.sistema.pctOcupado, null)
   assert.equal(v.reporte.pctOcupado, null)
-  assert.match(textoReporteCapacidad(v), /Capacidad total: 0 kg/)
+  assert.match(textoReporteCapacidad(v), /Sin reporte del técnico con % de llenado/)
 })
 
-test('texto del reporte', () => {
+test('texto del reporte: manda el técnico, Orbit solo como referencia', () => {
   const t = textoReporteCapacidad(capacidadTotalFrio({
-    neveras: [nev('N1', 100)], activos: [reg('N1', 25)], reporte: rep(['N1', 40, 'REFRIGERANDO']),
+    neveras: [nev('N1', 100), nev('N2', 50)], activos: [reg('N1', 25)], reporte: rep(['N1', 40, 'REFRIGERANDO']),
   }), '14 dic')
-  assert.match(t, /Disponible: 75 kg \(75%\)/)
-  assert.match(t, /N1: 25 kg de 100 kg \(25%\) · 1 masc\. · técnico 40%/)
+  assert.match(t, /Según reporte del técnico \(2026-12-14\)/)
+  assert.match(t, /Disponible: 60% · ≈ 60 kg/)
+  assert.match(t, /N1: 40% lleno · ≈ 60 kg libres de 100 kg/)
+  assert.match(t, /N2: sin marcar/)
+  assert.match(t, /Sin marcar por el técnico \(no entran en la cuenta\): N2/)
+  assert.match(t, /Referencia Orbit: 1 mascota registrada/)
+  assert.doesNotMatch(t, /Ocupado: 25 kg/) // el conteo de mascotas ya no mide el espacio
+})
+
+test('las mascotas de Orbit no mueven el % del técnico', () => {
+  const base = { neveras: [nev('N1', 100)], reporte: rep(['N1', 80, 'REFRIGERANDO']) }
+  const sinMascotas = capacidadTotalFrio({ ...base, activos: [] })
+  const conMascotas = capacidadTotalFrio({ ...base, activos: [reg('N1', 10)] })
+  assert.equal(sinMascotas.reporte.pctDisponible, 20)
+  assert.equal(conMascotas.reporte.pctDisponible, 20)
+  assert.equal(conMascotas.filas[0].libreKgReportado, 20)
+})
+
+test('un 0 % del técnico es dato (nevera vacía), no "sin marcar"', () => {
+  const c = capacidadTotalFrio({
+    neveras: [nev('N1', 100), nev('N2', 100)],
+    reporte: rep(['N1', 0, 'REFRIGERANDO'], ['N2', 100, 'REFRIGERANDO']),
+  })
+  assert.equal(c.reporte.neveras, 2)
+  assert.equal(c.reporte.pctOcupado, 50)
+  assert.deepEqual(c.reporte.sinDato, [])
+})
+
+test('se usa el último reporte que trae %, aunque el de hoy sea solo checklist', () => {
+  const soloChecklist = { fecha: '2026-12-15', estado_nevera_reporte: [{ nevera_codigo: 'N1', capacidad_pct: null, funcionamiento: 'REFRIGERANDO' }] }
+  const conDato = rep(['N1', 60, 'REFRIGERANDO'])
+  assert.equal(ultimoReporteConCapacidad([soloChecklist, conDato]), conDato)
+  assert.equal(ultimoReporteConCapacidad([{ fecha: '2026-12-15' }]), null)
+  assert.equal(ultimoReporteConCapacidad(), null)
+})
+
+test('días desde el reporte, por calendario', () => {
+  assert.equal(diasDesde('2026-12-15', '2026-12-15'), 0)
+  assert.equal(diasDesde('2026-12-13', '2026-12-15'), 2)
+  assert.equal(diasDesde('2026-11-30', '2026-12-01'), 1)
+  assert.equal(diasDesde(null, '2026-12-15'), null)
 })

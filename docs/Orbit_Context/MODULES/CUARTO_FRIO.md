@@ -15,6 +15,18 @@ Controlar el estado y ocupación del cuarto frío (refrigeración) entre la reco
 - Estado de funcionamiento + capacidad por nevera.
 - Badge de alerta en TecnicoApp cuando no hay reporte del día.
 
+## Capacidad disponible: se mide con el REPORTE DEL TÉCNICO
+Regla de David (15-dic-2026). El panel «Capacidad total del cuarto frío» (`src/lib/capacidadFrio.js`)
+saca el % ocupado y disponible del **% de llenado que el técnico marca por nevera** en su reporte
+diario, prorrateado por `neveras.capacidad_kg` (una nevera de 200 kg pesa el doble que una de 100 kg).
+- Se usa el reporte **más reciente que traiga %** (si el último es solo checklist, se toma el anterior).
+  Si no es de hoy, el panel avisa «reporte de hace N días».
+- Neveras que el técnico no marcó: **no entran en la cuenta** y se listan como «sin marcar».
+- Neveras inactivas o reportadas SIN_FUNCIONAR / MANTENIMIENTO no aportan capacidad.
+- El conteo de mascotas de Orbit (`cuarto_frio` sin salida) queda **solo como referencia**: no es real,
+  porque una mascota que ya pasó a `EN_PROCESO` puede seguir físicamente en la nevera.
+- El técnico marca 20/40/60/80/100 %; no hay opción «0 % / vacía» (una nevera vacía hoy queda «sin marcar»).
+
 ## Acceso por rol
 - **ADMIN**: CRUD completo.
 - **COORDINADOR**: CRUD completo.

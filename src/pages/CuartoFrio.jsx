@@ -13,7 +13,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { petEmoji, fmt, waLink, hoyLocalISO } from '@/lib/utils'
 import { registrarIngresoCuartoFrio } from '@/lib/cuartoFrio'
 import { comparadorDeRangos } from '@/lib/precios'
-import { capacidadTotalFrio, textoReporteCapacidad } from '@/lib/capacidadFrio'
+import { capacidadTotalFrio, textoReporteCapacidad, ultimoReporteConCapacidad, diasDesde } from '@/lib/capacidadFrio'
 import {
   Snowflake, RefreshCw, Edit2, ClipboardList, Scale, Package,
   History, ChevronDown, ChevronUp, Plus, Trash2, Thermometer,
@@ -707,15 +707,18 @@ export default function CuartoFrio() {
   const reporteHoy = reportes.find(r => r.fecha === hoy)
 
   // Capacidad total juntando todas las neveras (ver src/lib/capacidadFrio.js).
-  // Se cruza con el reporte MÁS RECIENTE del técnico, sea o no de hoy.
-  const cap      = capacidadTotalFrio({ neveras: neverasCat, activos, reporte: reportes[0] || null })
+  // LA MEDICIÓN ES EL REPORTE DEL TÉCNICO: el más reciente que traiga % de
+  // llenado. El conteo de mascotas de Orbit queda solo como referencia, porque
+  // las que ya pasaron a proceso pueden seguir en la nevera y no se cuentan.
+  const cap      = capacidadTotalFrio({ neveras: neverasCat, activos, reporte: ultimoReporteConCapacidad(reportes) })
   const capS     = cap.sistema
   const capR     = cap.reporte
   const colorOcu = p => (p == null ? '#9CA3AF' : p >= 90 ? '#DC2626' : p >= 70 ? '#D97706' : '#16A34A')
   const fmtKg    = n => Number(n ?? 0).toLocaleString('es-CO', { maximumFractionDigits: 1 })
   const fmtPct   = n => (n == null ? '—' : `${Number(n).toLocaleString('es-CO', { maximumFractionDigits: 1 })}%`)
+  const diasRep  = diasDesde(capR.fecha, hoy)
   const fechaRep = capR.fecha
-    ? (capR.fecha === hoy ? 'hoy' : new Date(capR.fecha + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }))
+    ? (diasRep === 0 ? 'hoy' : new Date(capR.fecha + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }))
     : null
 
   async function copiarReporteCapacidad() {
@@ -788,57 +791,45 @@ export default function CuartoFrio() {
             </p>
           ) : (
             <div className="px-5 py-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Sistema */}
-                <div className="rounded-xl border border-gray-100 p-4">
-                  <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wide mb-1">Disponible · según mascotas en Orbit</div>
-                  <div className="flex items-end justify-between mb-1.5">
-                    <div>
-                      <span className="text-[28px] font-bold leading-none" style={{ color: colorOcu(capS.pctOcupado) }}>{fmtPct(capS.pctDisponible)}</span>
-                      <span className="text-[13px] text-gray-400 ml-1.5">{fmtKg(capS.disponibleKg)} kg libres</span>
-                    </div>
-                    <span className="text-[12px] font-bold" style={{ color: colorOcu(capS.pctOcupado) }}>{fmtPct(capS.pctOcupado)} ocupado</span>
-                  </div>
-                  <div className="h-3 rounded-full bg-gray-100 overflow-hidden">
-                    <div className="h-full rounded-full transition-all duration-500"
-                      style={{ width: `${Math.min(100, capS.pctOcupado || 0)}%`, background: colorOcu(capS.pctOcupado) }} />
-                  </div>
-                  <div className="text-[11px] text-gray-500 mt-2">
-                    {fmtKg(capS.ocupadoKg)} kg de {fmtKg(capS.capacidadKg)} kg · {capS.mascotas} mascota{capS.mascotas !== 1 ? 's' : ''}
-                  </div>
-                  {capS.sobrecupo && (
-                    <div className="text-[11px] font-semibold text-red-700 mt-1">
-                      ⚠️ Hay más kilos que capacidad configurada. Revisa los kg de cada nevera en «Gestión de neveras».
-                    </div>
-                  )}
-                </div>
-
-                {/* Reporte del técnico, prorrateado */}
-                <div className="rounded-xl border border-gray-100 p-4">
-                  <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wide mb-1">
+              {/* Medición: reporte diario del técnico, prorrateado por kg */}
+              <div className="rounded-xl border border-gray-100 p-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
+                  <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wide">
                     Disponible · según reporte del técnico{fechaRep ? ` (${fechaRep})` : ''}
                   </div>
-                  {capR.pctOcupado == null ? (
-                    <p className="text-[12px] text-gray-400 mt-2">El último reporte no trae % de llenado por nevera.</p>
-                  ) : (
-                    <>
-                      <div className="flex items-end justify-between mb-1.5">
-                        <div>
-                          <span className="text-[28px] font-bold leading-none" style={{ color: colorOcu(capR.pctOcupado) }}>{fmtPct(capR.pctDisponible)}</span>
-                          <span className="text-[13px] text-gray-400 ml-1.5">≈ {fmtKg(capR.disponibleKg)} kg libres</span>
-                        </div>
-                        <span className="text-[12px] font-bold" style={{ color: colorOcu(capR.pctOcupado) }}>{fmtPct(capR.pctOcupado)} ocupado</span>
-                      </div>
-                      <div className="h-3 rounded-full bg-gray-100 overflow-hidden">
-                        <div className="h-full rounded-full transition-all duration-500"
-                          style={{ width: `${Math.min(100, capR.pctOcupado)}%`, background: colorOcu(capR.pctOcupado) }} />
-                      </div>
-                      <div className="text-[11px] text-gray-500 mt-2">
-                        Prorrateado por los kg de cada nevera · {capR.neveras} de {cap.neverasEnServicio} nevera{cap.neverasEnServicio !== 1 ? 's' : ''} con dato
-                      </div>
-                    </>
+                  {diasRep > 0 && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">
+                      ⚠️ Reporte de hace {diasRep} día{diasRep !== 1 ? 's' : ''} · falta el de hoy
+                    </span>
                   )}
                 </div>
+                {capR.pctOcupado == null ? (
+                  <p className="text-[12px] text-gray-500 mt-2">
+                    Todavía no hay un reporte del técnico con el % de llenado de las neveras. Se mide con lo que el técnico marca a diario en su app (Cuarto frío → Estado del cuarto frío).
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex items-end justify-between mb-1.5">
+                      <div>
+                        <span className="text-[28px] font-bold leading-none" style={{ color: colorOcu(capR.pctOcupado) }}>{fmtPct(capR.pctDisponible)}</span>
+                        <span className="text-[13px] text-gray-400 ml-1.5">≈ {fmtKg(capR.disponibleKg)} kg libres</span>
+                      </div>
+                      <span className="text-[12px] font-bold" style={{ color: colorOcu(capR.pctOcupado) }}>{fmtPct(capR.pctOcupado)} ocupado</span>
+                    </div>
+                    <div className="h-3 rounded-full bg-gray-100 overflow-hidden">
+                      <div className="h-full rounded-full transition-all duration-500"
+                        style={{ width: `${Math.min(100, capR.pctOcupado)}%`, background: colorOcu(capR.pctOcupado) }} />
+                    </div>
+                    <div className="text-[11px] text-gray-500 mt-2">
+                      ≈ {fmtKg(capR.ocupadoKg)} kg de {fmtKg(capR.capacidadKg)} kg · prorrateado por los kg de cada nevera · {capR.neveras} de {cap.neverasEnServicio} nevera{cap.neverasEnServicio !== 1 ? 's' : ''} con dato
+                    </div>
+                    {capR.sinDato.length > 0 && (
+                      <div className="text-[11px] font-semibold text-amber-700 mt-1">
+                        Sin marcar por el técnico: {capR.sinDato.join(', ')} — no entran en la cuenta.
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
               {/* Desglose por nevera */}
@@ -846,45 +837,52 @@ export default function CuartoFrio() {
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-gray-100">
-                      {['Nevera', 'Mascotas', 'Ocupado', 'Capacidad', 'Libre', '% ocupado', 'Técnico'].map(h => (
+                      {['Nevera', 'Capacidad', 'Lleno (técnico)', 'Libre ≈', 'Estado', 'Mascotas en Orbit'].map(h => (
                         <th key={h} className="text-left px-2 py-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider whitespace-nowrap">{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody className="text-[12px] text-gray-700">
-                    {cap.filas.map(f => (
-                      <tr key={f.codigo} className="border-b border-gray-50" style={f.fuera ? { opacity: 0.6 } : undefined}>
-                        <td className="px-2 py-2 font-mono font-bold text-gray-900">{f.codigo}</td>
-                        <td className="px-2 py-2">{f.mascotas}</td>
-                        <td className="px-2 py-2">{fmtKg(f.ocupadoKg)} kg</td>
-                        <td className="px-2 py-2">{fmtKg(f.capacidadKg)} kg</td>
-                        <td className="px-2 py-2">{f.fuera ? '—' : `${fmtKg(f.disponibleKg)} kg`}</td>
-                        <td className="px-2 py-2 font-semibold" style={{ color: f.fuera ? '#991B1B' : colorOcu(f.pctOcupado) }}>
-                          {f.fuera ? (FUNC_COLOR[f.funcionamiento]?.label || 'Fuera de servicio') : fmtPct(f.pctOcupado)}
-                        </td>
-                        <td className="px-2 py-2 text-gray-500">{fmtPct(f.pctReportado)}</td>
-                      </tr>
-                    ))}
+                    {cap.filas.map(f => {
+                      const fc = FUNC_COLOR[f.funcionamiento]
+                      return (
+                        <tr key={f.codigo} className="border-b border-gray-50" style={f.fuera ? { opacity: 0.6 } : undefined}>
+                          <td className="px-2 py-2 font-mono font-bold text-gray-900">{f.codigo}</td>
+                          <td className="px-2 py-2">{fmtKg(f.capacidadKg)} kg</td>
+                          <td className="px-2 py-2 font-semibold" style={{ color: f.fuera ? '#991B1B' : colorOcu(f.pctReportado) }}>
+                            {f.fuera ? 'Fuera de servicio' : f.pctReportado == null ? 'Sin marcar' : fmtPct(f.pctReportado)}
+                          </td>
+                          <td className="px-2 py-2">{f.libreKgReportado == null ? '—' : `${fmtKg(f.libreKgReportado)} kg`}</td>
+                          <td className="px-2 py-2">
+                            {fc
+                              ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full" style={{ background: fc.bg, color: fc.text }}>{fc.label}</span>
+                              : <span className="text-gray-400">—</span>}
+                          </td>
+                          <td className="px-2 py-2 text-gray-500">{f.mascotas}</td>
+                        </tr>
+                      )
+                    })}
                     {cap.sinAsignar.mascotas > 0 && (
                       <tr className="border-b border-gray-50 text-amber-700">
                         <td className="px-2 py-2 font-semibold">Sin nevera</td>
+                        <td className="px-2 py-2" colSpan={4}>Registradas en Orbit sin nevera asignada</td>
                         <td className="px-2 py-2">{cap.sinAsignar.mascotas}</td>
-                        <td className="px-2 py-2">{fmtKg(cap.sinAsignar.ocupadoKg)} kg</td>
-                        <td className="px-2 py-2" colSpan={4}>Cuentan en el total ocupado</td>
                       </tr>
                     )}
                     <tr className="font-bold text-gray-900">
                       <td className="px-2 py-2">Total</td>
-                      <td className="px-2 py-2">{capS.mascotas}</td>
-                      <td className="px-2 py-2">{fmtKg(capS.ocupadoKg)} kg</td>
                       <td className="px-2 py-2">{fmtKg(capS.capacidadKg)} kg</td>
-                      <td className="px-2 py-2">{fmtKg(capS.disponibleKg)} kg</td>
-                      <td className="px-2 py-2" style={{ color: colorOcu(capS.pctOcupado) }}>{fmtPct(capS.pctOcupado)}</td>
-                      <td className="px-2 py-2 text-gray-500">{fmtPct(capR.pctOcupado)}</td>
+                      <td className="px-2 py-2" style={{ color: colorOcu(capR.pctOcupado) }}>{fmtPct(capR.pctOcupado)}</td>
+                      <td className="px-2 py-2">{capR.disponibleKg == null ? '—' : `${fmtKg(capR.disponibleKg)} kg`}</td>
+                      <td className="px-2 py-2" />
+                      <td className="px-2 py-2 text-gray-500">{capS.mascotas}</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
+              <p className="text-[11px] text-gray-400 mt-2">
+                «Mascotas en Orbit» es solo referencia: cuenta las registradas en cuarto frío, no las que ya pasaron a proceso y pueden seguir en la nevera. El espacio disponible sale del reporte del técnico.
+              </p>
             </div>
           )}
         </div>
