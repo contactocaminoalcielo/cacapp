@@ -54,6 +54,11 @@ def inspect(path,expected):
         if not human and score>=.60:
             patch=rgb[max(0,int(y+b*.23)):min(h,int(y+b*.72)),max(0,int(x+a*.25)):min(w,int(x+a*.75))]
             if patch.size>300:
+                gray=patch.astype(float).mean(axis=2)
+                lower=gray[len(gray)*2//3:]
+                center=gray[:len(gray)//2,gray.shape[1]//4:3*gray.shape[1]//4]
+                result['bib']=float((lower>max(176,np.median(gray)+46)).mean())
+                result['mask']=float((center<np.median(gray)*.58).mean())
                 result['rgb']=np.median(patch.reshape(-1,3),axis=0).astype(int).tolist()
     return result
 

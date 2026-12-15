@@ -7,6 +7,8 @@ from vision_local import detector
 import tempfile
 
 ROOT=Path('/cola')
+os.environ.setdefault('CAMINO_MODELOS',str(ROOT/'modelos'))
+os.environ.setdefault('MESA_SHADER_CACHE_DIR',str(ROOT/'modelos'/'gl'))
 
 def write(folder,data):
     tmp=folder/'resultado.tmp'
@@ -32,7 +34,7 @@ def process(folder):
     video=render(folder,p,progress)
     progress(99)
     write(folder,dict(state='revisar',progress=100,digest=video,seconds=p['seconds'],
-          renderSeconds=round(time.monotonic()-start),character=p['character'],privateOnly=p['privateOnly'],
+          renderSeconds=round(time.monotonic()-start),character=p['character'],model=p['direction'].get('model'),privateOnly=p['privateOnly'],
           warnings=p['warnings'],quality=p['qualityReport'],style=p['styleChoice']))
 
 def check():
@@ -58,6 +60,9 @@ def check():
 def main():
     with (ROOT/'motor.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        from morfologia import base,DOGS,CATS
+        for role,catalog in [('canino',DOGS),('felino',CATS)]:
+            for label in catalog:base(role,label)
         detector()
         while True:
             (ROOT/'activo').touch()

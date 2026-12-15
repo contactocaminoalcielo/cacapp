@@ -24,6 +24,8 @@ async function setup(t){
 }
 test('Valida las cinco fotos y separa la especie de la huella de registro',()=>{
   validate(row)
+  assert.equal(idFor({...row,raza:'Bulldog francés'}),id)
+  assert.equal(revision({...row,raza:'Bulldog francés'}),revision(row))
   for(const change of [{urls:row.urls.slice(1)},{urls:row.urls.map(u=>u.replace(item,service))},
     {copies:2},{words:{}}])assert.throws(()=>validate({...row,...change}))
   const dog={...row,especie:'Perro'}
@@ -48,7 +50,7 @@ test('Un corte nuevo conserva la restricción de privacidad y requiere otra revi
   await q.sync()
   const first=await q.load(id)
   await write(first.folder+'/resultado.json',{state:'revisar',privateOnly:true})
-  await q.create(row,'album','actor')
+  await q.create(row,'lectura','actor')
   const next=await q.load(id)
   assert.equal(next.job.previous,first.job.cut)
   assert.equal(next.job.approval,undefined)

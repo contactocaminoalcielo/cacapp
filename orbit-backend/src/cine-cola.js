@@ -8,7 +8,7 @@ SELECT row_to_json(sel) AS pedido FROM (
   SELECT s.id AS service, sr.id AS item, m.nombre AS name, r.campos_texto AS fields,
          sr.imagenes_cliente_urls AS urls, sr.datos_cliente AS words, r.max_fotos AS expected,
          count(*) over(partition by s.id) AS copies, s.fecha_imagenes_recibidas AS received,
-         esp.nombre AS especie
+         esp.nombre AS especie, m.raza AS raza
     FROM public.config_operativa c
     JOIN public.recordatorios r ON r.id::text=c.valor->>'VIDEO'
     JOIN public.servicio_recordatorios sr ON sr.recordatorio_id=r.id
@@ -25,10 +25,11 @@ SELECT row_to_json(sel) AS pedido FROM (
    ORDER BY received,item
 ) sel`
 export const hash = data => createHash('sha256').update(data).digest('hex')
-export const idFor = p => huellaSeleccion(p)
-export const revision = ({especie,...selection}) => huellaSeleccion(selection)
+// Mantener los cortes existentes al incorporar metadatos de raza.
+export const idFor = ({raza,...p}) => huellaSeleccion(p)
+export const revision = ({especie,raza,...selection}) => huellaSeleccion(selection)
 export const fail = (message, status=409) => {throw Object.assign(new Error(message),{safe:true,status})}
-export const styles=['normal','lectura','album','paisaje']
+export const styles=['normal','lectura','paisaje']
 export function validate(p){
   if(p.copies!==1 || !p.name?.trim() || p.name.length>100 || p.expected!==5 ||
      !Array.isArray(p.urls) || p.urls.length!==5) fail('Verifica el nombre y las cinco fotos del pedido.')
@@ -108,7 +109,7 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
           await fs.writeFile(path.join(dir,i+'.img'),raw,{mode:0o600,flag:'wx'})
         }
         await active(id)
-        const input={name:p.name,species:p.especie,choice,qualities:p.words.Cualidad,texts:p.words['Frase o leyenda'],hashes,
+        const input={name:p.name,species:p.especie,breed:p.raza,choice,qualities:p.words.Cualidad,texts:p.words['Frase o leyenda'],hashes,
           privateOnly:!!result?.privateOnly}
         const next={cut,hashes,created:Date.now(),choice,actor,previous:job?.cut||null}
         await write(path.join(dir,'entrada.tmp'),input)
@@ -154,7 +155,7 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
       const state=job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
       return {id,name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
         choice:job?.choice,progress:result?.progress||0,seconds:result?.seconds,
-        quality:result?.quality,digest:result?.digest,privateOnly:result?.privateOnly,
+        model:result?.model,quality:result?.quality,digest:result?.digest,privateOnly:result?.privateOnly,
         warnings:result?.warnings||[],error:result?.error||issues.get(id),
         qualities:p.words?.Cualidad,texts:p.words?.['Frase o leyenda'],channel:job?.upload?.channel}
     }))

@@ -6,8 +6,9 @@ from PIL import Image,ImageDraw,ImageEnhance
 from pelicula import cv,np,sound
 from campanita import Prado
 from motor import centered,wrap,width,photo,sha,run,ASSETS
-from opciones import Decorado,INK,BROWN,bgr,mark,layer,over,blend,V,X,Y
-from vuelo import ease,flight,FPS
+from opciones import bgr,layer,over,blend,V,X,Y
+from vuelo import ease,flight,FPS,glow
+from morfologia import adapt
 from vision_local import profile
 from control_cine import audit
 
@@ -29,19 +30,18 @@ def plan(p):
     out=[]
     def add(style,copy,seconds,**extra):
         out.append(dict(style=style,copy=copy,seconds=seconds,**extra))
-    add('title',p['name'],8)
+    add('title',p['name'],10)
     for i,q in enumerate(p['qualities']):
-        photo_info=p['direction']['evidence'][i]
-        album=(p.get('styleChoice')=='album' or photo_info['people'] or
-               not photo_info['match'] or photo_info['portrait'] or i%2==1)
-        add('photo',q,max(6,math.ceil(len(q)/13)+1),image=i,mount='album' if album else 'luz')
+        add('photo',q,max(7,math.ceil(len(q)/13)+2),image=i,mount='cine')
         for j,f in enumerate(p['phrases']):
             if f['after']!=i+1:continue
             for n,page in enumerate(pages(f['text'])):
                 if page.strip():
                     extra=2 if p.get('styleChoice')=='lectura' else 0
                     add('quote',page,max(6,math.ceil(len(page)/13)+1)+extra,phrase=j,page=n)
-    add('end',p['name'],7+(-(sum(s['seconds'] for s in out)+7))%3)
+    duration=sum(s['seconds'] for s in out)
+    closing=max(10,60-duration)
+    add('end',p['name'],closing+(-(duration+closing))%3)
     return out
 
 def verify(p):
@@ -54,6 +54,7 @@ def verify(p):
         transcript=''.join(s['copy'] for s in p['scenes'] if s.get('phrase')==j)
         if not transcript or norm(transcript)!=norm(f['text']):
             raise ValueError('Dedicatoria incompleta.')
+    if p['seconds']<60:raise ValueError('Duración mínima de un minuto.')
     if p['seconds']>240:raise ValueError('Revisar duración del pedido.')
 
 def prepare(folder,p):
@@ -62,6 +63,7 @@ def prepare(folder,p):
     profile(folder,p)
     p['privateOnly']=restricted or p['privateOnly']
     criterio.apply(p,p.get('choice') or p.get('preference',{}).get('style','normal'))
+    adapt(p)
     scenes=plan(p)
     p.update(edition='prado',scenes=scenes,seconds=sum(s['seconds'] for s in scenes))
     verify(p)
@@ -86,86 +88,86 @@ def clean_borders(original):
             return original.crop((0,top,original.width,original.height-bottom))
     return original
 
-class Film(Decorado):
+class Film:
     def __init__(self,p):
-        self.rng=np.random.default_rng(73)
-        self.sky=self.daybreak()
-        self.base=self.table()
-        self.leaves=self.shade()
         self.cat=p['character']=='felino'
         self.landscape=p['character']=='paisaje'
-        # El servidor usa Mesa sin GPU. Componer texto y fotografías siempre a 1280 × 720.
-        w,h=(768,432) if os.environ.get('CAMINO_EGL')=='1' else V
-        self.camera=Prado(w,h,felino=self.cat,coat=p['direction']['coat'],landscape=self.landscape)
-        self.y,self.x=np.mgrid[0:1:180j,0:1:320j]
+        self.french=p['direction'].get('french',False)
+        w,h=(816,360) if os.environ.get('CAMINO_EGL')=='1' else (1280,564)
+        self.camera=Prado(w,h,felino=self.cat,coat=p['direction']['coat'],
+                          landscape=self.landscape,french=self.french,
+                          shape=p['direction'].get('shape'),bib=p['direction'].get('bib',0.),
+                          mask=p['direction'].get('mask',0.))
 
     def shot(self,folder,p,s,start):
         mode=s['style']
         duration=s['seconds']
-        copy=s['copy']
-        title=mode in ('title','end')
         paper=Image.new('RGBA',V)
         d=ImageDraw.Draw(paper)
+        title=mode=='title'
+        end=mode=='end'
+        if end:
+            logo=Image.open(ASSETS/'img/logo.png').convert('RGBA')
+            logo=logo.crop(logo.getbbox())
+            logo.thumbnail((345,191),Image.Resampling.LANCZOS)
+            paper.paste((255,242,210),(640-logo.width//2,360-logo.height//2,640-logo.width//2+logo.width,360-logo.height//2+logo.height),logo.getchannel('A'))
+        elif title:
+            fit(d,s['copy'],640,657,1050,58,1,(255,239,199))
+        else:
+            fit(d," ".join(s['copy'].split()),640,661,1140,34 if mode=='quote' else 38,2,(255,241,214))
+        text=layer(paper)
         if mode=='photo':
             i=s['image']
             original=clean_borders(photo(folder/f'{i}.img'))
             original=ImageEnhance.Brightness(original).enhance(min(p['photos'][i]['gain'],1.14))
-            original.thumbnail((1500,1500),Image.Resampling.LANCZOS)
-            self.ref=bgr(original)
-            if s['mount']=='album':
-                def caption(draw):
-                    fit(draw,p['name'],378,136,545,36,2,BROWN)
-                    mark(draw,378,223,80,BROWN)
-                    fit(draw,copy,378,403,550,64,4,INK)
-                    mark(draw,378,605,46,BROWN)
-                    fit(draw,'Camino al Cielo',378,681,525,24,1,BROWN)
-                self.pages=self.book(caption)
-                return lambda t:self.album(t if i==0 else t+4, t/duration if i%2==0 else 1-t/duration)
-            # La toma comienza en detalle y abre hasta mostrar la foto completa.
-            h,w=self.ref.shape[:2]
-            scale=min(704/w,Y/h)
-            back=cv.GaussianBlur(cv.resize(self.ref,(96,96)),(25,25),9)
-            surround=cv.resize(back,V)
-        if mode=='end':
-            logo=Image.open(ASSETS/'img/logo.png').convert('RGBA')
-            logo=logo.crop(logo.getbbox())
-            logo.thumbnail((234,104),Image.Resampling.LANCZOS)
-            paper.paste(BROWN,(303-logo.width//2,490,303-logo.width//2+logo.width,490+logo.height),logo.getchannel('A'))
-        if mode!='quote':
-            mark(d,303,213,70,BROWN)
-            if mode=='title':fit(d,'En memoria de',303,155,480,30,1,BROWN)
-            if mode=='photo':fit(d,p['name'],303,138,480,30,2,BROWN)
-        else:mark(d,303,152,73,BROWN)
-        fit(d,copy,303,351 if title else 369,496,76 if title else (54 if mode=='photo' else 39),
-            2 if title else (4 if mode=='photo' else 5),INK)
-        text=layer(paper)
+            original.thumbnail((1750,1750),Image.Resampling.LANCZOS)
+            ref=bgr(original)
+            h,w=ref.shape[:2]
+            # Un único encuadre óptico. La imagen abre hasta revelar el original completo.
+            scale=min(1280/w,564/h)
+            backdrop=cv.GaussianBlur(cv.resize(ref,(100,75)),(25,25),6)
+            backdrop=cv.convertScaleAbs(backdrop,alpha=.62)
+            yy,xx=np.mgrid[0:564,0:1280].astype('f')
         def frame(elapsed):
+            t=start+elapsed
             u=elapsed/duration
             r=ease(u)
-            t=start+elapsed
             if mode=='photo':
-                scale_now=scale*(1+.18*(1-ease(min(u*1.6,1))))
-                m=np.float32([[scale_now,0,928-w*scale_now/2],[0,scale_now,(Y-h*scale_now)/2]])
-                img=cv.warpAffine(self.ref,m,V,dst=surround.copy(),borderMode=cv.BORDER_TRANSPARENT)
+                move=ease(min(1,u*1.39))
+                z=scale*(1+.74*(1-move))
+                x0=640+(-1)**i*54*(1-move)
+                y0=282+60*(1-move)
+                mat=np.float32([[z,0,x0-z*w/2],[0,z,y0-z*h/2]])
+                img=cv.warpAffine(ref,mat,(1280,564),borderMode=cv.BORDER_REPLICATE)
+                haze=cv.resize(backdrop,(1460,685))[50:614,int(165*r):int(165*r)+1280]
+                feather=np.clip((z*w/2-abs(xx-x0))/(min(104,z*w*.16)),0,1)
+                img=blend(haze,img,np.uint8(feather*255))
+                glow(img,1160-900*u,50,500,.23+.63*(1-r)**5)
             else:
-                walking=mode=='end' or (mode=='quote' and s['page']%2==1)
-                if walking:
-                    angle=2.52+.52*r if mode=='end' else 1.29-.69*r
-                    img=self.camera.frame(t,angle=angle,distance=5.3+(2.15 if mode=='end' else -.5)*r,
-                          height=.69+.45*r,aim=.95,offset=.31,run=1.,travel=t*(1.21 if self.cat else 3.64))
-                elif mode=='quote' and s['phrase']==0:
-                    img=self.camera.frame(t,angle=.59-.62*r,distance=3.92-.53*r,height=.62-.18*r,
-                            nap=1.,aim=.48,offset=.305,look=-.11,flare=.25)
+                speed=1.21 if self.cat else 3.64
+                if end:
+                    img=self.camera.frame(t,angle=2.64+.556*r,height=.52+1.75*r,aim=1.02,
+                        distance=4.59+13.35*u,offset=0.,run=1.,travel=speed*t,flare=.54)
+                elif title:
+                    img=self.camera.frame(t,angle=-.63+.95*r,distance=3.48+1.27*r,
+                        aim=1.26-.36*r,height=1.22-.58*r,look=-.22+.28*r,tilt=.116*sin(t*1.22),
+                        focus=1.9*(1-ease(t/1.65)),flare=.32)
+                elif (s['phrase']+s['page'])%2==0:
+                    img=self.camera.frame(t,angle=.66-.8*r,distance=3.99-.51*r,height=.58-.27*r,
+                            nap=1.,aim=.56,look=-.11,flare=.25)
                 else:
-                    img=self.camera.frame(t,angle=-.49+.83*r,distance=3.99-.48*r,height=.97+.38*r,
-                            aim=1.08,offset=.305,look=-.25+.11*sin(t),tilt=.115*sin(1.53*t),flare=.32)
-                if img.shape[:2]!=(Y,X):img=cv.resize(img,V,interpolation=cv.INTER_CUBIC)
-                if mode=='title' or self.landscape or mode=='end':
-                    flight(img,t,595+533*u,197+65*sin(t*1.9)-95*u,74-42*r,1.19+.44*cos(t*1.9),14)
-            edge=.447+.009*np.sin(self.y*4.54+u*3.26)+.007*np.cos(self.y*10.+t*.52)
-            m=np.clip((self.x-edge+.04)/.095,0,1)
-            img=blend(self.sky,img,cv.resize(np.uint8(255*m*m*(3.-2.*m)),V))
-            return over(img,text,ease((elapsed-.3)/.71)*ease((duration-elapsed)/.6))
+                    img=self.camera.frame(t,angle=1.42-1.04*r,distance=5.48-.42*r,
+                        height=.56+.53*r,aim=.88,run=1.,travel=t*speed)
+                if img.shape[:2]!=(564,1280):img=cv.resize(img,(1280,564),interpolation=cv.INTER_CUBIC)
+                if end:
+                    flight(img,t,1280*(.36+.33*u),564*(.47-.39*u+.071*sin(3*t)),max(9,47-37*u),.61,14)
+                    img=cv.convertScaleAbs(img,alpha=1-.72*ease((u-.45)/.42))
+                elif title or self.landscape:
+                    flight(img,t,90+1080*u,171+75*sin(t*1.93)-67*r,94-53*r,1.24+.43*cos(t*1.93),14)
+            full=cv.copyMakeBorder(img,78,78,0,0,cv.BORDER_CONSTANT,value=(8,12,13))
+            alpha=ease((elapsed-(2.3 if title else .4))/.85)*ease((duration-elapsed)/.8)
+            if end:alpha=ease((u-.54)/.17)*ease((1-u)/.08)
+            return over(full,text,alpha)
         return frame
 
 def render(folder,p,progress):

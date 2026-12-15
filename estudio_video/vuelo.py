@@ -28,6 +28,7 @@ def plates():
 
 
 def glow(frame,x,y,size,power,aspect=1):
+    H,W=frame.shape[:2]
     x,y,r=int(x),int(y),int(size)
     x1,x2=max(0,x-r),min(W,x+r+1)
     y1,y2=max(0,y-int(r*aspect)),min(H,y+int(r*aspect)+1)
@@ -57,6 +58,7 @@ def pollen(img,t,power=1):
 
 def flight(img,t,x,y,r,heading,omega):
     """Las alas giran en ejes independientes junto al tórax, con proyección perspectiva."""
+    H,W=img.shape[:2]
     _,texture=plates()
     span=round(r*1.6)
     panel=np.zeros((span*2,span*2,4),'uint8')

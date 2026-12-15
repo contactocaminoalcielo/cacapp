@@ -4,7 +4,6 @@ from collections import Counter
 OPTIONS={
     'normal':'Montaje habitual',
     'lectura':'Dar más tiempo a las dedicatorias',
-    'album':'Montar todas las fotos en el álbum',
     'paisaje':'Usar paisaje sin personaje'
 }
 

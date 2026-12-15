@@ -3,6 +3,13 @@
 uniform vec2 size;
 uniform vec3 cam;
 uniform vec3 coat;
+uniform vec4 shape;
+uniform float bib,faceMask;
+vec3 morph(vec3 q){
+ q.x/=shape.x;
+ q.z=.21+min(0.,q.z-.21)+max(0.,q.z-.21)/shape.y;
+ return q;
+}
 uniform mat3 axes,head;
 uniform float lens,clockT,travel,run,nap,bob,ear,blink,focusDist,side;
 uniform vec3 legs[16];
@@ -20,7 +27,8 @@ vec3 hp(){return vec3(0.,1.245+bob-.76*nap,.59+.33*nap);}
 vec3 body(vec3 p){return p-vec3(0.,.79+bob-.45*nap,0.);}
 vec2 take(vec2 a,float b,float k){return a.x<=b?a:vec2(b,k);}
 vec2 animal(vec3 p){
- vec3 q=head*(p-hp()),a=q;a.x=abs(a.x);
+ p.y+=(1.-shape.z)*.63*(1.-nap)*smoothstep(.0,.53,p.y);
+ vec3 q=morph(head*(p-hp())),a=q;a.x=abs(a.x);
  vec3 b=body(p);
  float d=ell(b,vec3(.329,.346,.91));
  d=soft(d,ell(b-vec3(0.,.018,.365),vec3(.35,.407,.455)),.13);
@@ -34,7 +42,7 @@ vec2 animal(vec3 p){
  vec2 hit=vec2(d,1.);
  if(a.y>-.48&&a.z>-.48){
    // Dos pabellones auriculares triangulares, redondeados en la punta.
-   vec3 e=a-vec3(.287,.219,.012);
+   vec3 e=a-vec3(.287,.219,.012);e.y/=shape.w;
    e.xy=rot(.381+.089*sin(clockT*3.8+sign(q.x))+.072*ear)*e.xy;
    e.yz=rot(-.1+.041*sin(clockT*3.))*e.yz;
    float top=clamp((e.y+.09)/.481,0.,1.);
@@ -80,7 +88,8 @@ float hash(vec2 x){vec3 p=fract(vec3(x.xyx)*.1031);p+=dot(p,p.yzx+33.33);return 
 vec3 shade(vec3 p,vec3 rd,float typ){
  vec2 k=vec2(.0026,-.0026);
  vec3 n=normalize(k.xyy*animal(p+k.xyy).x+k.yyx*animal(p+k.yyx).x+k.yxy*animal(p+k.yxy).x+k.xxx*animal(p+k.xxx).x);
- vec3 q=head*(p-hp()),a=q;a.x=abs(a.x);
+ p.y+=(1.-shape.z)*.63*(1.-nap)*smoothstep(.0,.53,p.y);
+ vec3 q=morph(head*(p-hp())),a=q;a.x=abs(a.x);
  vec3 b=body(p);
  vec3 sun=normalize(vec3(-.8,.73,-.72));
  float rim=pow(max(.0,1.+dot(rd,n)),2.1);
@@ -117,10 +126,14 @@ vec3 shade(vec3 p,vec3 rd,float typ){
    if(length(vec2(a.x-.116,a.y+.138))<.051 && tick>.937)fur*=.59;
  }
  if(typ==2.){
-    vec3 t=a-vec3(.287,.219,.012);
+    vec3 t=a-vec3(.287,.219,.012);t.y/=shape.w;
     t.xy=rot(.381+.089*sin(clockT*3.8+sign(q.x))+.072*ear)*t.xy;
     float inner=1.-smoothstep(.106,.132,abs(t.x)+.356*t.y);
     fur=mix(fur,vec3(.831,.394,.317),inner*smoothstep(-.055,.025,t.y)*smoothstep(-.04,.053,t.z+.032));
+ }
+ if(typ==1.){
+   fur=mix(fur,vec3(.97,.92,.81),bib*smoothstep(.44,.70,b.z)*(1.-smoothstep(.12,.23,abs(b.x)))*(1.-smoothstep(-.11,.14,b.y)));
+   fur=mix(fur,vec3(.091,.066,.059),faceMask*smoothstep(.26,.40,a.z)*(1.-smoothstep(.03,.16,a.y)));
  }
  if(typ==3.){
    vec3 eye=a-vec3(.203,.022,.344);eye.xz=rot(.344)*eye.xz;

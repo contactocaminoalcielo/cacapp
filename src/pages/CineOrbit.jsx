@@ -4,12 +4,12 @@ import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Button } from '@/components/ui/button'
 
 const base='/digitales/cine/'
-const styles={normal:'El vuelo · automático',lectura:'Lectura más pausada',album:'Todas las fotos en el álbum',paisaje:'Paisaje sin personaje'}
+const styles={normal:'El vuelo · automático',lectura:'Lectura más pausada',paisaje:'Paisaje sin personaje'}
 const format=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
 
 function Corte({job,run,busy,account,enabled}){
   const [src,setSrc]=useState(''),[error,setError]=useState('')
-  const [checked,setChecked]=useState(false),[choice,setChoice]=useState(job.choice||'normal')
+  const [checked,setChecked]=useState(false),[choice,setChoice]=useState(styles[job.choice]?job.choice:'normal')
   const [consent,setConsent]=useState(false),[onlyPet,setOnlyPet]=useState(false)
   const [kids,setKids]=useState(''),[evidence,setEvidence]=useState('')
   const ready=!!job.digest
@@ -40,6 +40,7 @@ function Corte({job,run,busy,account,enabled}){
         <progress className="mt-3 w-full accent-[#456138]" value={job.progress} max="100"/></>}
       </div>}
     {job.quality&&<p className="flex items-center gap-2 text-sm text-green-800"><CheckCircle2 size={16}/>{format(job.seconds)} · {job.quality.shots} planos · Imagen y sonido verificados</p>}
+    {job.model&&<p className="text-sm">Base 3D · {job.model}. Compara cara, orejas y pelaje con las fotos antes de aprobar.</p>}
     {job.warnings?.length>0&&<div className="bg-amber-50 text-amber-900 text-sm p-3 rounded-lg">{job.warnings.map((w,i)=><p key={i}>{w}</p>)}</div>}
     <details className="text-sm"><summary className="cursor-pointer font-semibold">Selección de la familia</summary>
       <p className="my-2">{Array.isArray(job.qualities)&&job.qualities.join(' · ')}</p>
@@ -53,7 +54,7 @@ function Corte({job,run,busy,account,enabled}){
     </div>}
     {['revisar','aprobado'].includes(job.state)&&<div className="space-y-3 border-t border-gray-100 pt-4 text-sm">
       {job.state==='aprobado'&&<p className="text-green-800 font-semibold">Aprobado en Orbit</p>}
-      {(job.state==='revisar'||mayPublish)&&<label className="flex items-start gap-2"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>Revisé las fotos, la mascota, el orden, los textos y el sonido.</label>}
+      {(job.state==='revisar'||mayPublish)&&<label className="flex items-start gap-2"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>Revisé el parecido del personaje con las fotos, el orden, los textos y el sonido.</label>}
       {job.state==='revisar'&&<Button disabled={!checked||!src||busy} onClick={()=>save(false)}>Aprobar sin publicar</Button>}
       {mayPublish&&<div className="space-y-3">
         <p>YouTube oculto · {account.title} · Cualquier persona con el enlace podrá verlo.</p>

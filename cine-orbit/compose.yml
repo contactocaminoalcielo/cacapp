@@ -1,7 +1,7 @@
 name: orbit-cine
 services:
   cine-api:
-    image: orbit-cine-api:1512
+    image: orbit-cine-api:cine3
     restart: unless-stopped
     init: true
     read_only: true
@@ -25,7 +25,7 @@ services:
       - /opt/orbit-cine/privado:/privado
       - /opt/orbit-cine/keys:/keys:ro
   cine-motor:
-    image: orbit-cine-render:1512
+    image: orbit-cine-render:cine3
     restart: unless-stopped
     init: true
     network_mode: none

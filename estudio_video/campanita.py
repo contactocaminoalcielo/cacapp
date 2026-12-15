@@ -21,7 +21,7 @@ def put(pg,**params):
         else:pg[key].value=v
 
 class Prado:
-    def __init__(self,w=1280,h=540,felino=False,coat=None,landscape=False):
+    def __init__(self,w=1280,h=540,felino=False,coat=None,landscape=False,french=False,shape=None,bib=0.,mask=0.):
         self.felino=felino
         self.size=w,h
         headless=os.environ.get('CAMINO_EGL')=='1'
@@ -31,7 +31,8 @@ class Prado:
             return p,ctx.vertex_array(p,[])
         def src(n):return (ART/n).read_text(encoding='utf8')
         self.dog=program(FULL,src('felino.frag' if felino else 'campa.frag'))
-        put(self.dog[0],coat=tuple(coat or (0.,0.,0.)),landscape=landscape)
+        put(self.dog[0],coat=tuple(coat or (0.,0.,0.)),landscape=landscape,french=french,
+            shape=tuple(float(x) for x in (shape or (1,1,1,1 if felino or french else -1))),bib=bib,faceMask=mask)
         self.grass=program(src('prado.vert'),"""#version 330
 in vec4 shade;in vec2 petal;flat in int flower;out vec4 frag;
 void main(){
