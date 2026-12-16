@@ -1,3 +1,4 @@
+import {maintain,expires} from './cine-archivo.js'
 import {eligible} from './cine-operacion.js'
 import fs from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
@@ -114,7 +115,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
     return serial(id,async()=>{
       const {job,result,folder}=await load(id)
       if(job && !actor)return
-      if(job?.approval || job?.upload || (job && !['revisar','error'].includes(result?.state)))fail('Este corte está en proceso o ya se aprobó.')
+      if((job?.approval && job.mediaReleased!=='caducado') || job?.upload || (job && !['revisar','error'].includes(result?.state)))fail('Este corte está en proceso o ya se aprobó.')
       if(!styles.includes(choice))fail('Montaje desconocido.',400)
       const cut=randomUUID(),dir=jobDir(cut)
       await fs.mkdir(dir,{mode:0o700})
@@ -131,7 +132,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
         const input={policy:policy.values,policyVersion:policy.version,name:p.name,species:p.especie,breed:p.raza,choice,automatic:!actor,
           preference:actor?null:await preference(p.especie),qualities:p.words.Cualidad,texts:p.words['Frase o leyenda'],hashes,
           privateOnly:!!result?.privateOnly}
-        const next={cut,hashes,species:p.especie,created:Date.now(),choice,actor,previous:job?.cut||null}
+        const next={cut,hashes,temporary:true,service:p.service,breed:p.raza||null,species:p.especie,created:Date.now(),choice,actor,previous:job?.cut||null}
         await write(path.join(dir,'entrada.tmp'),input)
         await write(dataFile(id),next)
         try{await fs.rename(path.join(dir,'entrada.tmp'),path.join(dir,'entrada.json'))}
@@ -160,6 +161,12 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
       return updated
     })
   }
+  async function clean(id){
+    return serial(id,async()=>{
+      const {job,result}=await load(id)
+      return maintain({pool,root,job,result,write,read,save:()=>write(dataFile(id),job)})
+    })
+  }
   const issues=new Map()
   async function sync(){
     if(syncing)return
@@ -172,6 +179,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
         if(!/^[a-f0-9]{64}\.json$/.test(name))continue
         const key=name.slice(0,-5)
         const {job,folder,result}=await load(key)
+        if(!busy.has(key))await clean(key).catch(()=>console.error('Revisar limpieza de corte de video'))
         if(!keys.has(key) && !job.approval && !busy.has(key) && !result?.digest){
           await write(path.join(folder,'retirado'),true)
         }
@@ -183,7 +191,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
           if(!job)await create(p,'normal',null)
           else await fs.unlink(path.join(folder,'retirado')).catch(e=>{if(e.code!=='ENOENT')throw e})
           issues.delete(id)
-          if(pilot&&eligible(p,start)&&job&&!job.approval&&!job.upload)
+          if(pilot&&eligible(p,start)&&job&&!job.mediaReleased&&!job.approval&&!job.upload)
             await pilot.review(job.cut,result).catch(()=>console.error('Piloto de video no disponible'))
         }catch(e){issues.set(id,e.safe?e.message:'La descarga falló. Se reintentará automáticamente.')}
       }
@@ -194,10 +202,10 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
     const reviews=pilot?await pilot.ledger():[]
     const jobs=await Promise.all(rows.map(async p=>{
       const id=idFor(p),{job,result}=await load(id)
-      const state=job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
+      const state=job?.mediaReleased==='caducado'?'caducado':job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
       return {id,service:p.service,eligible:eligible(p,start),review:reviews.find(e=>e.cut===job?.cut),name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
         choice:result?.style||job?.choice,progress:result?.progress||0,seconds:result?.seconds,
-        policyVersion:result?.policyVersion,team:result?.team,model:result?.model,quality:result?.quality,digest:result?.digest,privateOnly:result?.privateOnly,
+        policyVersion:result?.policyVersion,team:result?.team,model:result?.model,quality:result?.quality,digest:job?.mediaReleased?null:result?.digest,expires:job?.mediaReleased?null:expires(job,result),template:result?.template,privateOnly:result?.privateOnly,
         warnings:result?.warnings||[],error:result?.error||issues.get(id),
         qualities:p.words?.Cualidad,texts:p.words?.['Frase o leyenda'],channel:job?.upload?.channel}
     }))
@@ -205,5 +213,5 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
     return {jobs,last,problem,syncing,worker:!!stat && (Date.now()-stat.mtimeMs<90000 ||
        jobs.some(j=>j.state==='generando'))}
   }
-  return {settings,configure,get,load,serial,sync,list,create,active,dataFile}
+  return {clean,settings,configure,get,load,serial,sync,list,create,active,dataFile}
 }

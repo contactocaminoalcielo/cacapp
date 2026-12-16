@@ -23,8 +23,14 @@ def identity(folder,p):
         d.pop('model',None)
         d['coat']=None
         p['warnings'].append(f'Se requieren {minimum} referencias distintas. Revisar paisaje en privado.')
+    from rostro import personalize
+    decision=personalize(folder,p)
+    if d.get('model')=='Criollo' and not d.get('variant'):
+        p.update(character='paisaje',privateOnly=True)
+        d.pop('model',None)
+        d['coat']=None
     note(p,'Identidad',f"Referencias distintas de pelaje · {refs}. "+(
-         'Base compatible con la raza registrada · '+d['model'] if d.get('model') else 'Paisaje sin personaje.'))
+         'Base compatible con la raza registrada · '+d['model'] if d.get('model') else 'Paisaje sin personaje.')+' '+(decision or ''))
 
 def editor(p):
     pref=p.get('preference') or {}
@@ -127,7 +133,46 @@ def quality(p,folder=None):
             if not check['match'] and p['direction']['evidence'][i]['match']:
                 p['privateOnly']=True
                 p['warnings'].append(f'Comprobar la mascota en la foto {i+1}. El detector perdió la referencia en el montaje.')
+    if folder:
+        from rostro import compare_render
+        review=compare_render(p,folder)
+        if review:note(p,'Parecido 3D',review)
+        details=p['direction'].get('sharpness',{})
+        if details:
+            focused=sum(n['applied'] for n in details.values())
+            note(p,'Nitidez',f'{focused} de {len(details)} fotos con enfoque adaptativo. Se conserva la textura original en las demás.')
+            report['sharpness']=details
     if p.get('policy',{}).get('review')=='strict':
         p['privateOnly']=True
         p['warnings'].append('Revisión estricta. Este corte solo admite aprobación privada.')
     note(p,'Control de calidad',f"{report['samples']} muestras de imagen y audio verificado. Fotos revisadas de nuevo · {checked}. Pendiente de revisión humana.")
+
+
+def proofread(p):
+    """Revisión conservadora. Conservar las palabras de la familia y sugerir cambios."""
+    import re
+    from semblanza import SPELLING,key
+    fixes={w.replace('á','a').replace('é','e').replace('í','i').replace('ó','o').replace('ú','u'):w
+           for w in 'corazón días día adiós jamás también bebé ángel ángeles aquí allá compañía alegría vacío todavía después siempre estarás vivirás serás canción difícil lágrimas volverás dejó enseñó razón última último único única emoción volvería sabía hacías tenías'.split() if not w.isascii()}
+    fixes.update({'grasias':'gracias','hermoza':'hermosa','hermozo':'hermoso',
+                  'feliç':'feliz','sienpre':'siempre','extrano':'extraño','extranamos':'extrañamos',
+                  'incondisional':'incondicional','amoroza':'amorosa','amorozo':'amoroso'})
+    hints=[]
+    for i,text in enumerate(p['qualities']):
+        word=text.strip()
+        suggestion=SPELLING.get(key(word))
+        if suggestion and suggestion!=word.lower():
+            hints.append(f'Cualidad {i+1} · {word} → {suggestion} en la semblanza')
+    for kind,items in [('Cualidad',p['qualities']),('Dedicatoria',[x['text'] for x in p['phrases']])]:
+        for i,text in enumerate(items):
+            where=f'{kind} {i+1}'
+            for m in re.finditer(r'\b[^\W\d_]+\b',text):
+                raw=m.group()
+                if raw.lower()==p['name'].strip().lower():continue
+                if raw.lower() in fixes:
+                    hints.append(f'{where} · revisar «{raw}», posible «{fixes[raw.lower()]}»')
+            if re.search(r'\b(\w+)\s+\1\b',text,re.I):hints.append(where+' · posible palabra repetida')
+            if re.search(r'\s+[,.;]|[,;][A-Za-záéíóúñ]',text):hints.append(where+' · comprobar puntuación')
+    note(p,'Ortografía',f"{len(p['qualities'])} cualidades y {len(p['phrases'])} dedicatorias. "+
+         (' · '.join(hints[:12]) if hints else 'Sin alertas en las reglas de tildes, repetición y puntuación.')+
+         ' Dedicatorias originales intactas.')

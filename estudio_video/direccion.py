@@ -201,6 +201,7 @@ def verify(p):
 def prepare(folder,p):
     p['team']=[]
     equipo.identity(folder,p)
+    equipo.proofread(p)
     equipo.editor(p)
     p['team'][-1]['decision']+=' Recuerdos · '+' / '.join(memories(p))
     scenes=plan(p)
@@ -258,7 +259,9 @@ class Film(Decorado):
             original=clean_borders(photo(folder/f'{i}.img'))
             original=ImageEnhance.Brightness(original).enhance(min(p['photos'][i]['gain'],1.14))
             original.thumbnail((1500,1500),Image.Resampling.LANCZOS)
-            self.ref=bgr(equipo.restore(original))
+            restored=equipo.restore(original)
+            self.ref=bgr(restored)
+            p['direction'].setdefault('sharpness',{})[str(i+1)]={'applied':restored is not original}
             def caption(draw):
                 fit(draw,p['name'],378,136,545,36,2,BROWN)
                 mark(draw,378,223,80,BROWN)

@@ -43,9 +43,10 @@ function Corte({job,run,busy,account,enabled}){
         <div className="flex gap-2 items-center"><Loader2 className="animate-spin" size={16}/>{job.state==='generando'?'Generando la película · '+job.progress+' %':'Esperando turno'}</div>
         <progress className="mt-3 w-full accent-[#456138]" value={job.progress} max="100"/></>}
       </div>}
+    {job.template==='album-nocturno'&&<p className="text-xs text-stone-600">Álbum oficial · Cierre nocturno de Mono{job.expires?' · Archivo temporal hasta '+new Date(job.expires).toLocaleString('es-CO'):''}</p>}
     {job.quality&&<p className="flex items-center gap-2 text-sm text-green-800"><CheckCircle2 size={16}/>{format(job.seconds)} · {job.quality.shots} planos · Imagen y sonido verificados</p>}
-    {job.team?.length>0&&<details className="rounded-lg border p-3 text-sm">
-      <summary className="cursor-pointer font-semibold">Equipo de producción · {job.team.length} de 5 etapas{job.policyVersion!=null && ` · Configuración ${job.policyVersion}`}</summary>
+    {job.team?.length>0&&<details open className="rounded-lg border p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Equipo de producción · {job.team.length} controles{job.policyVersion!=null && ` · Configuración ${job.policyVersion}`}</summary>
       <dl className="mt-3 space-y-2">{job.team.map(({role,decision})=><div key={role}>
         <dt className="font-medium">{role}</dt><dd>{decision}</dd>
       </div>)}</dl>
@@ -209,6 +210,7 @@ export default function CineOrbit({services,reload,openOrder,loading}){
               <p className="mt-1 text-xs text-stone-600 break-words">{row.note}</p></div>
             <div className="flex gap-3 flex-wrap items-center md:justify-end">
               {row.url&&<a href={row.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 font-semibold hover:underline"><Youtube size={17} className="text-red-600"/>Ver en YouTube</a>}
+              {row.job?.state==='caducado'&&<Button size="sm" disabled={busy} onClick={()=>run(row.job.id+'/generar',{choice:row.job.choice||'normal'},'Nuevo corte en cola. Requiere otra revisión.')}>Regenerar</Button>}
               {row.job&&['revisar','aprobado','error'].includes(row.job.state)&&<Button size="sm" onClick={()=>{select(row.job.id+':'+row.job.cut);setMessage('')}}>{row.job.state==='error'?'Reintentar':'Editar'}</Button>}
               {row.order&&<Button size="sm" variant="secondary" onClick={()=>openOrder(row.id)}>Pedido</Button>}
             </div>
@@ -220,7 +222,7 @@ export default function CineOrbit({services,reload,openOrder,loading}){
           <Button variant="secondary" size="sm" disabled={!current} onClick={()=>setPage(current-1)}>Anterior</Button>
           <Button variant="secondary" size="sm" disabled={current+1>=pages} onClick={()=>setPage(current+1)}>Siguiente</Button>
         </div>
-        <p className="text-xs text-gray-600">Historial de los últimos 1.000 pedidos enviados de Digitales. Los vídeos publicados se consultan en YouTube. Solo «Editar» descarga el corte privado.</p>
+        <p className="text-xs text-gray-600">Historial de los últimos 1.000 pedidos enviados de Digitales. Los vídeos publicados se consultan en YouTube. Solo «Editar» descarga el corte privado. Los nuevos cortes caducan en siete días y se regeneran bajo demanda.</p>
       </>}
 
     </>}

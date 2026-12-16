@@ -1,3 +1,4 @@
+import {library} from './cine-archivo.js'
 import {eligible,releasePath,switches} from './cine-operacion.js'
 import express from 'express'
 import fs from 'node:fs/promises'
@@ -62,7 +63,7 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
     res.json(await jobs.serial('proveedores',()=>connections.update(req.body,req.personal.id)))
   }))
   app.get('/equipo',requireRol('ADMIN'),route(async(_req,res)=>{
-    res.json(await jobs.settings())
+    res.json({...await jobs.settings(),variants:await library(root)})
   }))
   app.post('/equipo',requireRol('ADMIN'),route(async(req,res)=>{
     res.json(await jobs.configure(req.body,req.personal.id))
@@ -89,7 +90,7 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
     const {id,cut}=req.params
     await jobs.active(id)
     const {job,result,folder}=await jobs.load(id)
-    if(job?.cut!==cut||result?.state!=='revisar')fail('El video no está disponible.')
+    if(job?.mediaReleased||job?.cut!==cut||result?.state!=='revisar')fail('El video no está disponible.')
     res.type('video/mp4').sendFile(folder+'/video.mp4',{cacheControl:false})
   }))
   app.post('/:id/aprobar',route(async(req,res)=>{
@@ -97,7 +98,7 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
     await jobs.serial(id,async()=>{
       const p=await jobs.active(id)
       const {job,result,folder}=await jobs.load(id)
-      if(!job||result?.state!=='revisar'||!result.quality||job.upload||b.cut!==job.cut||
+      if(!job||job.mediaReleased||('breed' in job&&(p.raza||null)!==job.breed)||result?.state!=='revisar'||!result.quality||job.upload||b.cut!==job.cut||
          !result.digest||result.digest!==b.digest||b.checked!==true||b.publish!==true&&job.approval)
         fail('Verifica el corte actual, los textos y el sonido antes de aprobar.')
       const file=folder+'/video.mp4'
@@ -128,6 +129,7 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
             Object.assign(job.upload,{state:'publicado',url})
           }catch{job.upload.state='verificar en YouTube Studio'}
           await save()
+          if(job.upload.state==='publicado')await jobs.clean(id).catch(()=>console.error('Limpieza de vídeo pendiente'))
         }
         upload().catch(()=>console.error('Cine requiere conciliación de carga'))
       }else{

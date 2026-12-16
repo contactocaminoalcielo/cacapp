@@ -264,3 +264,75 @@ test('Consulta de entrega solo lee, exige autorización y comprueba el enlace',a
   delivery.revision='otra'
   assert.equal(await status(),'REVISAR')
 })
+
+import {maintain,library,remember,expires} from '../orbit-backend/src/cine-archivo.js'
+test('Cortes temporales, aprobación vencida y regeneración solo bajo demanda',async t=>{
+  const deps=await setup(t),q=queue(deps)
+  await q.sync()
+  const {folder,job}=await q.load(id)
+  const r={state:'revisar',digest:hash('test'),quality:{shots:11},updated:Date.now()/1000,privateOnly:true}
+  await write(folder+'/resultado.json',r)
+  await fs.writeFile(folder+'/video.mp4','test')
+  await q.clean(id)
+  assert.equal(await fs.readFile(folder+'/video.mp4','utf8'),'test')
+  await assert.rejects(fs.stat(folder+'/0.img'))
+  assert.equal(expires({...job,temporary:false},r),null)
+  job.approval={hash:r.digest}
+  await write(q.dataFile(id),job)
+  r.updated-=8*86400
+  await write(folder+'/resultado.json',r)
+  await q.sync()
+  await assert.rejects(fs.stat(folder+'/video.mp4'))
+  assert.equal((await q.list()).jobs[0].state,'caducado')
+  await q.sync()
+  assert.equal((await q.load(id)).job.cut,job.cut)
+  await q.create(row,'normal','actor')
+  const next=(await q.load(id)).job
+  assert.notEqual(next.cut,job.cut)
+  assert.equal(next.approval,undefined)
+})
+test('Conservar durante carga incierta y liberar al confirmar publicación y registro',async t=>{
+  const deps=await setup(t),q=queue(deps)
+  await q.sync()
+  const {folder,job}=await q.load(id)
+  const result={state:'revisar',digest:hash('test'),quality:{shots:11},updated:1}
+  job.upload={state:'procesando',url:'https://www.youtube.com/watch?v=abcdefghijk'}
+  job.approval={hash:result.digest}
+  await fs.writeFile(folder+'/video.mp4','test')
+  let rowCount=0
+  const check=()=>maintain({...deps,pool:{query:async()=>({rowCount})},job,result,write,read,save:async()=>{}})
+  await check()
+  assert.equal(await fs.readFile(folder+'/video.mp4','utf8'),'test')
+  job.upload.state='publicado'
+  await check()
+  assert.equal(await fs.readFile(folder+'/video.mp4','utf8'),'test')
+  rowCount=1
+  await check()
+  await assert.rejects(fs.stat(folder+'/video.mp4'))
+  assert.equal(job.mediaReleased,'publicado')
+})
+test('Biblioteca sin fotos, nombres ni campos adicionales',async t=>{
+  const {root}=await setup(t)
+  const code='v2-canino-cocker--1-0-0'
+  const profile={code,shape:[1,1,1,-1],mask:0,bib:0}
+  await remember(root,{...profile,name:'Milly',photo:'private'},write)
+  await remember(root,{...profile,code:'../../bad'},write)
+  assert.equal(await library(root),1)
+  assert.deepEqual(await read(root+'/modelos/perfiles/'+code+'.json'),profile)
+})
+test('El corte anterior se elimina solo tras verificar el reemplazo',async t=>{
+  const deps=await setup(t),q=queue(deps)
+  await q.sync()
+  const {folder}=await q.load(id)
+  await fs.writeFile(folder+'/video.mp4','viejo')
+  await write(folder+'/resultado.json',{state:'revisar',digest:hash('viejo')})
+  await q.create(row,'normal','actor')
+  const next=await q.load(id)
+  await q.clean(id)
+  assert.equal(await fs.readFile(folder+'/video.mp4','utf8'),'viejo')
+  await fs.writeFile(next.folder+'/video.mp4','nuevo')
+  await write(next.folder+'/resultado.json',{state:'revisar',quality:{shots:11},digest:hash('nuevo')})
+  await q.clean(id)
+  await assert.rejects(fs.stat(folder+'/video.mp4'))
+  assert.equal(await fs.readFile(next.folder+'/video.mp4','utf8'),'nuevo')
+})

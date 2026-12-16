@@ -42,6 +42,7 @@ export function videoRows(services,jobs,board){
     if(state==='REVISAR'||s?.envios[0]?.estado==='ERROR')return tag('issue','Revisar entrega','Verificar antes de reenviar')
     if(published&&!url)return tag('issue','Revisar enlace','Falta un enlace válido de YouTube')
     if(job&&!published){
+      if(job.state==='caducado')return tag('review','Corte vencido','Regenerar desde las fotos de Orbit')
       if(job.error||job.state==='error'||job.state==='verificar en YouTube Studio')
         return tag('issue','Revisar producción',job.error||job.state)
       if(stages[job.state])return tag('progress',stages[job.state],job.state==='generando'?job.progress+' %':'En producción')

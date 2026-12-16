@@ -27,10 +27,38 @@ class TestBases(unittest.TestCase):
         a=perfil('Bulldog francés',[.41,.35,.26],1)
         b=perfil('Frenchie',[.13,.11,.12],0)
         for k in ['coat','bib']:self.assertNotEqual(a['direction'][k],b['direction'][k])
-        for breed,h in [('mestiza','b'),('Cocker','a'),(None,'b')]:
+        for breed,h in [('desconocida','b'),('Cocker','a'),(None,'b')]:
             p=perfil(breed,[.3]*3,0,h)
             self.assertEqual(p['character'],'paisaje')
             self.assertTrue(p['privateOnly'])
+
+    def test_medidas(self):
+        from rostro import measure,variant
+        import numpy as np
+        pts=np.array([[[100.,100.],[150.,100.],[125.,114.]]]*2)
+        img=np.full((256,256,3),150,np.uint8)
+        self.assertAlmostEqual(measure(pts,np.ones((2,3)),img)[0],.28)
+        pts[1,2]+=30
+        self.assertIsNone(measure(pts,np.ones((2,3)),img))
+        with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,CAMINO_MODELOS=root):
+            import json
+            dog=base('canino','buldog frances')
+            spec,cached=variant('canino',dog,-1,1,0)
+            self.assertFalse(cached)
+            self.assertLess(spec['shape'][1],dog['shape'][1])
+            folder=Path(root)/'perfiles'
+            folder.mkdir()
+            (folder/(spec['code']+'.json')).write_text(json.dumps(spec))
+            self.assertTrue(variant('canino',dog,-1,1,0)[1])
+            self.assertFalse(variant('canino',dog,1,1,0)[1])
+
+    def test_ortografia(self):
+        import equipo
+        p=dict(name='Milly',qualities=['Alegré'],phrases=[dict(text='Sienpre en mi corazon')])
+        equipo.proofread(p)
+        self.assertIn('corazón',p['team'][0]['decision'])
+        self.assertIn('siempre',p['team'][0]['decision'])
+        self.assertEqual(p['phrases'][0]['text'],'Sienpre en mi corazon')
 
     def test_minimo(self):
         from direccion import plan,verify

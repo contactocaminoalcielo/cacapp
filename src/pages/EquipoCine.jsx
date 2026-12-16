@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 
 const path='/digitales/cine/equipo'
 const fields=[
-  ['refs',ScanFace,'Identidad','Fotos distintas para estimar el pelaje. Si faltan, se genera el paisaje en privado.',[[2,'Mínimo 2 fotos'],[3,'Mínimo 3 fotos'],[4,'Mínimo 4 fotos']]],
+  ['refs',ScanFace,'Identidad','Se contrastan los ojos, el hocico y el pelaje. Si faltan referencias fiables, el corte se mantiene en privado.',[[2,'Mínimo 2 fotos'],[3,'Mínimo 3 fotos'],[4,'Mínimo 4 fotos']]],
   ['pace',Film,'Montaje','Ritmo de las dedicatorias en pedidos automáticos. El ajuste manual de cada corte tiene prioridad.',[['auto','Aprender de aprobaciones'],['normal','Ritmo habitual'],['lectura','Lectura pausada']]],
   ['photos',Aperture,'Fotografía','El álbum conserva las fotos completas en ambos modos. Se revisan de nuevo después del montaje.',[['auto','Encuadre automático'],['full','Siempre foto completa']]],
   ['audio',AudioLines,'Sonido','La mezcla estéreo mantiene el control de picos.',[['normal','Volumen habitual'],['soft','Suave (−3 dB)']]],
@@ -21,7 +21,7 @@ export default function EquipoCine(){
     try{
       const data=await orbitApi(path,save?{method:'POST',body:{version:saved.version,values}}:{})
       if(!data?.values)throw Error('No se pudo leer la configuración.')
-      setSaved(data);setValues(data.values)
+      setSaved({...data,variants:data.variants??saved?.variants});setValues(data.values)
       if(save)setNotice('Configuración guardada para los próximos cortes.')
     }catch(e){setError(e.message||'Error al consultar el motor.')}
     finally{setBusy(false)}
@@ -34,6 +34,11 @@ export default function EquipoCine(){
       <p className="text-sm text-gray-600">Plantilla oficial · Álbum con cierre nocturno de Mono</p></div>
       <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-medium text-teal-900">Procesamiento local · Sin consumo de API externa</span>
     </header>
+    <div className="rounded-xl border p-4 bg-white text-sm">
+      <strong>Biblioteca de rasgos · {saved?.variants??0} variantes aprobadas</strong>
+      <p>Se reutilizan proporciones y marcas por raza. No se guardan imágenes ni identificadores en la biblioteca.</p>
+      <p>Ortografía y nitidez se revisan en cada corte. Las sugerencias se muestran en el gestor sin alterar las dedicatorias.</p>
+    </div>
     {values&&<div className="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-white">
       {fields.map(([key,Icon,label,help,options])=><div key={key} className="grid gap-3 p-4 sm:grid-cols-[1fr_240px] sm:items-center">
         <div className="flex gap-3"><Icon size={20} aria-hidden className="mt-1 shrink-0 text-teal-700"/>

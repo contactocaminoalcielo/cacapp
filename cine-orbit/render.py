@@ -35,7 +35,7 @@ def process(folder):
     progress(99)
     write(folder,dict(state='revisar',progress=100,digest=video,seconds=p['seconds'],
           renderSeconds=round(time.monotonic()-start),character=p['character'],model=p['direction'].get('model'),privateOnly=p['privateOnly'],
-          policyVersion=p.get('policyVersion',0),team=p['team'],warnings=p['warnings'],quality=p['qualityReport'],style=p['styleChoice']))
+          policyVersion=p.get('policyVersion',0),team=p['team'],warnings=p['warnings'],quality=p['qualityReport'],style=p['styleChoice'],template='album-nocturno',variant=p['direction'].get('variant')))
 
 def check():
     from direccion import Film,encode

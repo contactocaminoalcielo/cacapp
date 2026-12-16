@@ -54,7 +54,8 @@ def detect(im,expected):
         _,score,x,y,a,b=candidates[0]
         result.update(match=True,confidence=round(score,2),
                       box=np.clip([x/w,y/h,(x+a)/w,(y+b)/h],0,1).tolist())
-        if not human and score>=.60:
+        # Uso local, nunca enviar la imagen. Una persona mantiene el corte privado.
+        if score>=.60 and (not human or score>=.90):
             patch=rgb[max(0,int(y+b*.23)):min(h,int(y+b*.72)),max(0,int(x+a*.25)):min(w,int(x+a*.75))]
             if patch.size>300:
                 gray=patch.astype(float).mean(axis=2)

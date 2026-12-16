@@ -7,6 +7,7 @@ from statistics import median
 
 # Ancho de cabeza, profundidad del hocico, altura, oreja (+ erguida, - caída).
 DOGS={
+ 'Criollo':(1,.97,1,-.65),
  'Bulldog francés':(1,1,1,1),
  'Pug':(.97,.84,.93,-.43),
  'Cocker':(1.04,.94,.91,-1.13),
@@ -28,7 +29,7 @@ CATS={'Persa':(1.16,.66,.93,.77),'Siamés':(.89,1.08,1,1.12),
 def key(s):
     return re.sub('[^a-z0-9]','',unicodedata.normalize('NFKD',s or '').encode('ascii','ignore').decode().lower())
 
-ALIASES={'buldogfrances':'bulldogfrances','frenchbulldog':'bulldogfrances','frenchie':'bulldogfrances',
+ALIASES={'criolla':'criollo','mestizo':'criollo','mestiza':'criollo','buldogfrances':'bulldogfrances','frenchbulldog':'bulldogfrances','frenchie':'bulldogfrances',
  'bulldogfrancespuro':'bulldogfrances','frenchpoodle':'poodle','caniche':'poodle','pincher':'pinscher',
  'cockerspaniel':'cocker','yorkie':'yorkshireterrier','yorkshire':'yorkshireterrier',
  'husky':'huskysiberiano','siberianhusky':'huskysiberiano','golden':'goldenretriever',
