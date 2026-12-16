@@ -42,6 +42,6 @@ class TestBases(unittest.TestCase):
             verify(p)
             self.assertGreaterEqual(p['seconds'],60)
             self.assertEqual(p['scenes'][-1]['style'],'end')
-            self.assertFalse(any(s.get('mount')=='album' for s in p['scenes']))
+            self.assertEqual([s['image'] for s in p['scenes'] if s.get('mount')=='album'],list(range(n)))
 
 if __name__=='__main__':unittest.main()

@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 from PIL import Image,ImageDraw
-from direccion import caption,plan,verify
+from direccion import inscription,plan,verify
 from semblanza import sentence
 
 def case(items):
@@ -18,8 +18,8 @@ class Semblanza(unittest.TestCase):
         p=case(raw)
         self.assertEqual(sentence(p),'Luna, siempre recordaremos lo amorosa, fiel, tierna, alegre y noble que eras.')
         self.assertEqual(raw,before)
-        self.assertEqual([s['copy'] for s in p['scenes'] if s['style']=='photo'],['']*5)
-        self.assertEqual([s['copy'] for s in p['scenes'] if s['style']=='tribute'],[sentence(p)])
+        copies=[' '.join(s['copy'].split()) for s in p['scenes'] if s['style']=='photo']
+        self.assertEqual(copies,['Siempre recordaremos lo amorosa, fiel, tierna, alegre y noble que eras.']*5)
         self.assertEqual([s['copy'] for s in p['scenes'] if s['style']=='quote'],['Mi amor','Te queremos siempre.'])
 
     def test_sustantivos(self):
@@ -42,14 +42,15 @@ class Semblanza(unittest.TestCase):
 
     def test_texto_extenso(self):
         p=case(['El amor que tenías por los paseos de la tarde junto al parque']*5)
-        pages=[s for s in p['scenes'] if s['style']=='tribute']
+        pages=list({s['stanza']:s for s in p['scenes'] if s['style']=='photo'}.values())
         self.assertGreater(len(pages),1)
-        self.assertEqual(' '.join(s['copy'] for s in pages),sentence(p))
+        transcript=' '.join(' '.join(s['copy'] for s in pages).split())
+        self.assertEqual('Luna, '+transcript[0].lower()+transcript[1:],sentence(p))
         for s in pages:
             im=Image.new('RGBA',(1280,720))
-            caption(ImageDraw.Draw(im),s['copy'])
+            inscription(ImageDraw.Draw(im),s['copy'],'amor')
             x,y,r,b=im.getbbox()
-            self.assertTrue(x>=60 and r<=1220 and y>=642 and b<720)
+            self.assertTrue(x>=100 and r<=660 and y>=241 and b<600)
         pages[0]['copy']='Incompleto'
         with self.assertRaises(ValueError):verify(p)
 

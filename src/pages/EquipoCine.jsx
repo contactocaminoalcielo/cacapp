@@ -8,7 +8,7 @@ const path='/digitales/cine/equipo'
 const fields=[
   ['refs',ScanFace,'Identidad','Fotos distintas para estimar el pelaje. Si faltan, se genera el paisaje en privado.',[[2,'Mínimo 2 fotos'],[3,'Mínimo 3 fotos'],[4,'Mínimo 4 fotos']]],
   ['pace',Film,'Montaje','Ritmo de las dedicatorias en pedidos automáticos. El ajuste manual de cada corte tiene prioridad.',[['auto','Aprender de aprobaciones'],['normal','Ritmo habitual'],['lectura','Lectura pausada']]],
-  ['photos',Aperture,'Fotografía','La visión local revisa cada acercamiento y conserva la foto completa si pierde la referencia.',[['auto','Encuadre automático'],['full','Siempre foto completa']]],
+  ['photos',Aperture,'Fotografía','El álbum conserva las fotos completas en ambos modos. Se revisan de nuevo después del montaje.',[['auto','Encuadre automático'],['full','Siempre foto completa']]],
   ['audio',AudioLines,'Sonido','La mezcla estéreo mantiene el control de picos.',[['normal','Volumen habitual'],['soft','Suave (−3 dB)']]],
   ['review',ShieldCheck,'Control de calidad','Siempre verifica imagen, sonido y privacidad. El modo estricto restringe todos los cortes nuevos a aprobación privada.',[['normal','Según alertas de privacidad'],['strict','Solo revisión privada']]]
 ]
@@ -31,7 +31,7 @@ export default function EquipoCine(){
   return <section className="space-y-4">
     <header className="flex flex-wrap gap-3 justify-between items-start">
       <div><h1 className="text-lg font-semibold text-gray-900">Producción audiovisual</h1>
-      <p className="text-sm text-gray-600">El vuelo 1.0 · Videos conmemorativos</p></div>
+      <p className="text-sm text-gray-600">El vuelo · Álbum · Videos conmemorativos</p></div>
       <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-medium text-teal-900">Procesamiento local · Sin consumo de API externa</span>
     </header>
     {values&&<div className="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-white">
