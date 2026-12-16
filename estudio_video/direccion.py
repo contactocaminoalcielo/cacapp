@@ -13,18 +13,68 @@ import equipo
 from control_cine import audit
 
 def pages(words):
-    lines=wrap(words,39,496)
-    while len(lines)>5:
-        n=math.ceil(len(lines)/5)
-        def penalty(i):
-            tail=lines[i-1].strip()
-            dangling=bool(tail) and tail.lower().split()[-1] in 'de del a el la las los un una y en con por que'.split()
-            pause=tail.endswith(('.',',','!','?','…'))
-            return abs(i-len(lines)/n)+2*int(dangling)-1.6*int(pause)
-        cut=min(range(max(2,len(lines)-5*(n-1)),6),key=penalty)
-        yield '\n'.join(lines[:cut])
-        lines=lines[cut:]
-    yield '\n'.join(lines)
+    """Partir la dedicatoria por ideas antes de componer los renglones."""
+    text=' '.join(words.split())
+    if not text:return
+    # Una pausa puede quedar en medio de un renglón. Las comillas de cierre
+    # pertenecen al fragmento anterior. No cortar cifras, iniciales ni tratamientos.
+    cuts={0:0}
+    for match in re.finditer(r'[.,!?…;:]+[»”"\')\]]*(?=\s|$|[A-Za-zÁÉÍÓÚÑáéíóúñ¿¡])',text):
+        k=match.end()
+        sign=match.group()[0]
+        if sign=='.' and re.search(r'\b(?:(?i:sr|sra|srta|dr|dra|ud|uds|pág|ej)|[A-ZÁÉÍÓÚÑ])\.$',
+                                   text[:k]):
+            continue
+        cuts[k]=0 if sign in '.!?…' else 1 if sign==',' else 2
+    cuts[len(text)]=0
+    # Si una cláusula por sí sola desborda el espacio, buscar un enlace
+    # adecuado entre palabras. Nunca añadir signos ni omitir texto.
+    joins={'y','pero','aunque','cuando','porque','mientras','donde','para','hasta'}
+    hanging={'de','del','a','el','la','las','los','un','una','en','por','con','que','mi','tu','nos','te','me'}|joins
+    pauses=sorted(cuts)
+    for begin,end in zip(pauses,pauses[1:]):
+        segment=text[begin:end].strip()
+        lines=wrap(segment,35,496)
+        if len(lines)<=5:continue
+        # Equilibrar los fragmentos sin dejar artículos o pronombres colgando.
+        offset=text.index(segment,begin)
+        while len(lines)>5:
+            target=len(lines)/math.ceil(len(lines)/5)
+            def cost(i):
+                tail=lines[i-1].lower().split()
+                head=lines[i].lower().split()
+                return abs(i-target)+(2 if tail and tail[-1] in hanging else 0)-(.8 if head and head[0] in joins else 0)
+            i=min(range(2,6),key=cost)
+            for line in lines[:i]:
+                token=line.strip()
+                offset=text.index(token,offset)+len(token)
+            cuts[offset]=3
+            lines=lines[i:]
+    # Preferir el menor número de pantallas y luego el punto a la coma.
+    # El coste de equilibrio evita aislar una despedida de una sola palabra.
+    stops=sorted(cuts)
+    best={0:(0,None)}
+    for i,end in enumerate(stops[1:],1):
+        for begin in reversed(stops[:i]):
+            chunk=text[begin:end].strip()
+            if not chunk:continue
+            if len(chunk)>420 and end in best:break
+            lines=wrap(chunk,39,496)
+            smaller=len(lines)>5
+            # Conservar la letra habitual cuando ya hay una pausa disponible.
+            if smaller and (begin!=stops[i-1] or len(wrap(chunk,35,496))>5):break
+            if begin not in best:continue
+            score=best[begin][0]+100+cuts[end]*12+smaller*6+((len(chunk)-85)/30)**2
+            if len(chunk)<18:score+=18
+            if end not in best or score<best[end][0]:best[end]=(score,begin)
+    end=len(text)
+    result=[]
+    while end:
+        if end not in best:raise ValueError('Revisar la longitud de la dedicatoria.')
+        begin=best[end][1]
+        result.append(text[begin:end].strip())
+        end=begin
+    yield from reversed(result)
 
 
 def inscription(draw,copy,focus):

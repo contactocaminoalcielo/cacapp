@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 from PIL import Image,ImageDraw
-from direccion import inscription,plan,verify
+from direccion import inscription,plan,verify,pages,wrap
 from semblanza import sentence
 
 def case(items):
@@ -12,6 +12,25 @@ def case(items):
     return p
 
 class Semblanza(unittest.TestCase):
+    def test_pausas(self):
+        a='Siempre que llegaba del colegio, pasábamos horas jugando hasta que nos cansábamos y llegaba la tarde.'
+        b='Después, nos arrunchábamos juntitas en la camita para dormir.'
+        self.assertEqual(list(pages(a+' '+b)),[a,b])
+        first='Tus pasos nos acompañaban cada mañana por el sendero que tanto querías,'
+        last='y al volver a casa siempre nos esperabas junto a la puerta del jardín.'
+        self.assertEqual(list(pages(first+' '+last)),[first,last])
+        self.assertEqual(list(pages('Gracias, mi amor. Siempre juntos.')),['Gracias, mi amor. Siempre juntos.'])
+
+    def test_sin_pausas(self):
+        for text in ['Nuestra querida amiga nos acompañó durante tantos años '*6,
+                     'La Dra. Elena te cuidó durante 12,5 años. '+('Te recordamos cada día, '*8)+'«Siempre juntos.»']:
+            cuts=list(pages(text))
+            self.assertGreater(len(cuts),1)
+            self.assertEqual(' '.join(cuts),' '.join(text.split()))
+            for cut in cuts:
+                self.assertLessEqual(len(wrap(cut,35,496)),5)
+                self.assertFalse(cut.endswith(('Dra.','12,')))
+
     def test_adjetivos(self):
         raw=['Amorosa ','Fiel','Tierna ','Alegré','Noble']
         before=deepcopy(raw)
