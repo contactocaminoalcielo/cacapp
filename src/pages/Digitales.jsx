@@ -242,7 +242,21 @@ export default function Digitales() {
     setTab('pipeline')
   }, 'Generando el memorial… tarda unos segundos.')
 
-  const aprobar = (id) => accion(id, () => orbitApi(`/digitales/${id}/aprobar`, { method: 'POST' }))
+  // Un solo «Aprobar» (migr. 251): el memorial sale a Instagram y el short a
+  // YouTube (lo sube cine-api, que es quien tiene el canal conectado).
+  const aprobar = (id) => accion(id, async () => {
+    const r = await orbitApi(`/digitales/${id}/aprobar-publicar`, { method: 'POST' })
+    if (r.siguiente === 'YOUTUBE') {
+      await orbitApi(`/digitales/cine/corto/${id}`, { method: 'POST' })
+      flash('ok', 'Aprobado. Subiendo a YouTube… el enlace se registrará solo.')
+    } else if (r.aviso) flash('err', r.aviso)
+    else flash('ok', 'Aprobado. Publicando en Instagram… el enlace se registrará solo.')
+  })
+  const generarShort = (servicioId) => accion(`${servicioId}:SHORT`, () =>
+    orbitApi('/digitales/short', { method: 'POST', body: { servicio_id: servicioId } }),
+    'Generando el short… tarda unos minutos.')
+  const guardarDescripcion = (id, body) => accion(id, () =>
+    orbitApi(`/digitales/${id}/descripcion`, { method: 'POST', body }), 'Descripción guardada.')
   const descartar = (id) => accion(id, () => orbitApi(`/digitales/${id}/descartar`, { method: 'POST' }))
 
   const publicarIG = (id) => accion(id, () =>
@@ -528,6 +542,8 @@ export default function Digitales() {
               ajuste: pieza?.ajuste_foto || null,
             })}
             onAprobar={aprobar}
+            onGenerarShort={generarShort}
+            onDescripcion={guardarDescripcion}
             onDescartar={descartar}
             onPublicarIG={publicarIG}
             onPublicarManual={publicarManual}
@@ -674,7 +690,7 @@ function PipelineTable({ servicios, onOpen }) {
 function ServicioCard({
   s, busy, videoUrl, igConfigurado, enlaces, setEnlaces, manual, setManual,
   onGenerar, onEncuadrar, onAprobar, onDescartar, onPublicarIG, onPublicarManual,
-  onGuardarEnlace, onIrAEnviar,
+  onGuardarEnlace, onIrAEnviar, onGenerarShort, onDescripcion,
 }) {
   const tipos = tiposDe(s)
   const declinadas = declinadasDe(s)
@@ -791,6 +807,7 @@ function ServicioCard({
                       <Instagram size={14} /> Ver publicación {mem.publicado_auto ? '· automática' : ''}
                     </a>
                   )}
+                  <RevisionPieza p={mem} busy={busy[mem.id]} onDescripcion={onDescripcion} red="Instagram" />
                   <div className="flex flex-wrap gap-2">
                     {url && (
                       <a href={`${url}&dl=1`} download>
@@ -799,7 +816,7 @@ function ServicioCard({
                     )}
                     {mem.estado === 'GENERADO' && (
                       <Button size="sm" onClick={() => onAprobar(mem.id)} disabled={busy[mem.id]}>
-                        <CheckCircle2 size={15} /> Aprobar
+                        <CheckCircle2 size={15} /> {igConfigurado ? 'Aprobar y publicar' : 'Aprobar'}
                       </Button>
                     )}
                     {mem.estado === 'APROBADO' && igConfigurado && (
@@ -837,7 +854,7 @@ function ServicioCard({
                     // así que la regla se recuerda aquí y no en un documento que
                     // nadie va a abrir en ese momento.
                     <p className="text-[11.5px] text-gray-500 leading-relaxed">
-                      A redes solo va la mascota: si en la pieza aparece una persona, no se publica.
+                      Mira la pieza antes de publicar: si aparecen personas verás una alerta arriba, y la decisión es tuya.
                     </p>
                   )}
                   {['APROBADO', 'PUBLICADO'].includes(mem.estado) && (
@@ -863,6 +880,8 @@ function ServicioCard({
         {['VIDEO', 'SHORT'].filter(t => tipos.includes(t)).map(t => {
           const p = piezaDe(s, t)
           const k = `${s.servicio_id}:${t}`
+          const propio = t === 'SHORT'            // el short se genera en Orbit (migr. 251)
+          const vUrl = propio ? videoUrl(p) : null
           return (
             <div key={t} className="rounded-xl border border-gray-100 p-3 space-y-2">
               <div className="flex items-center gap-2 text-[13px] font-semibold text-gray-600">
@@ -874,6 +893,44 @@ function ServicioCard({
                   </a>
                 )}
               </div>
+              {propio && p?.estado === 'GENERANDO' && !atascada(p) && (
+                <div className="flex items-center gap-2 text-gray-400 text-sm py-1">
+                  <Loader2 className="animate-spin" size={16} /> Generando el short… (unos minutos, y van de a uno)
+                </div>
+              )}
+              {propio && p?.estado === 'PUBLICANDO' && !atascada(p) && (
+                <div className="flex items-center gap-2 text-amber-600 text-[13px] font-medium py-1">
+                  <Loader2 className="animate-spin" size={15} /> Subiendo a YouTube…
+                </div>
+              )}
+              {propio && p?.error && (
+                <div className="flex items-start gap-2 text-amber-600 text-[12px] bg-amber-50 rounded-lg px-3 py-2">
+                  <AlertTriangle size={14} className="shrink-0 mt-0.5" /> {p.error}
+                </div>
+              )}
+              {propio && vUrl && ['GENERADO', 'APROBADO'].includes(p.estado) && (
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <video src={vUrl} controls playsInline preload="none" className="rounded-lg bg-[#0B1D2A] h-52 aspect-[9/16]" />
+                  <div className="flex-1 space-y-2.5 min-w-0">
+                    <RevisionPieza p={p} busy={busy[p.id]} onDescripcion={onDescripcion} red="YouTube" />
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" onClick={() => onAprobar(p.id)} disabled={busy[p.id]}>
+                        {busy[p.id] ? <Loader2 className="animate-spin" size={15} /> : <CheckCircle2 size={15} />}
+                        {p.estado === 'APROBADO' ? 'Subir a YouTube' : 'Aprobar y publicar'}
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => onDescartar(p.id)} disabled={busy[p.id]}>
+                        <X size={15} /> Descartar
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {propio && (!p || ['ERROR', 'GENERADO', 'APROBADO'].includes(p.estado) || atascada(p)) && (
+                <Button variant="secondary" size="sm" onClick={() => onGenerarShort(s.servicio_id)} disabled={busy[k]}>
+                  {busy[k] ? <Loader2 className="animate-spin" size={15} /> : (p ? <RefreshCw size={15} /> : <Sparkles size={15} />)}
+                  {p ? 'Regenerar short' : 'Generar short'}
+                </Button>
+              )}
               <div className="flex gap-2">
                 <Input
                   placeholder={`Pega el enlace de YouTube del ${TIPO_LABEL[t].toLowerCase()}`}
@@ -915,6 +972,52 @@ function ServicioCard({
 // que lo que se lee aquí es literalmente lo que recibe el cliente. Si Orbit no
 // tiene espejado el cuerpo aprobado en Meta (`texto` en config_operativa), lo
 // dice en vez de hacer pasar el resumen de enlaces por la plantilla.
+// Lo que deja el equipo de agentes en una pieza antes de aprobarla (migr. 251):
+// la alerta de personas, el dictamen del Director y la descripción con la que se
+// va a publicar, que quien aprueba puede corregir o cambiar por otra.
+function RevisionPieza({ p, busy, onDescripcion, red }) {
+  const [texto, setTexto] = useState(null)
+  if (!p || !['GENERADO', 'APROBADO'].includes(p.estado)) return null
+  const rev = p.revision_ia
+  const valor = texto ?? (p.descripcion || '')
+  return (
+    <div className="space-y-2">
+      {p.alerta && (
+        <div className="flex items-start gap-2 text-red-600 text-[12.5px] font-medium bg-red-50 rounded-lg px-3 py-2">
+          <AlertTriangle size={14} className="shrink-0 mt-0.5" /> {p.alerta}
+        </div>
+      )}
+      {rev && (
+        <div className={`rounded-lg px-3 py-2 text-[12.5px] ${rev.veredicto === 'APROBAR' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+          <div className="font-semibold">
+            Agente Director: {rev.veredicto === 'APROBAR' ? 'sin observaciones' : rev.veredicto === 'REVISAR' ? 'pide revisar' : 'no pudo revisar'}
+          </div>
+          {(rev.observaciones || []).length > 0 && (
+            <ul className="list-disc pl-4 mt-1 space-y-0.5">{rev.observaciones.map((o, i) => <li key={i}>{o}</li>)}</ul>
+          )}
+        </div>
+      )}
+      {p.descripcion != null && (
+        <div className="space-y-1.5">
+          <label className="text-[11.5px] text-gray-500">Descripción con la que se publica en {red}</label>
+          <textarea
+            value={valor} onChange={e => setTexto(e.target.value)} rows={4}
+            className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#3D5A27]/30"
+          />
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" disabled={busy || texto == null || texto === p.descripcion}
+              onClick={() => onDescripcion(p.id, { descripcion: texto }).then(() => setTexto(null))}>Guardar texto</Button>
+            <Button size="sm" variant="ghost" disabled={busy}
+              onClick={() => onDescripcion(p.id, { otra: true }).then(() => setTexto(null))}>
+              <RefreshCw size={14} /> Otra descripción
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function PreviewPlantilla({ servicioId }) {
   const [prev, setPrev] = useState(null)
   const [abierto, setAbierto] = useState(true)

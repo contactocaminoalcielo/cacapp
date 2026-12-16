@@ -37,8 +37,9 @@ export async function publicarInstagram({ id, personalId }) {
     return { status: 422, body: { error: 'Instagram no está configurado en el backend (faltan IG_USER_ID / IG_ACCESS_TOKEN).' } }
   }
   const { rows } = await pool.query(
-    `SELECT id, estado, tipo, mascota_nombre, archivo_path, formato
-     FROM public.piezas_digitales WHERE id = $1`,
+    `SELECT id, estado, tipo, mascota_nombre, archivo_path, formato,
+            to_jsonb(pd)->>'descripcion' AS descripcion
+     FROM public.piezas_digitales pd WHERE id = $1`,
     [id]
   )
   const pieza = rows[0]
@@ -52,7 +53,10 @@ export async function publicarInstagram({ id, personalId }) {
   const plantilla = typeof cfg.caption_instagram === 'string'
     ? cfg.caption_instagram
     : 'En memoria de {mascota} 🕊️'
-  const caption = plantilla.replaceAll('{mascota}', pieza.mascota_nombre || '')
+  // Migr. 251: si la pieza trae su propia descripción (redactada por el agente y
+  // revisada al aprobar), esa es la que se publica; la plantilla fija es el respaldo.
+  const caption = (pieza.descripcion || '').trim().slice(0, 2200)
+    || plantilla.replaceAll('{mascota}', pieza.mascota_nombre || '')
 
   let container
   try {

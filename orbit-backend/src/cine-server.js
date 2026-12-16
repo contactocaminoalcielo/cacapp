@@ -1,5 +1,5 @@
 import {pilot,dispatch} from './cine-operacion.js'
-import {prepararEnvioAutomatico,enviarAutomatico} from './digitales.js'
+import {prepararEnvioAutomatico,enviarAutomatico,urlArchivoAbsoluta} from './digitales.js'
 import {providers} from './cine-proveedores.js'
 import {pool} from './db.js'
 import {requireAuth,requireRol} from './auth.js'
@@ -16,7 +16,7 @@ const start=process.env.CINE_DESDE
 const enabled=process.env.CINE_PUBLICAR==='si'&&Number.isFinite(Date.parse(start))
 const reviews=process.env.CINE_PILOTO==='si'?pilot(privateDir,connections.review,async()=>!!(await connections.info()).accounts.claude):null
 const {app,jobs}=cineApi({pool,connections,start,pilot:reviews,requireAuth,requireRol,google:youtube,
-  root:'/cola',privateDir,enabled,prepare:prepararEnvioAutomatico})
+  root:'/cola',privateDir,enabled,prepare:prepararEnvioAutomatico,fileUrl:id=>urlArchivoAbsoluta(id,900)})
 async function tick(){
   try{
     const result=await dispatch({pool,dir:privateDir,start,prepare:prepararEnvioAutomatico,send:enviarAutomatico,youtube})

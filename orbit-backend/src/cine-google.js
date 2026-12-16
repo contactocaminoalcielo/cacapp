@@ -64,11 +64,13 @@ export function google(dir,key){
     if((await channel(access_token)).id!==id)fail('El canal conectado cambió.')
     return headers(access_token)
   }
-  async function publish(auth,file,name,channelId,kids,progress){
+  // `extra` (migr. 251): título y descripción propios, p. ej. para el short. Sin él, todo sigue igual.
+  async function publish(auth,file,name,channelId,kids,progress,extra={}){
     const size=String((await fs.stat(file)).size)
     const start=await send('https://www.googleapis.com/upload/youtube/v3/videos?part=snippet,status&uploadType=resumable&notifySubscribers=false',{
       method:'POST',headers:{...auth,'Content-Type':'application/json','X-Upload-Content-Type':'video/mp4','X-Upload-Content-Length':size},
-      body:JSON.stringify({snippet:{title:('En memoria de '+name).replace(/[<>]/g,'').slice(0,100),description:'Camino al Cielo'},
+      body:JSON.stringify({snippet:{title:(extra.title||'En memoria de '+name).replace(/[<>]/g,'').slice(0,100),
+        description:(extra.description||'Camino al Cielo').replace(/[<>]/g,'').slice(0,4900)},
         status:{privacyStatus:'unlisted',selfDeclaredMadeForKids:kids}})})
     const location=new URL(start.headers.get('location'))
     if(location.protocol!=='https:'||!['www.googleapis.com','youtube.googleapis.com','upload.youtube.com'].includes(location.host))

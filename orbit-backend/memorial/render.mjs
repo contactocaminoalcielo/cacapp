@@ -13,8 +13,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 async function main() {
   const payload = JSON.parse(process.argv[2] || '{}')
   const { name, date, photo, frase, outPath } = payload
-  const compositionId = payload.compositionId === 'MemorialVertical' ? 'MemorialVertical' : 'Memorial'
-  if (!name || !photo || !outPath) throw new Error('Faltan campos (name, photo, outPath)')
+  const esShort = payload.compositionId === 'Short'
+  const compositionId = esShort ? 'Short' : payload.compositionId === 'MemorialVertical' ? 'MemorialVertical' : 'Memorial'
+  const fotos = Array.isArray(payload.photos) ? payload.photos.filter(p => typeof p === 'string' && p).slice(0, 8) : []
+  if (esShort ? (!name || !fotos.length || !outPath) : (!name || !photo || !outPath))
+    throw new Error('Faltan campos (name, photo/photos, outPath)')
 
   await ensureBrowser()
 
@@ -28,7 +31,13 @@ async function main() {
     const n = parseFloat(v)
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d
   }
-  const inputProps = {
+  const inputProps = esShort ? {
+    name,
+    date: date || '',
+    photos: fotos,
+    captions: (Array.isArray(payload.captions) ? payload.captions : []).map(c => String(c || '').slice(0, 60)),
+    frase: String(frase || 'Siempre en nuestro corazón').slice(0, 140),
+  } : {
     name,
     date: date || '',
     photo,

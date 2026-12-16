@@ -310,8 +310,12 @@ export async function listarServicios() {
         client.query(
           `SELECT id, servicio_id, tipo, estado, plataforma, mascota_nombre, fecha_texto,
                   formato, archivo_path, error, url_publica, publicado_auto, ajuste_foto,
-                  generado_en, aprobado_en, publicado_en, updated_at
-           FROM public.piezas_digitales
+                  generado_en, aprobado_en, publicado_en, updated_at,
+                  -- Migr. 251. Por to_jsonb para que el listado no se caiga si el
+                  -- código llega al servidor antes que la migración.
+                  to_jsonb(pd)->>'descripcion' AS descripcion, to_jsonb(pd)->'revision_ia' AS revision_ia,
+                  to_jsonb(pd)->>'alerta' AS alerta
+           FROM public.piezas_digitales pd
            WHERE servicio_id = ANY($1::uuid[])`,
           [ids]
         ),
@@ -458,7 +462,7 @@ let colaRender = Promise.resolve()
 // y para "hace fila detrás de otros trece", así que catorce Generar seguidos se
 // ven exactamente igual que un memorial colgado. Al menos que el log lo diga.
 let enCola = 0
-function encolarRender(piezaId, payload) {
+export function encolarRender(piezaId, payload) {
   const puesto = ++enCola
   if (puesto > 1) log(`[digitales] ${piezaId} en cola, puesto ${puesto}`)
   const turno = colaRender.then(() => runRender(piezaId, payload)).finally(() => { enCola-- })

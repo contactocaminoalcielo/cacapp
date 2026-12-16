@@ -60,6 +60,9 @@ import {
   descartarPieza, servirArchivo, recuperarRendersHuerfanos, jobEnviosDigitales,
 } from './digitales.js'
 import { publicarInstagram } from './digitales-ig.js'
+import {
+  generarShort, jobGenerarDigitales, revisarPendientes, guardarDescripcion, aprobarYPublicar,
+} from './digitales-auto.js'
 import { analizarCuadre } from './cuadres-ia.js'
 import { verificarWebhook, recibirWebhook, listarEventos } from './whatsapp-cloud-webhook.js'
 import {
@@ -1438,7 +1441,14 @@ app.post('/jobs/cierre-sin-fotos', requireJob, async (req, res) => {
 // todo lo publicado antes del corte. `dry=1` permite comprobar sin enviar.
 app.post('/jobs/digitales', requireJob, async (req, res) => {
   try {
-    res.json(await jobEnviosDigitales({ dryRun: req.query.dry === '1' }))
+    const dryRun = req.query.dry === '1'
+    // Migr. 251: antes de enviar, lo que haya que generar y revisar. Cada paso
+    // falla por separado: un render o la IA caídos no pueden frenar los envíos.
+    const generacion = await jobGenerarDigitales({ dryRun })
+      .catch(e => { log('[digitales/job] generar ERROR', e.message); return { error: e.message } })
+    const revision = dryRun ? [] : await revisarPendientes()
+      .catch(e => { log('[digitales/job] revisar ERROR', e.message); return { error: e.message } })
+    res.json({ ...await jobEnviosDigitales({ dryRun }), generacion, revision })
   } catch (e) {
     log('[digitales/job] ERROR', e.message)
     res.status(500).json({ error: e.message })
@@ -2392,6 +2402,39 @@ app.post('/digitales/:id/aprobar', requireAuth, rolDigitales, async (req, res) =
     res.status(r.status).json(r.body)
   } catch (e) {
     log('[digitales/aprobar] ERROR', e.message)
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// ── Digitales automáticos (migr. 251) ──
+// Un solo «Aprobar»: memorial → se aprueba y sale a Instagram; short → queda
+// aprobado y la pantalla lo sube a YouTube por cine-api.
+app.post('/digitales/:id/aprobar-publicar', requireAuth, rolDigitales, async (req, res) => {
+  try {
+    const r = await aprobarYPublicar({ id: req.params.id, personalId: req.personal.id })
+    res.status(r.status).json(r.body)
+  } catch (e) {
+    log('[digitales/aprobar-publicar] ERROR', e.message)
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/digitales/:id/descripcion', requireAuth, rolDigitales, async (req, res) => {
+  try {
+    const r = await guardarDescripcion({ id: req.params.id, descripcion: req.body.descripcion, otra: req.body.otra === true })
+    res.status(r.status).json(r.body)
+  } catch (e) {
+    log('[digitales/descripcion] ERROR', e.message)
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/digitales/short', requireAuth, rolDigitales, async (req, res) => {
+  try {
+    const r = await generarShort({ servicioId: req.body.servicio_id, personalId: req.personal.id })
+    res.status(r.status).json(r.body)
+  } catch (e) {
+    log('[digitales/short] ERROR', e.message)
     res.status(500).json({ error: e.message })
   }
 })

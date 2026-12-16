@@ -44,7 +44,7 @@ export async function deliveryBoard({pool,privateDir,start,prepare,enabled}){
 }
 
 
-export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requireRol,google,root,privateDir,enabled=false}){
+export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requireRol,google,root,privateDir,enabled=false,fileUrl}){
   const app=express()
   app.disable('x-powered-by')
   const jobs=queue({pool,root,privateDir,start,pilot})
@@ -138,6 +138,41 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
       }
       res.json({ok:true})
     })
+  }))
+  // Short (migr. 251). Lo genera y lo guarda orbit-backend; aquí solo se sube al
+  // canal ya conectado, oculto como los videos. APROBADO → PUBLICANDO es la
+  // reserva: dos clics no suben dos veces. Si YouTube ya devolvió el identificador,
+  // el enlace se guarda aunque falle la comprobación posterior: nunca se relanza la carga.
+  app.post('/corto/:id',route(async(req,res)=>{
+    const {id}=req.params
+    if(!/^[0-9a-f-]{36}$/i.test(id))fail('Short no encontrado.',404)
+    if(!enabled||!fileUrl)fail('La publicación en YouTube está apagada.',403)
+    const account=await google.info()
+    if(!account)fail('Conecta el canal de YouTube en Videos.')
+    const {rows:[p]}=await pool.query(`UPDATE public.piezas_digitales pd SET estado='PUBLICANDO',error=NULL,updated_at=now()
+      WHERE id=$1 AND tipo='SHORT' AND estado='APROBADO' AND archivo_path IS NOT NULL
+      RETURNING mascota_nombre AS name,to_jsonb(pd)->>'descripcion' AS description`,[id])
+    if(!p)fail('Aprueba el short antes de publicarlo.')
+    const actor=req.personal.id,file=root+'/corto-'+id+'.mp4'
+    let video
+    const done=url=>pool.query(`UPDATE public.piezas_digitales SET estado='PUBLICADO',url_publica=$2,publicado_auto=true,
+      publicado_por=$3,publicado_en=now(),error=NULL,updated_at=now() WHERE id=$1`,[id,url,actor])
+    const upload=async()=>{
+      try{
+        const auth=await google.authorize(account.id)
+        const source=await fetch(fileUrl(id),{signal:AbortSignal.timeout(300000),redirect:'error'})
+        if(!source.ok||!source.body)fail('No se pudo leer el archivo del short.')
+        await fs.writeFile(file,source.body,{mode:0o600})
+        await done(await google.publish(auth,file,p.name,account.id,false,async v=>{video=v},
+          {title:'En memoria de '+p.name+' #Shorts',description:p.description}))
+      }catch(e){
+        if(video)await done('https://www.youtube.com/watch?v='+video)
+        else await pool.query(`UPDATE public.piezas_digitales SET estado='APROBADO',error=$2,updated_at=now() WHERE id=$1 AND estado='PUBLICANDO'`,
+          [id,'YouTube: '+(e.safe?e.message:'no se pudo subir el short.')])
+      }finally{await fs.rm(file,{force:true})}
+    }
+    upload().catch(()=>console.error('Short requiere conciliación de carga'))
+    res.json({ok:true,estado:'PUBLICANDO'})
   }))
   app.use((err,_req,res,_next)=>{
     if(!res.headersSent)res.status(err.safe?err.status:500).json({error:err.safe?err.message:'No se pudo completar la operación de video.'})
