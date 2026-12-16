@@ -111,24 +111,59 @@ def turn(old,new,u):
     cv.copyTo(face,np.uint8(mask),sheet)
     return sheet
 
-def emblem():
-    logo=Image.open(ASSETS/'img/logo.png').convert('RGBA')
-    logo=logo.crop(logo.getbbox())
-    logo.thumbnail((362,188),Image.Resampling.LANCZOS)
-    paper=Image.new('RGBA',V)
-    x,y=(X-logo.width)//2,(Y-logo.height)//2
-    paper.paste((255,228,180),(x,y,x+logo.width,y+logo.height),logo.getchannel('A'))
-    return layer(paper)
+from vuelo import glow,W,H,SIZE
+from math import pi
+from pelicula import paint,card
 
-def farewell(logo,t):
-    img=over(np.zeros((Y,X,3),np.uint8),logo,ease(t/1.25))
-    for j in range(15):
-        angle=math.tau*j/15+.28*t
-        r=250+8*sin(t*2+j*4)+85*(1-ease(t/1.6))
-        flight(img,t+j*.47,640+r*cos(angle),360+r*sin(angle),
-               22+5*sin(3*j),angle+math.pi,9+j%3)
-    return cv.convertScaleAbs(img,alpha=ease(t/.95))
+def fireflies(im,t,night):
+    for j in range(18):
+        a=j/17
+        phase=t*.63+2.39*j
+        toward=ease((t-62.)/9.)
+        x=.5+.49*sin(6.4*a+.33*t)+.052*sin(phase)
+        y=.51+.39*cos(14.7*a+.47*t)+.064*cos(phase)
+        x=x*(1.-toward)+(.5+.408*cos(2*pi*j/18+.1*t))*toward
+        y=y*(1.-toward)+(.474+.38*sin(2*pi*j/18+.1*t))*toward
+        x,y=round(x*W),round(y*H)
+        strength=(.52+.39*sin(phase*2.))*(.31+night*.55)+.46*toward
+        glow(im,x,y,19+int(11*cos(phase)),strength)
+        if night>.2:
+            cv.circle(im,(x,y),2,(174,220,255),-1,cv.LINE_AA)
 
+
+def logo():
+    art=Image.open(ASSETS/'img/logo.png').convert('RGBA')
+    art=art.crop(art.getbbox())
+    art=art.resize((337,round(337*art.height/art.width)),Image.Resampling.LANCZOS)
+    layer=np.zeros((H,W,4),np.uint8)
+    region=layer[H//2-art.height//2:H//2-art.height//2+art.height,W//2-168:W//2+169]
+    region[:,:,:3]=(208,237,255)
+    region[:,:,3]=np.asarray(art)[:,:,3]
+    return layer
+
+def night_run(camera,p,seconds):
+    # Plano de Mono (segundos 68 a 75). El reloj local sincroniza alas, luces y carrera.
+    title=card(p['name'],W*.5,H*.395,1040,104)
+    mark=logo()
+    speed=1.21 if p['character']=='felino' else 3.64
+    def frame(elapsed):
+        u=elapsed/seconds
+        elapsed=7*u
+        t=68+elapsed
+        r=ease(u)
+        im=camera.frame(t,angle=2.527+.601*r,height=.862+1.57*r,aim=1.119,
+                        distance=4.88+6.18*u,run=1.,travel=t*speed,flare=.168)
+        if im.shape[:2]!=(H,W):im=cv.resize(im,SIZE,interpolation=cv.INTER_CUBIC)
+        night=ease((t-55)/15.)
+        im=cv.transform(im,np.float32([[1.-.231*night,0,0,36*night],[0,1.-.559*night,0,7*night],
+                                       [0,0,1.-.696*night,9*night]]))
+        fireflies(im,t,night)
+        flight(im,t,W*(.348+.326*u),H*(.518-.46*u+.051*sin(2.48*t)),max(9,39-31*u),.61,13)
+        im=cv.convertScaleAbs(im,alpha=1.-.57*ease((elapsed-1.04)/2.38))
+        paint(im,title,ease((elapsed-1.4)/1.1)*ease((5.06-elapsed)/.94))
+        paint(im,mark,ease((elapsed-4.4)/.77)*ease((7-elapsed)/.97))
+        return cv.copyMakeBorder(cv.resize(im,(1280,540),interpolation=cv.INTER_AREA),90,90,0,0,cv.BORDER_CONSTANT)
+    return frame
 
 def plan(p):
     out=[]
@@ -144,8 +179,8 @@ def plan(p):
                     extra=2 if p.get('styleChoice')=='lectura' else 0
                     add('quote',page,max(6,math.ceil(len(page)/13)+1)+extra,phrase=j,page=n)
     duration=sum(s['seconds'] for s in out)
-    closing=max(13,60-duration)
-    add('end',p['name'],closing+(-(duration+closing))%3)
+    out[-1]['seconds']+=max(0,53-duration)+(-(max(53,duration)+7))%3
+    add('end',p['name'],7)
     return out
 
 def verify(p):
@@ -203,18 +238,19 @@ class Film(Decorado):
         # El servidor usa Mesa sin GPU. Componer texto y fotografías siempre a 1280 × 720.
         w,h=(768,432) if os.environ.get('CAMINO_EGL')=='1' else V
         self.french=p['direction'].get('french',False)
-        self.camera=Prado(w,h,felino=self.cat,coat=p['direction']['coat'],
+        self.new_camera=lambda w,h:Prado(w,h,felino=self.cat,coat=p['direction']['coat'],
                           landscape=self.landscape,french=self.french,
                           shape=p['direction'].get('shape'),bib=p['direction'].get('bib',0.),
                           mask=p['direction'].get('mask',0.))
 
+        self.camera=self.new_camera(w,h)
         self.y,self.x=np.mgrid[0:1:180j,0:1:320j]
 
     def shot(self,folder,p,s,start):
         mode=s['style']
         duration=s['seconds']
         copy=s['copy']
-        title=mode in ('title','end')
+        title=mode=='title'
         paper=Image.new('RGBA',V)
         d=ImageDraw.Draw(paper)
         if mode=='photo':
@@ -240,8 +276,9 @@ class Film(Decorado):
                 finally:self.pages=current
             return album_frame
         if mode=='end':
-            logo=emblem()
-            duration-=5
+            self.camera.ctx.release()
+            self.camera=self.new_camera(*((768,324) if os.environ.get('CAMINO_EGL')=='1' else SIZE))
+            return night_run(self.camera,p,duration)
         if mode!='quote':
             mark(d,303,213,70,BROWN)
             if mode=='title':fit(d,'En memoria de',303,155,480,30,1,BROWN)
@@ -250,15 +287,13 @@ class Film(Decorado):
             2 if title else 5,INK)
         text=layer(paper)
         def frame(elapsed):
-            if mode=='end' and elapsed>=duration:
-                return farewell(logo,elapsed-duration)
             u=elapsed/duration
             r=ease(u)
             t=start+elapsed
-            walking=mode=='end' or (mode=='quote' and s['page']%2==1)
+            walking=mode=='quote' and s['page']%2==1
             if walking:
-                angle=2.52+.52*r if mode=='end' else 1.29-.69*r
-                img=self.camera.frame(t,angle=angle,distance=5.3+(2.15 if mode=='end' else -.5)*r,
+                angle=1.29-.69*r
+                img=self.camera.frame(t,angle=angle,distance=5.3-.5*r,
                       height=.69+.45*r,aim=.95,offset=.31,run=1.,travel=t*(1.21 if self.cat else 3.64))
             elif mode=='quote' and s['phrase']==0:
                 img=self.camera.frame(t,angle=.59-.62*r,distance=3.92-.53*r,height=.62-.18*r,
@@ -267,13 +302,12 @@ class Film(Decorado):
                 img=self.camera.frame(t,angle=-.49+.83*r,distance=3.99-.48*r,height=.97+.38*r,
                         aim=1.08,offset=.305,look=-.25+.11*sin(t),tilt=.115*sin(1.53*t),flare=.32)
             if img.shape[:2]!=(Y,X):img=cv.resize(img,V,interpolation=cv.INTER_CUBIC)
-            if mode=='title' or self.landscape or mode=='end':
-                flight(img,t,(1020+135*u if mode=="end" else 595+533*u),197+65*sin(t*1.9)-95*u,74-42*r,1.19+.44*cos(t*1.9),14)
+            if title or self.landscape:
+                flight(img,t,595+533*u,197+65*sin(t*1.9)-95*u,74-42*r,1.19+.44*cos(t*1.9),14)
             edge=.447+.009*np.sin(self.y*4.54+u*3.26)+.007*np.cos(self.y*10.+t*.52)
             m=np.clip((self.x-edge+.04)/.095,0,1)
             img=blend(self.sky,img,cv.resize(np.uint8(255*m*m*(3.-2.*m)),V))
             img=over(img,text,ease((elapsed-.3)/.71)*ease((duration-elapsed)/.6))
-            if mode=='end':return cv.convertScaleAbs(img,alpha=ease((duration-elapsed)/1.55))
             return img
         return frame
 
