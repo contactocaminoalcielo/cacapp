@@ -2,7 +2,7 @@
 
 Entra en Digitales → Videos. La API consulta los pedidos de VIDEO en proceso cada cinco minutos y arma la cola privada. El pedido debe tener nombre, cinco fotos del mismo servicio, cinco cualidades y dos dedicatorias. Se omiten pedidos cancelados, entregados, enviados o ya publicados. Cada selección tiene una huella y cada corte un identificador. Si se corrigen los datos de origen, el corte anterior pierde acceso desde la bandeja. Para cambiar una foto usa una URL diferente.
 
-La edición de cine dura al menos un minuto y termina con el logo durante la carrera tras la mariposa. El motor sin red genera una ilustración aproximada de perro o gato con el color estimado. Si faltan referencias claras usa el paisaje. Va de un pedido en uno, con dos CPU como límite y Mesa sin GPU. El archivo se compone en 1280 × 720 y se escala a 1920 × 1080. La capa 3D se calcula en 816 × 360. La ilustración no reproduce fielmente cada animal. La detección de personas es orientativa. Examina los originales y el sonido.
+La edición de cine dura al menos un minuto y termina con el logo durante la carrera tras la mariposa. El motor sin red genera una ilustración aproximada de perro o gato con el color estimado. Si faltan referencias claras usa el paisaje. Va de un pedido en uno, con dos CPU como límite y Mesa sin GPU. El archivo se compone en 1280 × 720 y se escala a 1920 × 1080. En el servidor, la capa 3D se calcula en 768 × 432 y el cierre en 768 × 324. La ilustración no reproduce fielmente cada animal. La detección de personas es orientativa. Examina los originales y el sonido.
 
 Los roles Administrador, Coordinador y Productor pueden acceder si tienen Digitales. Las alternativas de montaje son automático, dedicatorias pausadas y paisaje. Crear un corte vuelve a tomar la selección de Orbit. Antes de aprobar revisa el MP4. Aprobar sin publicar deja un registro privado y bloquea cambios en ese corte. Un pedido con advertencia de privacidad no se puede subir mediante el módulo.
 
@@ -46,3 +46,13 @@ El personaje acompaña los cinco recuerdos. Corre en el segundo y cuarto, durant
 Cada montaje nuevo agrupa las cinco respuestas en una frase durante la carrera después de la tercera fotografía. Los planos de fotos no llevan rótulos individuales. La frase se puede revisar en Equipo de producción → Montaje. Las dos dedicatorias mantienen su orden y contenido. Los textos largos se distribuyen en varias tomas de hasta dos líneas y la duración se adapta a la lectura.
 
 El módulo semblanza.py usa reglas locales en español. Distingue adjetivos y sustantivos conocidos, corrige algunas tildes en la frase generada y conserva la selección original. Si no reconoce la combinación, cita las respuestas sin asumir que son rasgos. Revisar nombres propios y respuestas ambiguas antes de aprobar. Ejecutar python -m unittest test_semblanza test_prado test_morfologia test_equipo en el entorno del motor.
+
+## Rendimiento del motor
+
+El contenedor trabaja sin red, en serie y con un límite de dos CPU. Con `CINE_GEOMETRIA=1` y Mesa en el servidor, las tomas con texto descartan solo las columnas cubiertas por el fondo del rótulo. Se deja margen para la interpolación y la luz. La carrera final usa todo el ancho.
+
+El motor recuerda hasta 320 MiB de mapas de distancia y material comprimidos sin pérdida en la memoria del proceso. Las claves distinguen especie, morfología, pose, cámara, tamaño y tiempo. Se calcula de nuevo la apariencia con el pelaje y las marcas actuales. Los mapas no contienen fotos, textos ni colores. La memoria comienza vacía en cada reinicio. El primer cálculo o un cambio de pose puede requerir el trabajo completo.
+
+Para comparar muestras, ejecutar `python validar_geometria.py` dentro de una instancia aislada de la imagen con `CAMINO_EGL=1`. La prueba compara las huellas de los píxeles con y sin la optimización, también cuando cambia el pelaje. Para desactivar el uso de mapas y el recorte, configurar `CINE_GEOMETRIA=0` y recrear solo el motor con la cola libre.
+
+En `resultado.json`, `renderSeconds` es el tiempo de proceso sin la espera en cola. `stageSeconds` acumula segundos por tipo de escena y control de calidad. La suma excluye preparación, audio y cierre del codificador. `geometryHits` y `geometryMisses` cuentan accesos a mapas ya calculados y cálculos nuevos. Al comparar tiempos se deben anotar la duración, el número de escenas 3D, el uso de mapas y la carga del host.

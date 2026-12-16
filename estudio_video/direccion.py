@@ -1,5 +1,5 @@
 """El vuelo. Dedicatorias originales y semblanza compuesta con las cualidades de Orbit."""
-import re, json, math, subprocess, tempfile, os
+import re, json, math, subprocess, tempfile, os, time
 from pathlib import Path
 from math import sin,cos
 from PIL import Image,ImageDraw,ImageEnhance
@@ -295,6 +295,7 @@ class Film(Decorado):
                           mask=p['direction'].get('mask',0.))
 
         self.camera=self.new_camera(w,h)
+        self.camera.covered = os.getenv('CINE_GEOMETRIA') == '1'
         self.y,self.x=np.mgrid[0:1:180j,0:1:320j]
 
     def shot(self,folder,p,s,start):
@@ -383,6 +384,7 @@ def encode(film,folder,p,progress):
         sound(work/'mix.wav',duration,p['scenes'])
         equipo.mix(p,work/'mix.wav')
         progress(4)
+        timings=p['stageSeconds']={}
         cmd=['ffmpeg','-v','error','-nostdin','-f','rawvideo','-pix_fmt','bgr24','-s',f'{X}x{Y}',
              '-r',str(FPS),'-i','pipe:0','-i','mix.wav','-vf','scale=1920:1080:flags=lanczos,setsar=1',
              '-c:v','libx264','-pix_fmt','yuv420p','-threads','3','-preset','veryfast','-crf','16',
@@ -391,6 +393,7 @@ def encode(film,folder,p,progress):
             k=0
             last=None
             for i,s in enumerate(p['scenes']):
+                started=time.monotonic()
                 shot=film.shot(folder,p,s,k/FPS)
                 count=s['seconds']*FPS
                 for j in range(count):
@@ -408,9 +411,12 @@ def encode(film,folder,p,progress):
                     k+=1
                     if k%48==0:progress(4+int(90*k/total))
                 last=img
+                key=s['style']
+                timings[key]=round(timings.get(key,0)+time.monotonic()-started,3)
             encoder.stdin.close()
             if encoder.wait(timeout=120):raise ValueError('Error al comprimir la película.')
         progress(96)
+        started=time.monotonic()
         v,a=json.loads(run(['ffprobe','-v','error','-show_streams','-of','json','final.mp4'],work))['streams']
         if (v['codec_name']!='h264' or int(v['nb_frames'])!=total or a['codec_name']!='aac' or
             a['channels']!=2 or v['avg_frame_rate']!='24/1' or
@@ -418,5 +424,6 @@ def encode(film,folder,p,progress):
             raise ValueError('Archivo incompleto o audio desincronizado.')
         p['qualityReport']=audit(folder,p['scenes'],work/'final.mp4')
         equipo.quality(p,folder)
+        timings['quality']=round(time.monotonic()-started,3)
         (work/'final.mp4').replace(folder/'video.mp4')
     return sha(folder/'video.mp4')

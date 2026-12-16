@@ -4,6 +4,7 @@ from pathlib import Path
 from motor import sha,inspect_image,ASSETS
 from direccion import prepare,render
 from vision_local import detector
+from geometria import geometry
 import tempfile
 
 ROOT=Path('/cola')
@@ -31,9 +32,11 @@ def process(folder):
         p['photos'].append(f)
     prepare(folder,p)
     progress(3)
+    hits,misses=geometry.hits,geometry.misses
     video=render(folder,p,progress)
     progress(99)
     write(folder,dict(state='revisar',progress=100,digest=video,seconds=p['seconds'],
+          stageSeconds=p.get('stageSeconds'),geometryHits=geometry.hits-hits,geometryMisses=geometry.misses-misses,
           renderSeconds=round(time.monotonic()-start),character=p['character'],model=p['direction'].get('model'),privateOnly=p['privateOnly'],
           policyVersion=p.get('policyVersion',0),team=p['team'],warnings=p['warnings'],quality=p['qualityReport'],style=p['styleChoice'],template='album-nocturno',variant=p['direction'].get('variant')))
 

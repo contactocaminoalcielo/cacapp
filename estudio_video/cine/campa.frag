@@ -15,7 +15,12 @@ uniform mat3 axes,head;
 uniform float lens,clockT,travel,run,nap,bob,ear,blink,focusDist,side;
 uniform vec3 legs[16];
 uniform sampler2D valley;
-out vec4 frag;
+layout(location=0) out vec4 frag;
+#ifdef GEOMETRY
+layout(location=1) out vec2 surface;
+uniform sampler2D geometryMap;
+uniform bool reuseGeometry;
+#endif
 float sq(float x){return x*x;}
 float ell(vec3 p,vec3 r){return (length(p/r)-1.)*min(r.x,min(r.y,r.z));}
 float bone(vec3 p,vec3 a,vec3 b,float r,float s){
@@ -227,10 +232,24 @@ void main(){
  float z=max(.04,max(lo.x,max(lo.y,lo.z))),end=min(hi.x,min(hi.y,hi.z));
  float floorZ=rd.y<0.?-cam.y/rd.y:1000.;
  end=min(end,floorZ);
+#ifdef GEOMETRY
+ // Distancia original y número de material en RG32F, nunca el color del animal.
+ surface=vec2(0.);
+ if(reuseGeometry){
+   vec2 point=texelFetch(geometryMap,ivec2(gl_FragCoord.xy),0).rg;
+   if(point.x>0.){
+     vec3 color=shade(cam+rd*point.x,rd,point.y);
+     frag=vec4(color,clamp(abs(point.x-focusDist)*.021,0.,.34));gl_FragDepth=point.x/90.;return;
+   }
+ }else
+#endif
  if(!landscape && z<end){
   for(int i=0;i<83;i++){
     vec2 x=dog(cam+rd*z);
     if(x.x<.0014+.00035*z){
+#ifdef GEOMETRY
+      surface=vec2(z,x.y);
+#endif
       vec3 color=shade(cam+rd*z,rd,x.y);
       frag=vec4(color,clamp(abs(z-focusDist)*.021,0.,.34));gl_FragDepth=z/90.;return;
     }

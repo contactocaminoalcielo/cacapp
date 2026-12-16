@@ -32,7 +32,7 @@ services:
       - /opt/orbit-cine/privado:/privado
       - /opt/orbit-cine/keys:/keys:ro
   cine-motor:
-    image: orbit-cine-render:pausas1
+    image: orbit-cine-render:rapido1
     restart: unless-stopped
     init: true
     network_mode: none
@@ -45,6 +45,7 @@ services:
     tmpfs: ["/tmp:size=400m"]
     environment:
       CAMINO_EGL: "1"
+      CINE_GEOMETRIA: "1"
     volumes:
       - /opt/orbit-cine/cola:/cola
       - /opt/orbit-cine/model:/model:ro

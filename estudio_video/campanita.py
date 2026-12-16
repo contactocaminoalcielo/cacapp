@@ -5,6 +5,7 @@ from math import sin,cos,pi,exp
 import moderngl as gl
 import os
 import time
+from geometria import geometry
 
 ART=Path(__file__).with_name('cine')
 FULL="""#version 330
@@ -30,7 +31,16 @@ class Prado:
             p=ctx.program(vertex_shader=v,fragment_shader=f)
             return p,ctx.vertex_array(p,[])
         def src(n):return (ART/n).read_text(encoding='utf8')
-        self.dog=program(FULL,src('felino.frag' if felino else 'campa.frag'))
+        self.memo = headless and not landscape and os.getenv('CINE_GEOMETRIA') == '1'
+        self.covered = False
+        surface = src('felino.frag' if felino else 'campa.frag')
+        if self.memo:
+            self.model = (self.size, felino, french, tuple(shape or ()))
+            surface = surface.replace('#version 330', '#version 330\n#define GEOMETRY')
+            if not felino:
+                surface = surface.replace('uniform bool landscape,french;',
+                    'uniform bool landscape; const bool french=' + ('true' if french else 'false') + ';')
+        self.dog=program(FULL,surface)
         put(self.dog[0],coat=tuple(coat or (0.,0.,0.)),landscape=landscape,french=french,
             shape=tuple(float(x) for x in (shape or (1,1,1,1 if felino or french else -1))),bib=bib,faceMask=mask)
         self.grass=program(src('prado.vert'),"""#version 330
@@ -49,7 +59,13 @@ void main(){
         self.sky.build_mipmaps()
         self.raw=ctx.texture(self.size,4,dtype='f2')
         self.raw.repeat_x=self.raw.repeat_y=False
-        self.scene=ctx.framebuffer([self.raw],ctx.depth_renderbuffer(self.size))
+        depth=ctx.depth_renderbuffer(self.size)
+        self.scene=ctx.framebuffer([self.raw],depth)
+        if self.memo:
+            self.distances=ctx.texture(self.size,2,dtype='f4')
+            self.distances.filter=(gl.NEAREST,gl.NEAREST)
+            self.capture=ctx.framebuffer([self.raw,self.distances],depth)
+            self.dog[0]['geometryMap']=1
         self.film=ctx.simple_framebuffer(self.size,components=4)
     def frame(self,t,angle=.24,distance=3.25,height=1.12,aim=1.,offset=0.,run=0.,nap=0.,travel=0.,look=.0,tilt=0.,flare=.42,focus=0.):
         phase=t*10.55
@@ -88,14 +104,41 @@ void main(){
         axes=ry(offset)@np.array([right,up,front]).T
         args=dict(cam=tuple(cam),axes=axes.T,size=self.size,head=brow,clockT=t,lens=1.44,bob=bob,run=run,nap=nap,blink=blink,
             legs=np.array(legs),ear=flaps,travel=travel,focusDist=np.linalg.norm(cam-[0,aim,.53])+focus,flare=flare)
-        self.scene.use()
-        self.scene.clear(depth=1.)
+        # La máscara de texto empieza como mínimo en x=.391. Reservar 44 px
+        # adicionales para el filtro de luz, el mip de nivel 3 y el escalado.
+        masked = self.covered and self.size == (768,432)
+        rect = (256,0,512,432) if masked else None
+        target = self.scene
+        miss = False
+        if self.memo:
+            # Todos los parámetros que afectan al primer impacto. El color, la
+            # iluminación, los bigotes y la vegetación siempre se calculan de nuevo.
+            key = (self.model, masked, t, angle, distance, height, aim, offset, run, nap, look, tilt)
+            raw = geometry.get(key, self.size[0]*self.size[1]*8)
+            miss = raw is None
+            if miss:
+                target = self.capture
+                self.sky.use(1)
+            else:
+                self.distances.write(raw)
+                self.distances.use(1)
+            args['reuseGeometry'] = not miss
+        target.use()
+        target.scissor=None
+        target.clear(depth=1.)
+        target.scissor=rect
         self.ctx.enable(gl.DEPTH_TEST)
         self.sky.use(0)
-        for (pg,vao),n in [(self.dog,3),(self.grass,3*118000)]:
-            put(pg,**args)
-            vao.render(vertices=n)
+        put(self.dog[0],**args)
+        self.dog[1].render(vertices=3)
+        if miss:
+            geometry.put(key,self.distances.read())
+            self.scene.use()
+            self.scene.scissor=rect
+        put(self.grass[0],**args)
+        self.grass[1].render(vertices=3*118000)
         self.film.use()
+        self.film.scissor=(288,0,480,432) if masked else None
         self.ctx.disable(gl.DEPTH_TEST)
         self.raw.use(0)
         self.raw.build_mipmaps(max_level=4)
