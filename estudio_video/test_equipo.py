@@ -65,6 +65,16 @@ class Team(unittest.TestCase):
         equipo.editor(p)
         self.assertEqual(p['styleChoice'],'normal')
 
+    def test_restore(self):
+        data=np.full((100,100,3),60,np.uint8)
+        data[:,50:]=160
+        image=equipo.Image.fromarray(data)
+        output=np.array(equipo.restore(image))
+        self.assertTrue(np.array_equal(data,np.array(image)))
+        self.assertEqual(data.shape,output.shape)
+        self.assertLessEqual(np.abs(output.astype(float)-data).max(),10)
+        self.assertGreater(output[35,50,0],data[35,50,0])
+
     def test_integrity(self):
         with self.assertRaises(ValueError):
             equipo.quality(dict(qualityReport=dict(shots=1,samples=3),scenes=[{}],seconds=60))

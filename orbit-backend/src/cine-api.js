@@ -1,3 +1,4 @@
+import {eligible,releasePath,switches} from './cine-operacion.js'
 import express from 'express'
 import fs from 'node:fs/promises'
 import {createReadStream} from 'node:fs'
@@ -11,10 +12,10 @@ async function digest(file){
   for await(const data of createReadStream(file))sum.update(data)
   return sum.digest('hex')
 }
-export function cineApi({pool,connections,requireAuth,requireRol,google,root,privateDir,enabled=false}){
+export function cineApi({pool,connections,start,pilot,requireAuth,requireRol,google,root,privateDir,enabled=false}){
   const app=express()
   app.disable('x-powered-by')
-  const jobs=queue({pool,root,privateDir})
+  const jobs=queue({pool,root,privateDir,start,pilot})
   const route=fn=>(req,res,next)=>Promise.resolve(fn(req,res)).catch(next)
   app.use((_req,res,next)=>{res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});next()})
   app.get('/google/callback',route(async(req,res)=>{
@@ -23,7 +24,8 @@ export function cineApi({pool,connections,requireAuth,requireRol,google,root,pri
   }))
   app.use(requireAuth,requireRol('COORDINADOR','ADMIN','PRODUCTOR'),express.json({limit:'32kb'}))
   app.get('/proveedores',requireRol('ADMIN'),route(async(_req,res)=>{
-    res.json(await connections.info())
+    const entries=pilot?await pilot.ledger():[]
+    res.json({...await connections.info(),pilot:pilot?{attempts:entries.length,usd:entries.reduce((v,e)=>v+(e.usd||0),0)}:null})
   }))
   app.post('/proveedores',requireRol('ADMIN'),route(async(req,res)=>{
     res.json(await jobs.serial('proveedores',()=>connections.update(req.body,req.personal.id)))
@@ -68,9 +70,10 @@ export function cineApi({pool,connections,requireAuth,requireRol,google,root,pri
       if(await digest(file)!==b.digest)fail('El archivo cambió. Vuelve a generarlo.')
       const actor=req.personal.id
       if(b.publish===true){
-        if(!enabled||result.privateOnly!==false||b.permission!==true||b.onlyPet!==true||
+        if(!enabled||!eligible(p,start)||!await switches(pool)||result.privateOnly!==false||b.permission!==true||b.onlyPet!==true||
            typeof b.kids!=='boolean'||!b.channel||!b.evidence?.trim()||b.evidence.length>160)
           fail('Faltan permisos de difusión, audiencia o autorización para publicar.',403)
+        if(!['revisar'].includes(result.state))fail('Revisar corte.')
         const auth=await google.authorize(b.channel)
         await jobs.active(id)
         job.upload={state:'subiendo',channel:b.channel,actor,at:Date.now(),evidence:b.evidence,kids:b.kids}
@@ -84,6 +87,7 @@ export function cineApi({pool,connections,requireAuth,requireRol,google,root,pri
               Object.assign(job.upload,{video,state:'procesando'});await save()
             })
             await jobs.active(id)
+            await write(releasePath(privateDir,p.service),{evidence:b.evidence.trim(),url,channel:b.channel,actor,at:Date.now(),createdAt:p.createdAt})
             const saved=await registrarVideoEstudio(pool,actor,{service:p.service,item:p.item,url,revision:revision(p),
               approved:true,deliver:true,privacy:'unlisted'})
             if(!saved.body?.ok)fail('Verifica el registro en Orbit.')

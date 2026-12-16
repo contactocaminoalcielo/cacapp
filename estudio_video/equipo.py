@@ -1,5 +1,6 @@
 """Equipo de producción local. Cada etapa devuelve decisiones, nunca permisos."""
 import wave
+from pelicula import cv
 import numpy as np
 from vision_local import profile, SPECIES, detect
 from morfologia import adapt
@@ -56,6 +57,17 @@ def camera(e,w,h):
         return max(-room,min(room,delta))
     return (zoom,offset(x,r,w,1280),offset(y,b,h,564))
 
+def restore(image):
+    # Modificar solo luminancia. Evitar inventar textura en imágenes oscuras o ruidosas.
+    lab=cv.cvtColor(np.asarray(image.convert('RGB')),cv.COLOR_RGB2LAB)
+    y=lab[:,:,0].astype('f')
+    detail=y-cv.GaussianBlur(y,(5,5),.95)
+    if np.median(np.abs(detail))>6 or y.std()<8:return image
+    broad=y-cv.GaussianBlur(y,(0,0),6)
+    delta=np.where(np.abs(detail)>2,.23*detail,0)+.065*broad
+    lab[:,:,0]=np.clip(y+np.clip(delta,-6,6),0,255).round().astype('uint8')
+    return Image.fromarray(cv.cvtColor(lab,cv.COLOR_LAB2RGB))
+
 def photography(folder,p,film):
     expected=SPECIES.get((p.get('species') or '').strip().lower())
     d=p['direction']
@@ -79,7 +91,7 @@ def photography(folder,p,film):
             d['moves'][i]=(1.,0.,0.)
             retry+=1
         else:framed+=1
-    note(p,'Fotografía',f'Acercamientos verificados · {framed}. Fotos completas · {len(p["photos"])-framed}. Encuadres corregidos · {retry}.')
+    note(p,'Fotografía',f'Nitidez adaptativa en luminancia. Acercamientos verificados · {framed}. Fotos completas · {len(p["photos"])-framed}. Encuadres corregidos · {retry}.')
 
 def mix(p,path):
     with wave.open(str(path),'rb') as track:

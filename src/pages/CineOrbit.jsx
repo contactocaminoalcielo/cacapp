@@ -21,7 +21,7 @@ function Corte({job,run,busy,account,enabled}){
     }).catch(e=>{if(!closed)setError(e.message)})
     return ()=>{closed=true;if(url)URL.revokeObjectURL(url)}
   },[job.id,job.cut,ready])
-  const mayPublish=account&&enabled&&job.privateOnly===false
+  const mayPublish=account&&enabled&&job.eligible&&job.privateOnly===false
   const save=publish=>run(job.id+'/aprobar',{cut:job.cut,digest:job.digest,checked,publish,
     channel:account?.id,kids:kids==='si',permission:consent,onlyPet,evidence},
     publish?'Carga iniciada. La entrega a la familia sigue apagada.':'Aprobación guardada en Orbit.')
@@ -46,6 +46,12 @@ function Corte({job,run,busy,account,enabled}){
         <dt className="font-medium">{role}</dt><dd>{decision}</dd>
       </div>)}</dl>
     </details>}
+    {job.review&&<div className="rounded-lg bg-teal-50 text-teal-950 p-3 text-sm">
+      <strong>Claude · Revisión técnica</strong>
+      <p>{job.review.note||'Sin respuesta confirmada. Revisa el corte manualmente.'}</p>
+      <p className="mt-1">Solo métricas del archivo. El parecido requiere tu revisión.</p>
+    </div>}
+    {enabled&&job.eligible===false&&<p className="text-sm text-gray-600">Pedido anterior a la activación. Sin publicación ni entrega automática.</p>}
     {job.model&&<p className="text-sm">Base 3D · {job.model}. Compara cara, orejas y pelaje con las fotos antes de aprobar.</p>}
     {job.warnings?.length>0&&<div className="bg-amber-50 text-amber-900 text-sm p-3 rounded-lg">{job.warnings.map((w,i)=><p key={i}>{w}</p>)}</div>}
     <details className="text-sm"><summary className="cursor-pointer font-semibold">Selección de la familia</summary>
@@ -68,7 +74,7 @@ function Corte({job,run,busy,account,enabled}){
         <label className="block"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> Verifiqué la autorización de difusión.</label>
         <input className="border rounded-lg w-full p-2" maxLength={160} placeholder="Referencia de autorización en Orbit" value={evidence} onChange={e=>setEvidence(e.target.value)}/>
         <select className="border p-2 rounded-lg mr-2" value={kids} onChange={e=>setKids(e.target.value)}><option value="">¿Dirigido a niños?</option><option value="no">No</option><option value="si">Sí</option></select>
-        <Button disabled={!checked||!src||!onlyPet||!consent||!kids||!evidence.trim()||busy} onClick={()=>save(true)}>Aprobar y subir oculto</Button>
+        <Button disabled={!checked||!src||!onlyPet||!consent||!kids||!evidence.trim()||busy} onClick={()=>save(true)}>Aprobar, subir oculto y entregar al completar el pedido</Button>
       </div>}
     </div>}
   </article>

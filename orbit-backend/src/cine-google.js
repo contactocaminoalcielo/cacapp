@@ -87,6 +87,14 @@ export function google(dir,key){
     }
     fail('Revisa el estado de procesamiento en YouTube Studio.')
   }
-  return {begin,finish,authorize,publish,info:async()=> (await load())?.account||null,
+  async function verify(channelId,url){
+    const auth=await authorize(channelId)
+    const id=new URL(url).searchParams.get('v')
+    const {items}=await (await send(api+'/videos?part=status,snippet&id='+encodeURIComponent(id),{headers:auth})).json()
+    const item=items?.[0]
+    if(!item||item.id!==id||item.snippet.channelId!==channelId||item.status.privacyStatus!=='unlisted'||item.status.uploadStatus!=='processed')
+      fail('Verifica canal y visibilidad antes de entregar.')
+  }
+  return {begin,finish,authorize,publish,verify,info:async()=> (await load())?.account||null,
     disconnect:async()=>{pending=null;await fs.rm(file,{force:true})}}
 }

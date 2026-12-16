@@ -189,3 +189,36 @@ test('API de video valida los catálogos, cifra las claves y mantiene la producc
   assert.deepEqual(Object.keys(state.accounts),['claude'])
   assert.equal(calls.length,3)
 })
+
+import {eligible,model,pilot,switches} from '../orbit-backend/src/cine-operacion.js'
+test('El corte de activación excluye históricos y requiere el interruptor exclusivo',async()=>{
+  const start='2026-12-16T10:00:00Z'
+  assert.equal(eligible({},start),false)
+  assert.equal(eligible({createdAt:'2026-12-16T09:59:59Z'},start),false)
+  assert.equal(eligible({createdAt:'2026-12-16T10:00:01Z'},start),true)
+  assert.equal(eligible({createdAt:start},undefined),false)
+  assert.equal(idFor({...row,createdAt:start}),id)
+  assert.equal(revision({...row,createdAt:start}),revision(row))
+  for(const general of [true,false]){
+    const pool={query:async()=>({rows:[{clave:'envio_automatico_activo',valor:general},{clave:'envio_estudio_activo',valor:true}]})}
+    assert.equal(await switches(pool),!general)
+  }
+})
+test('Piloto persistente, solo métricas, diez intentos incluso ante fallos',async t=>{
+  const {privateDir}=await setup(t)
+  const sent=[]
+  const result={name:'NO_ENVIAR',warnings:['NO_ENVIAR'],state:'revisar',seconds:75,quality:{shots:10,samples:150,rmsDb:-16,maxDifference:1}}
+  const api=async body=>{
+    sent.push(body)
+    if(sent.length===1)throw Error()
+    return {model,content:[{type:'text',text:'Revisar'}],usage:{input_tokens:120,output_tokens:50}}
+  }
+  for(let n=0;n<13;n++){
+    const p=pilot(privateDir,api)
+    await p.review(String(n),result)
+    await p.review(String(n),result)
+  }
+  assert.equal(sent.length,10)
+  assert.ok(!JSON.stringify(sent).includes('NO_ENVIAR'))
+  assert.equal((await pilot(privateDir,api).ledger())[0].state,'sin confirmar')
+})

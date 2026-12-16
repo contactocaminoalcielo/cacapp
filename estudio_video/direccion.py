@@ -151,7 +151,7 @@ class Film:
             zoom,dx,dy=p['direction'].get('moves',{}).get(i,(1.,0.,0.))
             original=ImageEnhance.Brightness(original).enhance(min(p['photos'][i]['gain'],1.14))
             original.thumbnail((1750,1750),Image.Resampling.LANCZOS)
-            ref=bgr(original)
+            ref=bgr(equipo.restore(original))
             h,w=ref.shape[:2]
             # El borde de la fotografía queda fijo y se mezcla con la luz del prado.
             scale=min(640/w,564/h)

@@ -1,3 +1,4 @@
+import {eligible} from './cine-operacion.js'
 import fs from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
 import path from 'node:path'
@@ -8,7 +9,7 @@ SELECT row_to_json(sel) AS pedido FROM (
   SELECT s.id AS service, sr.id AS item, m.nombre AS name, r.campos_texto AS fields,
          sr.imagenes_cliente_urls AS urls, sr.datos_cliente AS words, r.max_fotos AS expected,
          count(*) over(partition by s.id) AS copies, s.fecha_imagenes_recibidas AS received,
-         esp.nombre AS especie, m.raza AS raza
+         esp.nombre AS especie, m.raza AS raza,s.created_at AS "createdAt"
     FROM public.config_operativa c
     JOIN public.recordatorios r ON r.id::text=c.valor->>'VIDEO'
     JOIN public.servicio_recordatorios sr ON sr.recordatorio_id=r.id
@@ -26,8 +27,8 @@ SELECT row_to_json(sel) AS pedido FROM (
 ) sel`
 export const hash = data => createHash('sha256').update(data).digest('hex')
 // Mantener los cortes existentes al incorporar metadatos de raza.
-export const idFor = ({raza,...p}) => huellaSeleccion(p)
-export const revision = ({especie,raza,...selection}) => huellaSeleccion(selection)
+export const idFor = ({raza,createdAt,...p}) => huellaSeleccion(p)
+export const revision = ({especie,raza,createdAt,...selection}) => huellaSeleccion(selection)
 export const fail = (message, status=409) => {throw Object.assign(new Error(message),{safe:true,status})}
 export const styles=['normal','lectura','paisaje']
 export function validate(p){
@@ -66,7 +67,7 @@ export async function download(url){
   return Buffer.concat(parts)
 }
 
-export function queue({pool,root,privateDir,fetchPhoto=download}){
+export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
   const get=async()=> (await pool.query(sql)).rows.map(r=>r.pedido)
   const jobDir=id=>path.join(root,id)
   const dataFile=id=>path.join(privateDir,id+'.json')
@@ -178,20 +179,23 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
       for(const p of rows){
         const id=idFor(p)
         try{
-          const {job,folder}=await load(id)
+          const {job,folder,result}=await load(id)
           if(!job)await create(p,'normal',null)
           else await fs.unlink(path.join(folder,'retirado')).catch(e=>{if(e.code!=='ENOENT')throw e})
           issues.delete(id)
+          if(pilot&&eligible(p,start)&&job&&!job.approval&&!job.upload)
+            await pilot.review(job.cut,result).catch(()=>console.error('Piloto de video no disponible'))
         }catch(e){issues.set(id,e.safe?e.message:'La descarga falló. Se reintentará automáticamente.')}
       }
     }catch{problem=true}finally{syncing=false}
   }
   async function list(){
     const rows=await get()
+    const reviews=pilot?await pilot.ledger():[]
     const jobs=await Promise.all(rows.map(async p=>{
       const id=idFor(p),{job,result}=await load(id)
       const state=job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
-      return {id,name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
+      return {id,eligible:eligible(p,start),review:reviews.find(e=>e.cut===job?.cut),name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
         choice:result?.style||job?.choice,progress:result?.progress||0,seconds:result?.seconds,
         policyVersion:result?.policyVersion,team:result?.team,model:result?.model,quality:result?.quality,digest:result?.digest,privateOnly:result?.privateOnly,
         warnings:result?.warnings||[],error:result?.error||issues.get(id),

@@ -1,7 +1,7 @@
 name: orbit-cine
 services:
   cine-api:
-    image: orbit-cine-api:conectar1
+    image: orbit-cine-api:operacion1
     restart: unless-stopped
     init: true
     read_only: true
@@ -19,13 +19,20 @@ services:
       PGPASSWORD: ${PGPASSWORD:?}
       JWT_SECRET: ${JWT_SECRET:?}
       CINE_PRODUCIR: ${CINE_PRODUCIR:-no}
-      CINE_PUBLICAR: "no"
+      CINE_PUBLICAR: ${CINE_PUBLICAR:-no}
+      CINE_DESDE: ${CINE_DESDE:-}
+      CINE_PILOTO: ${CINE_PILOTO:-no}
+      WHATSAPP_OPERATIONAL_TRANSPORT: META
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v26.0}
+      WHATSAPP_WABA_ID: ${WHATSAPP_WABA_ID:-}
+      WHATSAPP_ALLOWED_PHONE_IDS: ${WHATSAPP_ALLOWED_PHONE_IDS:-}
     volumes:
       - /opt/orbit-cine/cola:/cola
       - /opt/orbit-cine/privado:/privado
       - /opt/orbit-cine/keys:/keys:ro
   cine-motor:
-    image: orbit-cine-render:admin1
+    image: orbit-cine-render:operacion1
     restart: unless-stopped
     init: true
     network_mode: none

@@ -27,6 +27,7 @@ export default function ProveedoresCine(){
   return <section className="border-t pt-5 space-y-4">
     <h2 className="font-semibold">Conexiones de API para video</h2>
     <p className="text-sm text-gray-600">Verificar consulta los modelos de la cuenta. No genera contenido ni confirma saldo. Para OpenAI usa una clave de proyecto, independiente de tu sesión de ChatGPT.</p>
+    {data?.pilot&&<p className="text-sm bg-teal-50 rounded-lg p-3 text-teal-900">Piloto de revisión técnica · Claude Haiku 4.5 · {data.pilot.attempts}/10 intentos · USD {data.pilot.usd.toFixed(4)} estimados en respuestas confirmadas. Límite total de USD 10. Solo se envían métricas, sin fotos ni textos familiares.</p>}
     {data&&<div className="grid gap-3 md:grid-cols-2">{Object.entries(labels).map(([id,label])=>{
       const account=data.accounts[id]
       return <div key={id} className="rounded-xl p-4 border bg-white space-y-3">
@@ -54,7 +55,7 @@ export default function ProveedoresCine(){
     })}</div>}
     {data&&Object.keys(data.accounts).length>0&&<>
       <h3 className="font-semibold text-sm">Modelos preferidos para futuras revisiones</h3>
-      <p className="text-sm text-gray-600">Estas preferencias no activan llamadas de análisis. El catálogo puede incluir modelos sin soporte para imágenes.</p>
+      <p className="text-sm text-gray-600">Estas preferencias no cambian el piloto técnico. El catálogo puede incluir modelos sin soporte para imágenes.</p>
       {Object.entries(roles).map(([id,label])=><label key={id} className="grid gap-2 sm:grid-cols-[180px_1fr] items-center text-sm">
         {label}<select className={style} disabled={busy} value={draft[id]?JSON.stringify(draft[id]):''} onChange={e=>{
           const copy={...draft}

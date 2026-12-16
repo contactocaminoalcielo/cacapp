@@ -954,10 +954,12 @@ export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnv
  * pasa a NA con la nota — en la misma transacción que la evidencia del envío,
  * para que el cierre sin ruta del Ecogrupal (trigger sobre los ítems) lo vea.
  */
-export async function enviarAutomatico({ servicioId, personalId, telefono, sinFoto = null, notaSinFoto = null }) {
+export async function enviarAutomatico({ servicioId, personalId, videoEsperado, telefono, sinFoto = null, notaSinFoto = null }) {
   const actor = uuidOrNull(personalId)
   const prep = await prepararEnvioAutomatico({ servicioId, telefono, sinFoto })
   if (!prep.ok) return { status: prep.status, body: { error: prep.error } }
+  if(videoEsperado && !prep.enlaces.some(x=>x.tipo==='VIDEO' && x.url===videoEsperado))
+    return {status:409,body:{error:'El video cambió antes del envío.'}}
   const { envioAuto, svc, destino, plantilla, bodyParams, mensaje, enlaces, tipos, sinFotoTipos, cfg } = prep
 
   // 4) Envío (red) → luego evidencia atómica, mismo patrón que reportes grupales

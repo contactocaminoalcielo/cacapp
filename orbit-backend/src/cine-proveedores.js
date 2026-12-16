@@ -62,5 +62,15 @@ export function providers(dir,master,send=fetch){
     await write(file,[iv,cipher.getAuthTag(),enc].map(v=>v.toString('base64')))
     return view(state)
   }
-  return {info:async()=>view(await load()),update}
+  async function review(body){
+    const {accounts}=await load()
+    const secret=accounts.claude?.key
+    if(!secret)fail('Claude no conectado.')
+    const res=await send('https://api.anthropic.com/v1/messages',{method:'POST',redirect:'error',
+      signal:AbortSignal.timeout(30000),headers:{'x-api-key':secret,'anthropic-version':'2023-06-01','content-type':'application/json'},
+      body:JSON.stringify(body)})
+    if(!res.ok)fail('Claude no disponible.',502)
+    return res.json()
+  }
+  return {info:async()=>view(await load()),update,review}
 }
