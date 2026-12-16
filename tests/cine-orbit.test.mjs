@@ -6,6 +6,7 @@ import path from 'node:path'
 import {randomBytes} from 'node:crypto'
 import {hash,idFor,queue,validate,write,read,revision} from '../orbit-backend/src/cine-cola.js'
 import {google,redirect} from '../orbit-backend/src/cine-google.js'
+import {providers} from '../orbit-backend/src/cine-proveedores.js'
 import {cineApi} from '../orbit-backend/src/cine-api.js'
 
 const service='3b4e0896-0781-4926-8617-f7c999992a53',item='5e261ed9-81aa-4e20-bb4c-9b776c925076'
@@ -77,6 +78,8 @@ test('API limitadora de roles, huella, aprobación única y publicación apagada
     {method:data?'POST':'GET',body:data?JSON.stringify(data):undefined,headers:{authorization:auth,'content-type':'application/json'}})
   assert.equal((await request('/equipo','PRODUCTOR')).status,403)
   assert.equal((await request('/equipo','COORDINADOR',{})).status,403)
+  assert.equal((await request('/proveedores','PRODUCTOR')).status,403)
+  assert.equal((await request('/proveedores','COORDINADOR',{})).status,403)
   const initial=await (await request('/equipo','ADMIN')).json()
   assert.equal(initial.version,0)
   assert.equal((await request('/equipo','ADMIN',{...initial,values:{...initial.values,review:'publish'}})).status,400)
@@ -150,4 +153,39 @@ test('Un corte nuevo recibe los ajustes vigentes',async t=>{
   const input=await read(folder+'/entrada.json')
   assert.deepEqual(input.policy,values)
   assert.equal(input.policyVersion,1)
+})
+
+test('API de video valida los catálogos, cifra las claves y mantiene la producción local',async t=>{
+  const {privateDir}=await setup(t)
+  const master=randomBytes(32)
+  const openai='sk-proj-'+randomBytes(24).toString('hex')
+  const claude='sk-ant-'+randomBytes(24).toString('hex')
+  const calls=[]
+  const fake=async(url,options)=>{
+    calls.push({url,options})
+    return {ok:true,json:async()=>({data:[{id:'modelo-test'}]})}
+  }
+  const store=providers(privateDir,master,fake)
+  const update=body=>store.update(body,'admin')
+  const result=await update({version:0,action:'connect',provider:'openai',key:openai})
+  assert.equal(calls[0].url,'https://api.openai.com/v1/models')
+  assert.equal(calls[0].options.headers.Authorization,'Bearer '+openai)
+  assert.equal(calls[0].options.body,undefined)
+  assert.equal(calls[0].options.redirect,'error')
+  assert.equal(JSON.stringify(result).includes(openai),false)
+  assert.equal((await fs.readFile(privateDir+'/proveedores-video.bin','utf8')).includes(openai),false)
+  await update({version:1,action:'connect',provider:'claude',key:claude})
+  assert.equal(calls[1].options.headers['x-api-key'],claude)
+  await assert.rejects(update({version:2,action:'assign',assignments:{quality:{provider:'openai',model:'otro'}}}))
+  const assignments={quality:{provider:'openai',model:'modelo-test'}}
+  await update({version:2,action:'assign',assignments})
+  assert.deepEqual((await providers(privateDir,master,fake).info()).assignments,assignments)
+  await assert.rejects(providers(privateDir,master,async()=>({ok:false,status:401})).update({version:3,action:'refresh',provider:'openai'},'user'))
+  await update({version:3,action:'refresh',provider:'openai'})
+  assert.equal(calls[2].options.headers.Authorization,'Bearer '+openai)
+  await assert.rejects(update({version:3,action:'remove',provider:'openai'}))
+  const state=await update({version:4,action:'remove',provider:'openai'})
+  assert.deepEqual(state.assignments,{})
+  assert.deepEqual(Object.keys(state.accounts),['claude'])
+  assert.equal(calls.length,3)
 })

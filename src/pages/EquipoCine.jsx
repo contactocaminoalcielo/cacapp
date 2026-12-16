@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ScanFace, Film, Aperture, AudioLines, ShieldCheck, Lock } from 'lucide-react'
 import { orbitApi } from '@/lib/orbitApi'
+import ProveedoresCine from './ProveedoresCine'
 import { Button } from '@/components/ui/button'
 
 const path='/digitales/cine/equipo'
@@ -54,5 +55,6 @@ export default function EquipoCine(){
         <Button disabled={!dirty||busy} onClick={()=>request(true)}>Guardar cambios</Button>
       </div></div>}
     {busy&&<p role="status">Consultando el motor…</p>}
+    <ProveedoresCine/>
   </section>
 }

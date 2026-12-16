@@ -1,7 +1,7 @@
 name: orbit-cine
 services:
   cine-api:
-    image: orbit-cine-api:admin1
+    image: orbit-cine-api:conectar1
     restart: unless-stopped
     init: true
     read_only: true

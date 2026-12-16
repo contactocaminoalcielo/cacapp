@@ -11,7 +11,7 @@ async function digest(file){
   for await(const data of createReadStream(file))sum.update(data)
   return sum.digest('hex')
 }
-export function cineApi({pool,requireAuth,requireRol,google,root,privateDir,enabled=false}){
+export function cineApi({pool,connections,requireAuth,requireRol,google,root,privateDir,enabled=false}){
   const app=express()
   app.disable('x-powered-by')
   const jobs=queue({pool,root,privateDir})
@@ -22,6 +22,12 @@ export function cineApi({pool,requireAuth,requireRol,google,root,privateDir,enab
     res.type('text').send('Canal conectado. Cierra esta pestaña y vuelve a Videos en Digitales.')
   }))
   app.use(requireAuth,requireRol('COORDINADOR','ADMIN','PRODUCTOR'),express.json({limit:'32kb'}))
+  app.get('/proveedores',requireRol('ADMIN'),route(async(_req,res)=>{
+    res.json(await connections.info())
+  }))
+  app.post('/proveedores',requireRol('ADMIN'),route(async(req,res)=>{
+    res.json(await jobs.serial('proveedores',()=>connections.update(req.body,req.personal.id)))
+  }))
   app.get('/equipo',requireRol('ADMIN'),route(async(_req,res)=>{
     res.json(await jobs.settings())
   }))
