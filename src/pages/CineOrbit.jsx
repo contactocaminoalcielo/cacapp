@@ -41,7 +41,7 @@ function Corte({job,run,busy,account,enabled}){
       </div>}
     {job.quality&&<p className="flex items-center gap-2 text-sm text-green-800"><CheckCircle2 size={16}/>{format(job.seconds)} · {job.quality.shots} planos · Imagen y sonido verificados</p>}
     {job.team?.length>0&&<details className="rounded-lg border p-3 text-sm">
-      <summary className="cursor-pointer font-semibold">Equipo de producción · {job.team.length} de 5 etapas</summary>
+      <summary className="cursor-pointer font-semibold">Equipo de producción · {job.team.length} de 5 etapas{job.policyVersion!=null && ` · Configuración ${job.policyVersion}`}</summary>
       <dl className="mt-3 space-y-2">{job.team.map(({role,decision})=><div key={role}>
         <dt className="font-medium">{role}</dt><dd>{decision}</dd>
       </div>)}</dl>

@@ -16,12 +16,17 @@ import {
   Bot, Loader2, Phone, Mic, MicOff, ChevronRight, BookOpen, Scale,
   MessageSquare, Plus, AlertTriangle, Download, Upload,
 } from 'lucide-react'
+import { useAuth } from '@/contexts/AuthContext'
+import EquipoCine from './EquipoCine'
 import Topbar from '@/components/layout/Topbar'
 import { Button } from '@/components/ui/button'
 import CrearAgenteModal from '@/components/agente/CrearAgenteModal'
 import { exportarAgente, importarAgente, listarAgentes } from '@/lib/agenteApi'
 
 export default function AgentesIA() {
+  const { personalData } = useAuth()
+  const admin=personalData?.rol==='ADMIN'
+  const [area,setArea]=useState('whatsapp')
   const navigate = useNavigate()
   const [agentes, setAgentes]   = useState([])
   const [cargando, setCargando] = useState(true)
@@ -65,9 +70,17 @@ export default function AgentesIA() {
       <Topbar />
       <div className="p-4 md:p-6 space-y-5 max-w-5xl mx-auto">
 
+        {admin&&<nav aria-label="Áreas de agentes" className="flex flex-wrap gap-2 border-b border-gray-200">
+          {[['whatsapp','WhatsApp'],['cine','Producción audiovisual']].map(([key,title])=>(
+            <button type="button" key={key} aria-pressed={area===key} onClick={()=>setArea(key)}
+              className={'min-h-11 border-b-2 px-3 text-sm font-semibold cursor-pointer '+(area===key?'border-teal-700 text-teal-800':'border-transparent text-gray-600 hover:bg-gray-100')}>{title}</button>
+          ))}
+        </nav>}
+        {admin&&<div hidden={area!=='cine'}><EquipoCine/></div>}
+        {(!admin||area==='whatsapp')&&<>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h1 className="text-lg font-semibold text-gray-900">Agentes configurables</h1>
+            <h1 className="text-lg font-semibold text-gray-900">Agentes de WhatsApp</h1>
             <p className="mt-1 text-[13px] text-gray-600 leading-relaxed max-w-2xl">
               Cada agente tiene inteligencia, conocimientos, reglas y capacidades propias. Se crea
               aislado y solo responde cuando le asignas una línea y lo enciendes.
@@ -95,7 +108,7 @@ export default function AgentesIA() {
           </div>
         ) : !agentes.length ? (
           <p className="text-sm text-gray-500 py-10 text-center">
-            Todavía no hay ningún agente configurado.
+            Todavía no hay agentes de WhatsApp configurados.
           </p>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -112,6 +125,7 @@ export default function AgentesIA() {
             herramientas; puedes configurarlos y probarlos sin afectar a Veterinarias.
           </p>
         )}
+        </>}
       </div>
       <CrearAgenteModal open={creando} onClose={() => setCreando(false)} onCreated={a => navigate(`/agentes/${a.clave}`)} />
     </>

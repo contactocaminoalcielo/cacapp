@@ -22,6 +22,12 @@ export function cineApi({pool,requireAuth,requireRol,google,root,privateDir,enab
     res.type('text').send('Canal conectado. Cierra esta pestaña y vuelve a Videos en Digitales.')
   }))
   app.use(requireAuth,requireRol('COORDINADOR','ADMIN','PRODUCTOR'),express.json({limit:'32kb'}))
+  app.get('/equipo',requireRol('ADMIN'),route(async(_req,res)=>{
+    res.json(await jobs.settings())
+  }))
+  app.post('/equipo',requireRol('ADMIN'),route(async(req,res)=>{
+    res.json(await jobs.configure(req.body,req.personal.id))
+  }))
   app.get('/bandeja',route(async(req,res)=>{
     res.json({...await jobs.list(),account:await google.info(),admin:req.personal.rol==='ADMIN',enabled,redirect})
   }))

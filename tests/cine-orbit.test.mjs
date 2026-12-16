@@ -75,6 +75,17 @@ test('API limitadora de roles, huella, aprobación única y publicación apagada
   t.after(()=>server.close())
   const request=(url,auth='',data)=>fetch('http://127.0.0.1:'+server.address().port+url,
     {method:data?'POST':'GET',body:data?JSON.stringify(data):undefined,headers:{authorization:auth,'content-type':'application/json'}})
+  assert.equal((await request('/equipo','PRODUCTOR')).status,403)
+  assert.equal((await request('/equipo','COORDINADOR',{})).status,403)
+  const initial=await (await request('/equipo','ADMIN')).json()
+  assert.equal(initial.version,0)
+  assert.equal((await request('/equipo','ADMIN',{...initial,values:{...initial.values,review:'publish'}})).status,400)
+  const changes={...initial,values:{...initial.values,review:'strict',refs:3}}
+  const saved=await (await request('/equipo','ADMIN',changes)).json()
+  assert.equal(saved.version,1)
+  assert.equal((await request('/equipo','ADMIN',changes)).status,409)
+  assert.equal((await queue(deps).settings()).values.refs,3)
+  assert.equal((await read(folder+'/entrada.json')).policy.refs,2)
   const movie='/'+id+'/video/'+job.cut
   assert.equal((await request(movie)).status,401)
   assert.equal((await request(movie,'VENTAS')).status,403)
@@ -128,4 +139,15 @@ test('Montaje aprende solo de elecciones manuales aprobadas con la misma huella 
   const manual=await read((await q.load(id)).folder+'/entrada.json')
   assert.equal(manual.automatic,false)
   assert.equal(manual.preference,null)
+})
+
+test('Un corte nuevo recibe los ajustes vigentes',async t=>{
+  const deps=await setup(t),q=queue(deps)
+  const values={review:'strict',photos:'full',pace:'lectura',refs:4,audio:'soft'}
+  await q.configure({version:0,values},'admin')
+  await q.sync()
+  const {folder}=await q.load(id)
+  const input=await read(folder+'/entrada.json')
+  assert.deepEqual(input.policy,values)
+  assert.equal(input.policyVersion,1)
 })

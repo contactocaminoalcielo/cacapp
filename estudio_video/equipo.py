@@ -16,6 +16,12 @@ def identity(folder,p):
     adapt(p)
     d=p['direction']
     refs=len({f['hash'] for f,e in zip(p['photos'],d['evidence']) if 'rgb' in e})
+    minimum=p.get('policy',{}).get('refs',2)
+    if refs<minimum and p['character']!='paisaje':
+        p.update(character='paisaje',privateOnly=True)
+        d.pop('model',None)
+        d['coat']=None
+        p['warnings'].append(f'Se requieren {minimum} referencias distintas. Revisar paisaje en privado.')
     note(p,'Identidad',f"Referencias distintas de pelaje · {refs}. "+(
          'Base compatible con la raza registrada · '+d['model'] if d.get('model') else 'Paisaje sin personaje.'))
 
@@ -23,13 +29,16 @@ def editor(p):
     pref=p.get('preference') or {}
     option=p.get('choice') or 'normal'
     learned=False
-    if p.get('automatic') and pref.get('count',0)>=5 and pref.get('votes',0)>=.8*pref['count'] and pref.get('style')=='lectura':
+    pace=p.get('policy',{}).get('pace','auto')
+    if p.get('automatic') and pace!='auto':option=pace
+    if pace=='auto' and p.get('automatic') and pref.get('count',0)>=5 and pref.get('votes',0)>=.8*pref['count'] and pref.get('style')=='lectura':
         option='lectura'
         learned=True
     criterio.apply(p,option)
     if option=='paisaje':p['direction'].pop('model',None)
     reason=f"Elegido en {pref['votes']} de {pref['count']} ajustes aprobados de esta especie." if learned else (
         'Ajuste manual.' if p.get('automatic') is False else 'Ritmo de la serie.')
+    if p.get('automatic') and pace!='auto':reason='Ritmo definido por administración.'
     note(p,'Montaje',criterio.OPTIONS[option]+'. '+reason)
 
 def camera(e,w,h):
@@ -57,7 +66,7 @@ def photography(folder,p,film):
         i=s['image']
         f=p['photos'][i]
         e=d['evidence'][i]
-        move=camera(e,f['width'],f['height'])
+        move=(1.,0.,0.) if p.get('policy',{}).get('photos')=='full' else camera(e,f['width'],f['height'])
         d['moves'][i]=move
         if move[0]<=1:continue
         # Verificar la composición renderizada con una segunda inferencia de YOLOX.
@@ -81,6 +90,7 @@ def mix(p,path):
     rms=float(np.sqrt(np.mean(samples*samples)))
     if rms<32:raise ValueError('Mezcla sin volumen suficiente.')
     gain=min(30000/peak,1.4,max(.65,4200/rms))
+    if p.get('policy',{}).get('audio')=='soft':gain*=10**(-3/20)
     with wave.open(str(path),'wb') as track:
         track.setparams(params)
         track.writeframes((samples*gain).astype('<i2').tobytes())
@@ -105,4 +115,7 @@ def quality(p,folder=None):
             if not check['match'] and p['direction']['evidence'][i]['match']:
                 p['privateOnly']=True
                 p['warnings'].append(f'Comprobar la mascota en la foto {i+1}. El detector perdió la referencia en el montaje.')
+    if p.get('policy',{}).get('review')=='strict':
+        p['privateOnly']=True
+        p['warnings'].append('Revisión estricta. Este corte solo admite aprobación privada.')
     note(p,'Control de calidad',f"{report['samples']} muestras de imagen y audio verificado. Fotos revisadas de nuevo · {checked}. Pendiente de revisión humana.")

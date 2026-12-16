@@ -126,7 +126,8 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
           await fs.writeFile(path.join(dir,i+'.img'),raw,{mode:0o600,flag:'wx'})
         }
         await active(id)
-        const input={name:p.name,species:p.especie,breed:p.raza,choice,automatic:!actor,
+        const policy=await settings()
+        const input={policy:policy.values,policyVersion:policy.version,name:p.name,species:p.especie,breed:p.raza,choice,automatic:!actor,
           preference:actor?null:await preference(p.especie),qualities:p.words.Cualidad,texts:p.words['Frase o leyenda'],hashes,
           privateOnly:!!result?.privateOnly}
         const next={cut,hashes,species:p.especie,created:Date.now(),choice,actor,previous:job?.cut||null}
@@ -137,6 +138,25 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
         committed=true
         if(folder)await write(path.join(folder,'retirado'),true)
       }finally{if(!committed)await fs.rm(dir,{recursive:true,force:true})}
+    })
+  }
+  const settingsFile=path.join(privateDir,'equipo-video.json')
+  const options={refs:[2,3,4],pace:['auto','normal','lectura'],photos:['auto','full'],
+    audio:['normal','soft'],review:['normal','strict']}
+  async function settings(){
+    return await read(settingsFile) ?? {version:0,values:{refs:2,pace:'auto',photos:'auto',audio:'normal',review:'normal'}}
+  }
+  async function configure(body,actor){
+    return serial('equipo-video',async()=>{
+      const current=await settings()
+      if(current.version!==body?.version)fail('Otro administrador cambió los ajustes. Recarga antes de guardar.')
+      const v=body.values
+      if(!v || Object.keys(v).length!==Object.keys(options).length ||
+         Object.entries(options).some(([k,allowed])=>!allowed.includes(v[k])))
+        fail('Ajustes de producción inválidos.',400)
+      const updated={version:current.version+1,values:v,actor,at:Date.now()}
+      await write(settingsFile,updated)
+      return updated
     })
   }
   const issues=new Map()
@@ -173,7 +193,7 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
       const state=job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
       return {id,name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
         choice:result?.style||job?.choice,progress:result?.progress||0,seconds:result?.seconds,
-        team:result?.team,model:result?.model,quality:result?.quality,digest:result?.digest,privateOnly:result?.privateOnly,
+        policyVersion:result?.policyVersion,team:result?.team,model:result?.model,quality:result?.quality,digest:result?.digest,privateOnly:result?.privateOnly,
         warnings:result?.warnings||[],error:result?.error||issues.get(id),
         qualities:p.words?.Cualidad,texts:p.words?.['Frase o leyenda'],channel:job?.upload?.channel}
     }))
@@ -181,5 +201,5 @@ export function queue({pool,root,privateDir,fetchPhoto=download}){
     return {jobs,last,problem,syncing,worker:!!stat && (Date.now()-stat.mtimeMs<90000 ||
        jobs.some(j=>j.state==='generando'))}
   }
-  return {get,load,serial,sync,list,create,active,dataFile}
+  return {settings,configure,get,load,serial,sync,list,create,active,dataFile}
 }

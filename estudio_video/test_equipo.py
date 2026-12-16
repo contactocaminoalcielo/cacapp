@@ -54,6 +54,17 @@ class Team(unittest.TestCase):
             self.assertTrue(p['privateOnly'])
             self.assertEqual(len(p['warnings']),2)
 
+    def test_policy(self):
+        p=dict(policy=dict(pace='lectura',review='strict'),automatic=True,choice='normal',
+               qualityReport=dict(shots=1,samples=120),scenes=[{}],seconds=60,warnings=[],privateOnly=False)
+        equipo.editor(p)
+        self.assertEqual(p['styleChoice'],'lectura')
+        equipo.quality(p)
+        self.assertTrue(p['privateOnly'])
+        p['automatic']=False
+        equipo.editor(p)
+        self.assertEqual(p['styleChoice'],'normal')
+
     def test_integrity(self):
         with self.assertRaises(ValueError):
             equipo.quality(dict(qualityReport=dict(shots=1,samples=3),scenes=[{}],seconds=60))
