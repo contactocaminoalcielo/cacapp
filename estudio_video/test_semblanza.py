@@ -19,7 +19,9 @@ class Semblanza(unittest.TestCase):
         self.assertEqual(sentence(p),'Luna, siempre recordaremos lo amorosa, fiel, tierna, alegre y noble que eras.')
         self.assertEqual(raw,before)
         copies=[' '.join(s['copy'].split()) for s in p['scenes'] if s['style']=='photo']
-        self.assertEqual(copies,['Siempre recordaremos lo amorosa, fiel, tierna, alegre y noble que eras.']*5)
+        self.assertEqual(len(set(copies)),5)
+        for word,line in zip(['amorosa','fiel','tierna','alegre','noble'],copies):
+            self.assertIn(word,line)
         self.assertEqual([s['copy'] for s in p['scenes'] if s['style']=='quote'],['Mi amor','Te queremos siempre.'])
 
     def test_sustantivos(self):
@@ -42,10 +44,9 @@ class Semblanza(unittest.TestCase):
 
     def test_texto_extenso(self):
         p=case(['El amor que tenías por los paseos de la tarde junto al parque']*5)
-        pages=list({s['stanza']:s for s in p['scenes'] if s['style']=='photo'}.values())
-        self.assertGreater(len(pages),1)
-        transcript=' '.join(' '.join(s['copy'] for s in pages).split())
-        self.assertEqual('Luna, '+transcript[0].lower()+transcript[1:],sentence(p))
+        pages=[s for s in p['scenes'] if s['style']=='photo']
+        self.assertEqual(len(set(s['copy'] for s in pages)),5)
+        for s in pages:self.assertIn(p['qualities'][0],s['copy'])
         for s in pages:
             im=Image.new('RGBA',(1280,720))
             inscription(ImageDraw.Draw(im),s['copy'],'amor')

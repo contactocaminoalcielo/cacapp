@@ -15,7 +15,7 @@ class PradoTest(unittest.TestCase):
         verify(self.p)
 
     def test_prado(self):
-        self.assertEqual(self.p['seconds'],60)
+        self.assertEqual(self.p['seconds'],69)
         self.p['direction'].update(shape=[1.04,.94,.91,-1],model='Cocker')
         self.p['breed']='Cocker'
         with patch('direccion.Prado') as camera,patch('direccion.photo',return_value=Image.new('RGB',(420,600),'white')),patch('direccion.flight') as butterfly:
@@ -33,6 +33,27 @@ class PradoTest(unittest.TestCase):
             end(5)
             self.assertEqual(film.camera.frame.call_args.kwargs['run'],1)
             self.assertGreater(butterfly.call_args.args[2],butterfly.call_args_list[0].args[2])
+
+    def test_giro(self):
+        from direccion import turn
+        a=np.full((838,1440,3),45,np.uint8)
+        b=np.full_like(a,225)
+        self.assertIs(turn(a,b,0),a)
+        self.assertIs(turn(a,b,1),b)
+        middle=turn(a,b,.5)
+        self.assertLess(middle[410,240].mean(),60)
+        self.assertGreater(middle[410,1200].mean(),200)
+        self.assertLess(middle[410,850].mean(),middle[410,1200].mean())
+
+    def test_cierre(self):
+        from direccion import farewell,emblem
+        logo=emblem()
+        self.assertFalse(farewell(logo,0).any())
+        with patch('direccion.flight') as wings:
+            img=farewell(logo,2)
+            self.assertEqual(wings.call_count,15)
+            self.assertGreater(img[250:450,450:830].max(),200)
+            self.assertFalse(img[:100].any())
 
     def test_quotes(self):
         for role in ('canino','felino'):
