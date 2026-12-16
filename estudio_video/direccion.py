@@ -224,9 +224,7 @@ class Film(Decorado):
             original.thumbnail((1500,1500),Image.Resampling.LANCZOS)
             self.ref=bgr(equipo.restore(original))
             def caption(draw):
-                fit(draw,p['name'],378,116,545,36,2,BROWN)
-                if p['direction'].get('model'):
-                    fit(draw,p['breed'].strip(),378,184,480,26,1,BROWN)
+                fit(draw,p['name'],378,136,545,36,2,BROWN)
                 mark(draw,378,223,80,BROWN)
                 inscription(draw,copy,p['qualities'][i].strip())
                 mark(draw,378,605,46,BROWN)

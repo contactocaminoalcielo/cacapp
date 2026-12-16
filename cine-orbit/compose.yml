@@ -32,7 +32,7 @@ services:
       - /opt/orbit-cine/privado:/privado
       - /opt/orbit-cine/keys:/keys:ro
   cine-motor:
-    image: orbit-cine-render:album2
+    image: orbit-cine-render:album3
     restart: unless-stopped
     init: true
     network_mode: none

@@ -28,6 +28,12 @@ class PradoTest(unittest.TestCase):
                 self.assertGreater(frame[300:420,820:980].mean(),200)
                 self.assertGreater(frame[185:530,160:550].std(),10)
             film.camera.frame.assert_not_called()
+            import direccion
+            with patch('direccion.fit',wraps=direccion.fit) as lettering:
+                film.shot(Path('.'),self.p,self.p['scenes'][1],0)(3)
+                labels=[call.args[1] for call in lettering.call_args_list]
+                self.assertIn('Sol',labels)
+                self.assertNotIn('Cocker',labels)
             end=film.shot(Path('.'),self.p,self.p['scenes'][-1],50)
             end(1)
             end(5)
