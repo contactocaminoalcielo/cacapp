@@ -195,7 +195,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
     const jobs=await Promise.all(rows.map(async p=>{
       const id=idFor(p),{job,result}=await load(id)
       const state=job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
-      return {id,eligible:eligible(p,start),review:reviews.find(e=>e.cut===job?.cut),name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
+      return {id,service:p.service,eligible:eligible(p,start),review:reviews.find(e=>e.cut===job?.cut),name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
         choice:result?.style||job?.choice,progress:result?.progress||0,seconds:result?.seconds,
         policyVersion:result?.policyVersion,team:result?.team,model:result?.model,quality:result?.quality,digest:result?.digest,privateOnly:result?.privateOnly,
         warnings:result?.warnings||[],error:result?.error||issues.get(id),

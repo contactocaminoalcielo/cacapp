@@ -3,6 +3,8 @@ import { Film, CheckCircle2, Lock, RefreshCw, Youtube, Loader2, AlertTriangle } 
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Button } from '@/components/ui/button'
 
+import {videoRows,labels} from './cineEstados.mjs'
+
 const base='/digitales/cine/'
 const styles={normal:'El vuelo · ritmo habitual',lectura:'Lectura más pausada',paisaje:'Paisaje sin personaje'}
 const format=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
@@ -15,16 +17,18 @@ function Corte({job,run,busy,account,enabled}){
   const ready=!!job.digest
   useEffect(()=>{
     if(!ready)return
+    const controller=new AbortController()
     let closed=false,url
-    orbitApiBlob(base+job.id+'/video/'+job.cut).then(blob=>{
+    // Posponer un turno evita iniciar dos descargas en StrictMode.
+    const timer=setTimeout(()=>orbitApiBlob(base+job.id+'/video/'+job.cut,{signal:controller.signal}).then(blob=>{
       if(!closed){url=URL.createObjectURL(blob);setSrc(url)}
-    }).catch(e=>{if(!closed)setError(e.message)})
-    return ()=>{closed=true;if(url)URL.revokeObjectURL(url)}
+    }).catch(e=>{if(!closed)setError(e.message)}),0)
+    return ()=>{closed=true;clearTimeout(timer);controller.abort();if(url)URL.revokeObjectURL(url)}
   },[job.id,job.cut,ready])
   const mayPublish=account&&enabled&&job.eligible&&job.privateOnly===false
   const save=publish=>run(job.id+'/aprobar',{cut:job.cut,digest:job.digest,checked,publish,
     channel:account?.id,kids:kids==='si',permission:consent,onlyPet,evidence},
-    publish?'Carga iniciada. La entrega a la familia sigue apagada.':'Aprobación guardada en Orbit.')
+    publish?'Carga iniciada. Orbit verificará la autorización y los demás productos antes del envío.':'Aprobación guardada en Orbit.')
   return <article className="space-y-4 p-4 sm:p-5 rounded-2xl bg-white border border-gray-200 min-w-0">
     <div className="flex flex-wrap gap-3 justify-between items-center">
       <div><p className="text-xs uppercase tracking-widest text-gray-500">Homenaje · {job.species}</p>
@@ -80,7 +84,17 @@ function Corte({job,run,busy,account,enabled}){
   </article>
 }
 
-export default function CineOrbit(){
+export default function CineOrbit({services,reload,openOrder,loading}){
+  const [board,setBoard]=useState(null),[filter,setFilter]=useState('active')
+  const [search,setSearch]=useState(''),[page,setPage]=useState(0)
+  const statusRequest=useRef(0)
+  const deliveries=useCallback(async()=>{
+    const request=++statusRequest.current
+    try{
+      const info=await orbitApi(base+'entregas')
+      if(request===statusRequest.current)setBoard(info)
+    }catch{if(request===statusRequest.current)setBoard(null)}
+  },[])
   const [data,setData]=useState(null),[selected,select]=useState(''),[busy,setBusy]=useState(false)
   const [error,setError]=useState(''),[message,setMessage]=useState('')
   const version=useRef(0)
@@ -89,8 +103,28 @@ export default function CineOrbit(){
     try{const result=await orbitApi(base+'bandeja');if(v===version.current){setData(result);setError('')}}
     catch(e){if(v===version.current){setData(null);setError(e.message)}}
   },[])
-  useEffect(()=>{refresh();const t=setInterval(refresh,15000);window.addEventListener('focus',refresh)
-    return()=>{clearInterval(t);window.removeEventListener('focus',refresh);version.current++}},[refresh])
+  const update=useCallback(()=>{refresh();deliveries();reload()},[refresh,deliveries,reload])
+  const moving=data?.jobs.some(j=>['generando','en cola','subiendo','procesando'].includes(j.state))
+  useEffect(()=>{
+    refresh();deliveries()
+    return()=>{version.current++;statusRequest.current++}
+  },[refresh,deliveries])
+  useEffect(()=>{
+    const tick=()=>{if(!document.hidden)update()}
+    const t=setInterval(tick,90000)
+    const fast=moving?setInterval(()=>{if(!document.hidden)refresh()},20000):null
+    document.addEventListener('visibilitychange',tick)
+    return()=>{clearInterval(t);clearInterval(fast);document.removeEventListener('visibilitychange',tick)}
+  },[moving,refresh,update])
+  const previous=useRef([])
+  useEffect(()=>{
+    if(!data)return
+    if(previous.current.some(j=>['procesando','subiendo'].includes(j.state)&&!data.jobs.some(x=>x.id===j.id))){
+      deliveries();reload()
+    }
+    previous.current=data.jobs
+    if(selected&&!data.jobs.some(j=>j.id+':'+j.cut===selected))select('')
+  },[data,selected,deliveries,reload])
   async function run(endpoint,body,label){
     if(busy)return
     setBusy(true);setMessage('')
@@ -110,20 +144,28 @@ export default function CineOrbit(){
       await run('google',{web})
     }catch{setMessage('Selecciona el JSON del cliente OAuth de aplicación web.')}
   }
-  const job=data?.jobs.find(x=>x.id===selected)||data?.jobs[0]
+  const rows=videoRows(services,data?.jobs||[],board)
+  const job=rows.find(r=>r.job&&r.job.id+':'+r.job.cut===selected)?.job
+  const filters={active:'Pendientes',...labels,all:'Todos'}
+  const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+  const matches=rows.filter(r=>norm([r.name,r.id,r.owner,r.plan].join(' ')).includes(norm(search.trim().replace(/^#/,''))))
+  const includes=(r,k)=>k==='all'||(k==='active'?r.group!=='sent':r.group===k)
+  const count=k=>matches.filter(r=>includes(r,k)).length
+  const filtered=matches.filter(r=>includes(r,filter))
+  const pages=Math.max(1,Math.ceil(filtered.length/25))
+  const current=Math.min(page,pages-1),visible=filtered.slice(current*25,current*25+25)
   return <div className="space-y-4">
     <div className="flex flex-wrap justify-between gap-3 items-center">
       <div><h1 className="flex items-center gap-2 font-bold text-xl text-[#263218]"><Film size={21}/> Videos conmemorativos</h1>
-      <p className="text-sm text-gray-500 mt-1">Producción automática cada cinco minutos · Envíos a familias apagados</p></div>
-      <Button variant="secondary" onClick={refresh}><RefreshCw size={14}/> Actualizar</Button>
+      <p className="text-sm text-gray-500 mt-1">Plantilla oficial · Álbum con cierre nocturno de Mono</p></div>
+      <Button variant="secondary" onClick={update}><RefreshCw size={14}/> Actualizar</Button>
     </div>
     {error&&<p role="alert" className="bg-red-50 text-red-800 p-3 rounded-lg">{error}</p>}
     {message&&<p role="status" className="rounded-xl bg-blue-50 p-3 text-blue-950">{message}</p>}
     {!data&&!error&&<p>Consultando videos…</p>}
     {data&&<>
       <div className="flex gap-2 flex-wrap text-sm">
-        <span className="rounded-full px-3 py-1 bg-white">{data.jobs.length} pendientes</span>
-        <span className="rounded-full px-3 py-1 bg-white">{data.jobs.filter(j=>j.state==='revisar').length} por revisar</span>
+        <span className="rounded-full px-3 py-1 bg-white">{board?.automatic?'Envío automático con autorización':board?'Envío automático en pausa':'Envío sin verificar'}</span>
         <span className="rounded-full px-3 py-1 bg-white">{data.worker?'Motor conectado':'Esperando motor'}</span>
         {data.last&&<span className="px-3 py-1 text-gray-500">Última lectura {new Date(data.last).toLocaleTimeString('es-CO')}</span>}
       </div>
@@ -136,13 +178,51 @@ export default function CineOrbit(){
         <label className="block">Conectar el canal con el JSON de Google <input disabled={busy} type="file" accept=".json" onChange={connect}/></label>
         <p>El alta del canal no publica videos. La conexión queda guardada en el servidor hasta desconectarla o hasta que Google revoque el acceso.</p></div>:<p>El administrador gestiona el canal de YouTube.</p>}
       </details>
-      {job?<div className="grid gap-4 items-start lg:grid-cols-[18rem_1fr]">
-        <div className="space-y-2">{data.jobs.map(j=><button key={j.id} onClick={()=>{select(j.id);setMessage('')}} aria-pressed={job.id===j.id}
-          className={'w-full text-left p-4 rounded-xl border '+(j.id===job.id?'bg-[#263218] text-white border-[#263218]':'bg-white border-gray-200')}>
-          <span className="block font-semibold">{j.name}</span><span className="text-sm opacity-80">{j.species} · {j.state}{j.state==='generando'?' '+j.progress+' %':''}</span>
-        </button>)}</div>
-        <Corte key={job.id+job.cut} job={job} account={data.account} enabled={data.enabled} run={run} busy={busy}/>
-      </div>:<p className="text-sm p-6 bg-white rounded-xl">No hay pedidos pendientes de video. Las selecciones nuevas aparecerán aquí.</p>}
+      {job?<div className="space-y-3">
+        <Button variant="secondary" onClick={()=>select('')} disabled={busy}>← Volver al gestor</Button>
+        <Corte key={job.id+job.cut} job={job} account={data.account} enabled={data.enabled&&board?.automatic} run={run} busy={busy}/>
+      </div>:<>
+        <div className="flex flex-wrap gap-2 items-center">
+          <input type="search" value={search} placeholder="Buscar mascota, cliente o pedido" aria-label="Buscar vídeo"
+            className="bg-white rounded-lg border px-3 py-2 text-sm flex-1 min-w-48"
+            onChange={e=>{setSearch(e.target.value);setPage(0)}}/>
+          <select className="rounded-lg border bg-white px-3 py-2 text-sm" aria-label="Estado de los vídeos"
+            value={filter} onChange={e=>{setFilter(e.target.value);setPage(0)}}>
+            {Object.entries(filters).map(([key,title])=><option key={key} value={key}>{title} ({count(key)})</option>)}
+          </select>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {['active','ready','review','waiting','issue','sent'].map(key=><button key={key} aria-pressed={filter===key}
+            onClick={()=>{setFilter(key);setPage(0)}} className={'rounded-full border px-3 py-1.5 text-sm '+(filter===key?'border-[#263218] bg-[#263218] text-white':'bg-white text-stone-700')}>
+            {filters[key]} · {count(key)}</button>)}
+        </div>
+        <div className="rounded-xl border bg-white overflow-hidden text-sm">
+          <div className="hidden md:grid grid-cols-[1fr_1.25fr_1fr] gap-3 px-4 py-3 bg-stone-50 text-xs uppercase tracking-wide text-stone-600">
+            <span>Mascota y pedido</span><span>Estado y siguiente paso</span><span className="text-right">Acciones</span>
+          </div>
+          {visible.map(row=><div key={row.id} className="grid md:grid-cols-[1fr_1.25fr_1fr] items-center gap-3 px-4 py-3 border-t first:border-0">
+            <div className="min-w-0 break-words">
+              <p className="font-semibold text-[#263218]">{row.name} <span className="text-xs font-normal text-gray-500">#{row.id.slice(0,8)}</span></p>
+              <p className="text-xs text-stone-600">{[row.owner,row.plan,row.date?.slice(0,10)].filter(Boolean).join(' · ')}</p>
+            </div>
+            <div><span className={'inline-block px-2 py-1 rounded-md font-medium '+(row.group==='ready'?'bg-green-100 text-green-900':row.group==='issue'?'bg-red-50 text-red-800':row.group==='review'?'bg-amber-50 text-amber-900':'bg-stone-100 text-stone-700')}>{row.status}</span>
+              <p className="mt-1 text-xs text-stone-600 break-words">{row.note}</p></div>
+            <div className="flex gap-3 flex-wrap items-center md:justify-end">
+              {row.url&&<a href={row.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 font-semibold hover:underline"><Youtube size={17} className="text-red-600"/>Ver en YouTube</a>}
+              {row.job&&['revisar','aprobado','error'].includes(row.job.state)&&<Button size="sm" onClick={()=>{select(row.job.id+':'+row.job.cut);setMessage('')}}>{row.job.state==='error'?'Reintentar':'Editar'}</Button>}
+              {row.order&&<Button size="sm" variant="secondary" onClick={()=>openOrder(row.id)}>Pedido</Button>}
+            </div>
+          </div>)}
+          {!visible.length&&<p className="p-6 text-gray-600">{loading?'Consultando pedidos…':'No hay vídeos para este filtro.'}</p>}
+        </div>
+        <div className="flex flex-wrap gap-3 items-center text-sm text-gray-600">
+          <span className="mr-auto">{filtered.length} resultados · Página {current+1} de {pages}</span>
+          <Button variant="secondary" size="sm" disabled={!current} onClick={()=>setPage(current-1)}>Anterior</Button>
+          <Button variant="secondary" size="sm" disabled={current+1>=pages} onClick={()=>setPage(current+1)}>Siguiente</Button>
+        </div>
+        <p className="text-xs text-gray-600">Historial de los últimos 1.000 pedidos enviados de Digitales. Los vídeos publicados se consultan en YouTube. Solo «Editar» descarga el corte privado.</p>
+      </>}
+
     </>}
   </div>
 }

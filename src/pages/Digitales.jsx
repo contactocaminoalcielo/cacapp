@@ -421,7 +421,7 @@ export default function Digitales() {
           </div>
         </div>
 
-        {tab === 'cine' ? <CineOrbit /> : <>
+        {tab === 'cine' ? <CineOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>
         {/* Buscador + filtros */}
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -776,7 +776,7 @@ function ServicioCard({
             ) : (
               <div className="flex flex-col sm:flex-row gap-3">
                 {url && (
-                  <video src={url} controls playsInline preload="metadata"
+                  <video src={url} controls playsInline preload="none"
                     className={`rounded-lg bg-[#0B1D2A] h-52 ${mem.formato === '1080x1920' ? 'aspect-[9/16]' : 'aspect-[4/5]'}`} />
                 )}
                 <div className="flex-1 space-y-2.5 min-w-0">

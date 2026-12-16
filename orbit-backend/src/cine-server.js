@@ -16,7 +16,7 @@ const start=process.env.CINE_DESDE
 const enabled=process.env.CINE_PUBLICAR==='si'&&Number.isFinite(Date.parse(start))
 const reviews=process.env.CINE_PILOTO==='si'?pilot(privateDir,connections.review,async()=>!!(await connections.info()).accounts.claude):null
 const {app,jobs}=cineApi({pool,connections,start,pilot:reviews,requireAuth,requireRol,google:youtube,
-  root:'/cola',privateDir,enabled})
+  root:'/cola',privateDir,enabled,prepare:prepararEnvioAutomatico})
 async function tick(){
   try{
     const result=await dispatch({pool,dir:privateDir,start,prepare:prepararEnvioAutomatico,send:enviarAutomatico,youtube})

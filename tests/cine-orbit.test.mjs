@@ -222,3 +222,45 @@ test('Piloto persistente, solo métricas, diez intentos incluso ante fallos',asy
   assert.ok(!JSON.stringify(sent).includes('NO_ENVIAR'))
   assert.equal((await pilot(privateDir,api).ledger())[0].state,'sin confirmar')
 })
+
+import {videoRows,youtubeLink} from '../src/pages/cineEstados.mjs'
+import {deliveryBoard} from '../orbit-backend/src/cine-api.js'
+test('El gestor solo marca entregas vigentes y con productos completos',()=>{
+  const link='https://youtu.be/abcdefghijk'
+  const s={servicio_id:service,mascota:'Sol',esperadas:['VIDEO','SHORT'],piezas:[{tipo:'VIDEO',estado:'PUBLICADO',url_publica:link}],envios:[]}
+  const board={automatic:true,deliveries:{[service]:'LISTO'}}
+  const entry=()=>videoRows([s],[{service,id,state:'revisar'}],board)[0]
+  assert.equal(entry().group,'waiting')
+  assert.equal(entry().job,null)
+  assert.equal(entry().url,'https://www.youtube.com/watch?v=abcdefghijk')
+  assert.equal(youtubeLink('https://youtube.com.fake.org/watch?v=abcdefghijk'),'')
+  s.piezas.push({tipo:'SHORT',estado:'PUBLICADO',url_publica:link})
+  assert.equal(entry().group,'ready')
+  delete board.deliveries[service]
+  assert.equal(entry().group,'complete')
+  s.envios.push({estado:'ERROR'})
+  assert.equal(entry().group,'issue')
+  s.envios.push({estado:'ENVIADO'})
+  assert.equal(entry().group,'sent')
+  assert.equal(videoRows([], [{service,id,state:'revisar',privateOnly:true}],board)[0].group,'review')
+})
+test('Consulta de entrega solo lee, exige autorización y comprueba el enlace',async t=>{
+  const deps=await setup(t)
+  const {especie,...selection}=row
+  const url='https://www.youtube.com/watch?v=abcdefghijk'
+  const start='2026-01-01T00:00:00Z',createdAt='2026-03-01T00:00:00Z'
+  const delivery={servicio_id:service,item_id:item,aprobado_por:'actor',estado:'ESPERA',video_url:url,
+    revision:revision(selection),created_at:new Date(createdAt)}
+  deps.pool.query=async sql=>{
+    assert.match(sql.trim(),/^SELECT/)
+    if(sql.includes('SELECT clave'))return {rows:[{clave:'envio_automatico_activo',valor:false},{clave:'envio_estudio_activo',valor:true}]}
+    if(sql.includes('FROM public.estudio_entregas'))return {rows:[delivery]}
+    return {rows:[{pedido:selection}]}
+  }
+  const status=async()=> (await deliveryBoard({...deps,enabled:true,start,prepare:async()=>({ok:true,enlaces:[{tipo:'VIDEO',url}]})})).deliveries[service]
+  assert.equal(await status(),'REVISAR')
+  await write(deps.privateDir+'/entrega-'+service+'.json',{evidence:'consentimiento',channel:'test',actor:'actor',url,createdAt,at:Date.parse(createdAt)})
+  assert.equal(await status(),'LISTO')
+  delivery.revision='otra'
+  assert.equal(await status(),'REVISAR')
+})

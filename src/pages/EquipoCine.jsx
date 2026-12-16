@@ -31,7 +31,7 @@ export default function EquipoCine(){
   return <section className="space-y-4">
     <header className="flex flex-wrap gap-3 justify-between items-start">
       <div><h1 className="text-lg font-semibold text-gray-900">Producción audiovisual</h1>
-      <p className="text-sm text-gray-600">El vuelo · Álbum · Videos conmemorativos</p></div>
+      <p className="text-sm text-gray-600">Plantilla oficial · Álbum con cierre nocturno de Mono</p></div>
       <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-medium text-teal-900">Procesamiento local · Sin consumo de API externa</span>
     </header>
     {values&&<div className="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-white">

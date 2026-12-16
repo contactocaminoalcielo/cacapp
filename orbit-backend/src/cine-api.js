@@ -3,8 +3,8 @@ import express from 'express'
 import fs from 'node:fs/promises'
 import {createReadStream} from 'node:fs'
 import {createHash} from 'node:crypto'
-import {queue,revision,write,fail} from './cine-cola.js'
-import {registrarVideoEstudio} from './registro-video.js'
+import {queue,revision,write,read,fail} from './cine-cola.js'
+import {registrarVideoEstudio,consultaSeleccion,huellaSeleccion} from './registro-video.js'
 import {redirect} from './cine-google.js'
 
 async function digest(file){
@@ -12,7 +12,38 @@ async function digest(file){
   for await(const data of createReadStream(file))sum.update(data)
   return sum.digest('hex')
 }
-export function cineApi({pool,connections,start,pilot,requireAuth,requireRol,google,root,privateDir,enabled=false}){
+// Lectura sin subir, descargar ni enviar. La entrega vuelve a validar en el despachador.
+export async function deliveryBoard({pool,privateDir,start,prepare,enabled}){
+  const automatic=!!(enabled && await switches(pool))
+  const {rows}=await pool.query(`SELECT e.servicio_id,e.item_id,e.estado,e.aprobado_por,e.video_url,e.revision,s.created_at
+    FROM public.estudio_entregas e JOIN public.servicios s ON s.id=e.servicio_id
+    WHERE e.estado <> 'ENVIADO' AND s.estado <> 'CANCELADO'
+    AND NOT EXISTS (SELECT 1 FROM public.digitales_envios d WHERE d.servicio_id=s.id AND coalesce(d.estado,'ENVIADO')='ENVIADO')`)
+  const deliveries={}
+  for(const row of rows){
+    const id=row.servicio_id
+    deliveries[id]='REVISAR'
+    if(row.estado==='ENVIANDO'){deliveries[id]='ENVIANDO';continue}
+    if(row.estado!=='ESPERA')continue
+    if(!automatic){deliveries[id]='PAUSA';continue}
+    try{
+      const grant=await read(releasePath(privateDir,id))
+      if(!grant?.evidence||!grant.channel||!grant.actor||grant.actor!==row.aprobado_por||
+         grant.url!==row.video_url||!eligible(grant,start)||!(grant.at>=Date.parse(start))||
+         !eligible({createdAt:row.created_at?.toISOString()},start))continue
+      const current=await pool.query(consultaSeleccion,[id])
+      const selection=current.rows[0]?.pedido
+      if(current.rows.length!==1||selection?.item!==row.item_id||huellaSeleccion(selection)!==row.revision)continue
+      const prep=await prepare({servicioId:id})
+      if(prep.ok&&prep.enlaces.some(x=>x.tipo==='VIDEO'&&x.url===grant.url))deliveries[id]='LISTO'
+      else if(prep.status===422&&prep.error?.startsWith('Faltan piezas por publicar'))deliveries[id]='ESPERA'
+    }catch{ /* Ante datos incompletos la fila queda en revisión. */ }
+  }
+  return {automatic,deliveries}
+}
+
+
+export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requireRol,google,root,privateDir,enabled=false}){
   const app=express()
   app.disable('x-powered-by')
   const jobs=queue({pool,root,privateDir,start,pilot})
@@ -35,6 +66,9 @@ export function cineApi({pool,connections,start,pilot,requireAuth,requireRol,goo
   }))
   app.post('/equipo',requireRol('ADMIN'),route(async(req,res)=>{
     res.json(await jobs.configure(req.body,req.personal.id))
+  }))
+  app.get('/entregas',route(async(req,res)=>{
+    res.json(await deliveryBoard({pool,privateDir,start,prepare,enabled}))
   }))
   app.get('/bandeja',route(async(req,res)=>{
     res.json({...await jobs.list(),account:await google.info(),admin:req.personal.rol==='ADMIN',enabled,redirect})
