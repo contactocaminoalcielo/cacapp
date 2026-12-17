@@ -1,0 +1,50 @@
+name: orbit-shorts
+services:
+  galeria:
+    image: orbit-shorts-render:galeria1
+    build:
+      context: .
+      dockerfile: Motor.Dockerfile
+    init: true
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cpus: 1.5
+    mem_limit: 1800m
+    pids_limit: 80
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:size=250m"]
+    environment:
+      MESA_SHADER_CACHE_DIR: /tmp/gl
+      CAMINO_EGL: 1
+    volumes:
+      - /opt/orbit-shorts/cola:/cola
+  bandeja:
+    image: orbit-shorts-api:galeria1
+    build:
+      context: .
+      dockerfile: Api.Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    networks: [supabase_default]
+    cpus: 0.35
+    mem_limit: 350m
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    environment:
+      PGHOST: ${PGHOST:?}
+      PGPORT: ${PGPORT:?}
+      PGUSER: ${PGUSER:?}
+      PGDATABASE: ${PGDATABASE:?}
+      PGPASSWORD: ${PGPASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      SHORTS_INICIALES: ${SHORTS_INICIALES:-[]}
+      SHORTS_DESDE: ${SHORTS_DESDE:-}
+    ports: ["127.0.0.1:8796:8796"]
+    volumes:
+      - /opt/orbit-shorts/cola:/cola
+networks:
+  supabase_default:
+    external: true

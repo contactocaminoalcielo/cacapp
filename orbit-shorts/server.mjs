@@ -1,0 +1,122 @@
+import express from 'express'
+import fs from 'node:fs/promises'
+import {fileURLToPath} from 'node:url'
+import {pool} from '../src/db.js'
+import {requireAuth,requireRol} from '../src/auth.js'
+import {sha,sql,identify,auto,version} from './rules.mjs'
+process.umask(0o077)
+const start=process.env.SHORTS_DESDE
+const root='/cola/'
+const initial=new Set(JSON.parse(process.env.SHORTS_INICIALES||'[]'))
+const rows=async()=> (await pool.query(sql)).rows.map(identify)
+const dir=p=>root+p.id+'/'
+const lock=new Set()
+let syncing=false,last=null
+const problems=new Set()
+async function read(fn){
+ try{return JSON.parse(await fs.readFile(fn,'utf8'))}catch(e){if(e.code!=='ENOENT')throw e;return null}
+}
+async function photo(url){
+ const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)})
+ if(!r.ok||!r.headers.get('content-type')?.startsWith('image/'))throw Error('imagen')
+ const chunks=[];let bytes=0
+ for await(const c of r.body){bytes+=c.length;if(bytes>24*1024*1024)throw Error('limite');chunks.push(c)}
+ return Buffer.concat(chunks)
+}
+async function status(p){
+ const d=dir(p)
+ if(!p.ok)return {state:'datos'}
+ if(lock.has(p.id))return {state:'descargando'}
+ const job=await read(d+'resultado.json')
+ if(job?.state==='revisar' && job.at*1000+604800000<=Date.now())return {state:'retirando'}
+ if(job?.state==='generando')job.progress=Number(await fs.readFile(d+'avance','utf8').catch(()=>0))
+ if(job)return job
+ if(await fs.stat(d+'entrada.json').catch(()=>null))return {state:'cola'}
+ return {state:problems.has(p.id)?'descarga':'pendiente'}
+}
+async function create(p,manual=false){
+ if(!p.ok||lock.has(p.id))return
+ const s=await status(p)
+ if(lock.has(p.id)||!['pendiente','descarga',...(manual?['error','caducado']:[])].includes(s.state))return
+ lock.add(p.id)
+ const d=dir(p)
+ try{
+  const hashes=[]
+  await fs.mkdir(d,{recursive:true})
+  if(s.state==='caducado'){
+   await fs.rm(d+'cancelar',{force:true})
+   await fs.rm(d+'resultado.json',{force:true})
+  }
+  for(const [i,url] of p.urls.entries()){
+   const data=await photo(url)
+   hashes.push(sha(data))
+   await fs.writeFile(d+i+'.img',data)
+  }
+  const current=(await rows()).find(x=>x.id===p.id&&x.ok)
+  if(!current)throw Error('cambio')
+  await fs.writeFile(d+'entrada.tmp',JSON.stringify({id:p.id,name:p.name,qualities:p.qualities,hashes,version}))
+  for(const f of ['cancelar','resultado.json'])await fs.rm(d+f,{force:true})
+  await fs.rename(d+'entrada.tmp',d+'entrada.json')
+  problems.delete(p.id)
+ }catch{
+  problems.add(p.id)
+  for(const f of ['0.img','1.img','2.img','entrada.tmp'])await fs.rm(d+f,{force:true})
+ }finally{lock.delete(p.id)}
+}
+async function sync(){
+ if(syncing)return
+ syncing=true
+ try{
+  const all=await rows(),live=new Set(all.filter(p=>p.ok).map(p=>p.id))
+  for(const id of await fs.readdir(root)){
+   if(/^[0-9a-f]{64}$/.test(id)&&!live.has(id)&&!lock.has(id)){
+    const r=await read(root+id+'/resultado.json')
+    if(r?.state!=='caducado')await fs.writeFile(root+id+'/cancelar','1')
+   }
+  }
+  for(const p of all)if(auto(p,start)||initial.has(p.id))await create(p)
+  last=Date.now()
+ }catch(e){console.error('No se pudo sincronizar la bandeja',e.code||e.name)}
+ finally{syncing=false}
+}
+const app=express()
+app.disable('x-powered-by')
+app.use((req,res,next)=>{res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});next()})
+for(const file of ['index.html','app.js','style.css']){
+ app.get(file==='index.html'?'/':'/'+file,(_req,res)=>res.sendFile(fileURLToPath(new URL(file,import.meta.url))))
+}
+app.use(requireAuth,requireRol('COORDINADOR','ADMIN','PRODUCTOR'))
+const route=fn=>(req,res,next)=>Promise.resolve(fn(req,res)).catch(next)
+app.get('/bandeja',route(async(req,res)=>{
+ const jobs=[]
+ for(const p of await rows()){
+  const {state,progress,renderSeconds,digest,at,copy}=await status(p)
+  jobs.push({id:p.id,name:p.name,received:p.received,state,progress,renderSeconds,digest,at,copy})
+ }
+ res.json({jobs,version,last})
+}))
+async function active(req){
+ const p=(await rows()).find(p=>p.id===req.params.id&&p.ok)
+ if(!p)throw Error('seleccion')
+ return p
+}
+app.post('/:id/generar',route(async(req,res)=>{
+ const p=await active(req)
+ await create(p,true)
+ res.json({state:(await status(p)).state})
+}))
+app.get('/:id/video/:digest',route(async(req,res,next)=>{
+ const p=await active(req)
+ const s=await status(p)
+ if(s.state!=='revisar'||s.digest!==req.params.digest)return res.sendStatus(409)
+ res.type('video/mp4').sendFile(dir(p)+'video.mp4',{cacheControl:false},e=>{if(e)next(e)})
+}))
+app.use((err,req,res,next)=>{if(res.headersSent)return next(err);res.status(409).json({error:'Actualiza la bandeja y verifica el pedido.'})})
+if(process.argv.includes('--test')){
+ const data=await rows()
+ console.log('Shorts activos',data.length,'con datos válidos',data.filter(p=>p.ok).length)
+ if(data.some(p=>!p.ok))process.exitCode=1
+ await pool.end()
+}else{
+ app.listen(8796,()=>{if(Number.isFinite(Date.parse(start))){sync();setInterval(sync,60000)}})
+}

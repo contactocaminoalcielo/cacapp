@@ -399,6 +399,10 @@ export default function Digitales() {
             ))}
           </div>
           <div className="flex items-center gap-2">
+            <a href="/api/digitales/shorts/" target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-lg border border-[#d6dfce] bg-white px-3 py-2 text-sm font-semibold text-[#263218] hover:bg-[#f0f5eb]">
+              <Film size={15} /> Shorts
+            </a>
             {['pipeline', 'candidatos'].includes(tab) && (
               <>
                 <span className="text-[12px] text-gray-400 font-medium">Formato al generar:</span>
