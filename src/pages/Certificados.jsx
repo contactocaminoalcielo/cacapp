@@ -7,9 +7,9 @@ import { Modal } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { db } from '@/lib/supabase'
 import { FECHA_CORTE } from '@/lib/constants'
-import { petEmoji, fmtDateTime } from '@/lib/utils'
+import { petEmoji, fmtDateTime, parseDate } from '@/lib/utils'
 import {
-  generarHTMLIndividual, certificableIndividual, imprimirCertificado, registrarCertificado,
+  generarHTMLIndividual, certificableIndividual, fechaProcesoIndividual, imprimirCertificado, registrarCertificado,
   marcarEnviadoWA, generarYSubirPDF,
 } from '@/lib/certificados'
 import {
@@ -22,6 +22,7 @@ import LotesTab from '@/components/LotesTab'
 import {
   FileText, RefreshCw, CheckCircle2, Printer, MessageCircle,
   ChevronDown, ChevronUp, Award, Flame, Send, AlertTriangle, Clock, XCircle, Sparkles, ExternalLink,
+  Search, X, CalendarDays,
 } from 'lucide-react'
 import { esAliadoVip, VipStar, VIP_ORO } from '@/components/servicio/VipAliado'
 
@@ -29,6 +30,57 @@ function fmtFecha(s) {
   if (!s) return '-'
   return new Date(s + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' })
 }
+
+// ─── Búsqueda y agrupación por mes de proceso ────────────────────────────────
+// La lista crecía sin fin (todos los lotes y todos los individuales abiertos);
+// ahora va por mes de proceso, plegable, con un buscador encima.
+const normalizar = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+// Texto sin tildes ni mayúsculas; si lo buscado trae 4+ dígitos, también por teléfono.
+function coincide(q, ...campos) {
+  const t = normalizar(q).trim()
+  if (!t) return true
+  const dig = q.replace(/\D/g, '')
+  return campos.some(c => normalizar(c).includes(t) || (dig.length >= 4 && String(c ?? '').replace(/\D/g, '').includes(dig)))
+}
+
+// Fecha de proceso del lote: cuando se completó; si no, la que imprime el
+// certificado (la más reciente de sus ítems), el envío o la creación del reporte.
+function fechaProcesoReporte(r) {
+  const l = r.lotes_grupales || {}
+  if (l.fecha_completado) return l.fecha_completado
+  const deItems = (r.reportes_grupales_items || [])
+    .filter(i => i.estado !== 'EXCLUIDO' && i.fecha_vencimiento)
+    .map(i => i.fecha_vencimiento).sort().pop()
+  return deItems || l.fecha_envio || r.created_at || null
+}
+
+function fmtFechaCorta(f) {
+  const d = parseDate(f)
+  return d && !isNaN(d) ? d.toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
+}
+
+function mesDe(f) {
+  const d = parseDate(f)
+  if (!d || isNaN(d)) return { key: 'sin-fecha', label: 'Sin fecha de proceso' }
+  const label = d.toLocaleDateString('es-CO', { month: 'long', year: 'numeric' })
+  return { key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, label: label.charAt(0).toUpperCase() + label.slice(1) }
+}
+
+// Entradas { fecha, ... } → [{ key, label, entradas }] del mes más reciente al más viejo
+function agruparPorMes(entradas, fechaDe = e => e.fecha) {
+  const map = new Map()
+  for (const e of entradas) {
+    const m = mesDe(fechaDe(e))
+    if (!map.has(m.key)) map.set(m.key, { ...m, entradas: [] })
+    map.get(m.key).entradas.push(e)
+  }
+  const ts = e => parseDate(fechaDe(e))?.getTime() || 0
+  return [...map.values()]
+    .sort((a, b) => (a.key === 'sin-fecha') - (b.key === 'sin-fecha') || b.key.localeCompare(a.key))
+    .map(g => ({ ...g, entradas: g.entradas.sort((a, b) => ts(b) - ts(a)) }))
+}
+
+const yaEnviadoItem = i => ['ENVIADO', 'REENVIADO'].includes(i.estado)
 
 const TIPO_CFG = {
   CREMACION_GRUPAL:      { label: 'Cremación Grupal',      emoji: '🔥', color: '#B45309', bg: '#FEF3C7' },
@@ -144,11 +196,12 @@ function FilaItem({ item, onEnviar, onReenviar, onImprimir, saving, puedeEnviar 
 // ─── Tarjeta de reporte grupal ───────────────────────────────────────────────
 // `soloAlcaldia`: el filtro de Certificados. La gestión es la misma, pero la
 // tarjeta muestra, cuenta y envía SOLO a las mascotas de la Alcaldía.
-function TarjetaReporte({ reporte, onGenerar, onEnviarTodos, onEnviarUno, onReenviar, onImprimirItem, saving, soloAlcaldia = false }) {
-  const [open, setOpen] = useState(true)
+// `filtroItem`: el buscador encontró a alguien de este lote (y no por el número de
+// lote): la tarjeta muestra y envía SOLO a esos destinatarios.
+function TarjetaReporte({ reporte, onGenerar, onEnviarTodos, onEnviarUno, onReenviar, onImprimirItem, saving, soloAlcaldia = false, filtroItem = null, fechaProceso = null }) {
   const cfg   = TIPO_CFG[reporte.tipo_proceso] || TIPO_CFG.CREMACION_GRUPAL
   const eCfg  = ESTADO_REPORTE[reporte.estado] || ESTADO_REPORTE.PENDIENTE
-  const visibles = (reporte.reportes_grupales_items || []).filter(i => !soloAlcaldia || i.es_alcaldia)
+  const visibles = (reporte.reportes_grupales_items || []).filter(i => (!soloAlcaldia || i.es_alcaldia) && (!filtroItem || filtroItem(i)))
   const items = visibles.filter(i => i.estado !== 'EXCLUIDO')
   const excluidos = visibles.filter(i => i.estado === 'EXCLUIDO')
   const enviadosVisibles = items.filter(i => ['ENVIADO', 'REENVIADO'].includes(i.estado)).length
@@ -159,6 +212,11 @@ function TarjetaReporte({ reporte, onGenerar, onEnviarTodos, onEnviarUno, onReen
   const conErrores = items.filter(i => i.estado === 'ERROR').length
   const generado = reporte.estado !== 'PENDIENTE'
   const numero = reporte.lotes_grupales?.numero_lote || '—'
+  // Abierta solo si le queda trabajo: los lotes ya enviados del todo no ocupan pantalla.
+  const [open, setOpen] = useState(() => !generado || items.some(i => !yaEnviadoItem(i)))
+  const buscando = !!filtroItem
+  useEffect(() => { if (buscando) setOpen(true) }, [buscando])
+  const acotado = soloAlcaldia || buscando
 
   return (
     <div className="rounded-2xl border bg-white shadow-sm overflow-hidden"
@@ -173,8 +231,10 @@ function TarjetaReporte({ reporte, onGenerar, onEnviarTodos, onEnviarUno, onReen
             {vencidos > 0 && <span className="text-[10px] font-semibold text-red-700 bg-red-100 px-2 py-0.5 rounded-full flex items-center gap-1"><AlertTriangle size={9} /> {vencidos} vencido{vencidos !== 1 ? 's' : ''}</span>}
           </div>
           <p className="text-[11px] text-gray-500 mt-0.5">
+            {fechaProceso && <span className="text-gray-700 font-medium">Proceso {fmtFechaCorta(fechaProceso)} · </span>}
             {items.length} destinatario{items.length !== 1 ? 's' : ''}
             {soloAlcaldia && ' de la Alcaldía'}
+            {buscando && <span className="text-sky-700"> que coinciden con la búsqueda</span>}
             {' · '}<span className="text-green-600 font-medium">{enviadosVisibles}/{items.length} enviados</span>
             {incompletos > 0 && <span className="text-red-600"> · {incompletos} con datos incompletos</span>}
             {conErrores > 0 && <span className="text-red-600"> · {conErrores} con error</span>}
@@ -205,8 +265,8 @@ function TarjetaReporte({ reporte, onGenerar, onEnviarTodos, onEnviarUno, onReen
               </span>
             )}
             {enviables.length > 0 && (
-              <Button onClick={() => onEnviarTodos(reporte, soloAlcaldia ? enviables.map(i => i.id) : null)} disabled={saving} style={{ background: '#25D366', color: 'white' }}>
-                <Send size={13} /> {soloAlcaldia ? 'Enviar a los de la Alcaldía' : 'Enviar a todos'} ({enviables.length})
+              <Button onClick={() => onEnviarTodos(reporte, acotado ? enviables.map(i => i.id) : null)} disabled={saving} style={{ background: '#25D366', color: 'white' }}>
+                <Send size={13} /> {buscando ? 'Enviar a los encontrados' : soloAlcaldia ? 'Enviar a los de la Alcaldía' : 'Enviar a todos'} ({enviables.length})
               </Button>
             )}
             {incompletos > 0 && (
@@ -240,6 +300,62 @@ function TarjetaReporte({ reporte, onGenerar, onEnviarTodos, onEnviarUno, onReen
   )
 }
 
+// ─── Fila de certificado individual ──────────────────────────────────────────
+function FilaIndividual({ item, saving, onGenerar, onEnviarWA }) {
+  const cfg = TIPO_CFG[item.tipo] || {}
+  const yaEnviado = item.cert?.enviado_whatsapp
+  return (
+    <div className="flex items-center gap-3 px-4 py-3 rounded-xl border"
+      style={item.vip
+        ? { borderColor: VIP_ORO.borde, background: VIP_ORO.bg }
+        : { borderColor: 'rgba(30,80,40,0.1)', background: '#fff' }}>
+      <span className="text-xl">{petEmoji(item.especie)}</span>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[13px] font-semibold text-gray-900">{item.mascota}</span>
+          {item.vip && <VipStar />}
+          <Pill cfg={cfg} />
+          {yaEnviado && <span className="text-[10px] text-green-700 bg-green-100 px-2 py-0.5 rounded-full flex items-center gap-1"><CheckCircle2 size={9} /> Enviado</span>}
+        </div>
+        <p className="text-[11px] text-gray-500 mt-0.5">
+          {item.fecha_proceso && <span className="text-gray-700 font-medium">Proceso {fmtFechaCorta(item.fecha_proceso)} · </span>}
+          {item.cliente}{item.whatsapp && <span className="text-gray-400"> · {item.whatsapp}</span>}
+        </p>
+      </div>
+      <div className="flex gap-2">
+        <Button size="sm" variant="secondary" onClick={() => onGenerar(item)} disabled={saving}>
+          <Printer size={12} /> {item.cert ? 'Reimprimir' : 'Generar'}
+        </Button>
+        {item.whatsapp && (
+          <Button size="sm" onClick={() => onEnviarWA(item)} disabled={saving}
+            style={yaEnviado ? { background: '#16A34A', color: 'white' } : { background: '#25D366', color: 'white' }}>
+            <MessageCircle size={12} /> {yaEnviado ? 'Reenviar' : 'WA'}
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ─── Encabezado plegable de un mes ───────────────────────────────────────────
+function EncabezadoMes({ label, abierto, onToggle, lotes, individuales, pendientes }) {
+  return (
+    <button onClick={onToggle}
+      className="w-full flex items-center gap-2 px-4 py-2.5 rounded-xl border bg-gray-50 hover:bg-gray-100 text-left transition-colors"
+      style={{ borderColor: 'rgba(30,80,40,0.12)' }}>
+      <CalendarDays size={14} className="text-gray-500" />
+      <span className="text-[13px] font-bold text-gray-800">{label}</span>
+      <span className="text-[11px] text-gray-500">
+        {[lotes && `${lotes} lote${lotes !== 1 ? 's' : ''}`, individuales && `${individuales} individual${individuales !== 1 ? 'es' : ''}`].filter(Boolean).join(' · ')}
+      </span>
+      {pendientes > 0
+        ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">{pendientes} por enviar</span>
+        : <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-700 flex items-center gap-1"><CheckCircle2 size={9} /> Todo enviado</span>}
+      <span className="ml-auto">{abierto ? <ChevronUp size={15} className="text-gray-400" /> : <ChevronDown size={15} className="text-gray-400" />}</span>
+    </button>
+  )
+}
+
 // ─── Componente principal ─────────────────────────────────────────────────────
 export default function Certificados() {
   const { personalData } = useAuth()
@@ -263,6 +379,10 @@ export default function Certificados() {
   const [motivoReenvio, setMotivoReenvio] = useState('')
   const [iaResumen, setIaResumen]     = useState('')
   const [iaLoading, setIaLoading]     = useState(false)
+  // Buscador y meses plegables (sin esto la lista era un scroll eterno)
+  const [busqueda, setBusqueda]       = useState('')
+  const [soloPorEnviar, setSoloPorEnviar] = useState(false)
+  const [mesesAbiertos, setMesesAbiertos] = useState({})  // { 'AAAA-MM': bool }
 
   const cargarHistorial = useCallback(async (solo) => {
     const r = await obtenerHistorial({ soloAlcaldia: solo })
@@ -311,6 +431,9 @@ export default function Certificados() {
             mascota: m?.nombre || '-', especie: m?.especies?.nombre || '-', peso_kg: m?.peso_kg,
             cliente: `${c?.nombre || ''} ${c?.apellido || ''}`.trim() || '-',
             whatsapp: c?.whatsapp || null, cert: null,
+            // La del fin del proceso en la Jornada (la que lleva el certificado);
+            // los servicios viejos que avanzaron sin Jornada, la del traslado.
+            fecha_proceso: fechaProcesoIndividual(svc) || t.fecha_completado || null,
           }
         })
 
@@ -471,6 +594,34 @@ export default function Certificados() {
     : reportes
   const totalPend = pendGrupales + pendInd
 
+  // ── Búsqueda + agrupación por mes de proceso ─────────────────────────────────
+  const q = busqueda.trim()
+  const entradasGrupales = reportesVisibles.map(r => {
+    const vivos = (r.reportes_grupales_items || []).filter(i => i.estado !== 'EXCLUIDO' && (!soloAlcaldia || i.es_alcaldia))
+    let filtroItem = null
+    // Si coincide el número de lote se ve el lote entero; si no, solo las mascotas encontradas
+    if (q && !coincide(q, r.lotes_grupales?.numero_lote)) {
+      filtroItem = i => coincide(q, i.mascota_nombre, i.propietario_nombre, i.canal_destino)
+      if (!vivos.some(filtroItem)) return null
+    }
+    const pend = vivos.filter(i => (!filtroItem || filtroItem(i)) && !yaEnviadoItem(i)).length
+    if (soloPorEnviar && pend === 0 && r.estado !== 'PENDIENTE') return null
+    return { tipo: 'grupal', key: r.id, fecha: fechaProcesoReporte(r), reporte: r, pend, filtroItem }
+  }).filter(Boolean)
+  const entradasInd = soloAlcaldia ? [] : individuales
+    .filter(i => coincide(q, i.mascota, i.cliente, i.whatsapp) && (!soloPorEnviar || !i.cert?.enviado_whatsapp))
+    .map(i => ({ tipo: 'ind', key: `ind-${i.servicio_id}`, fecha: i.fecha_proceso, item: i, pend: i.cert?.enviado_whatsapp ? 0 : 1 }))
+  const mesesPendientes = agruparPorMes([...entradasGrupales, ...entradasInd])
+  // Buscando: todo abierto. Si no: el mes más reciente abierto, los demás plegados.
+  const mesAbierto = (key, idx) => q ? true : (mesesAbiertos[key] ?? idx === 0)
+  const alternarMes = (key, idx) => setMesesAbiertos(m => ({ ...m, [key]: !mesAbierto(key, idx) }))
+  const filtrando = !!q || soloPorEnviar
+
+  const historialFiltrado = q
+    ? historial.filter(e => coincide(q, e.mascota_nombre, e.propietario_nombre, e.numero_lote))
+    : historial
+  const mesesHistorial = agruparPorMes(historialFiltrado, e => e.created_at)
+
   const TABS = [
     { id: 'pendientes', label: 'Pendientes', badge: totalPend, dot: totalPend > 0 },
     { id: 'lotes', label: 'Lotes' },
@@ -533,6 +684,35 @@ export default function Certificados() {
           </button>
         </div>
 
+        {/* Buscador (Pendientes e Historial) */}
+        {(tab === 'pendientes' || tab === 'historial') && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+              <input value={busqueda} onChange={e => setBusqueda(e.target.value)}
+                placeholder="Buscar mascota, propietario, teléfono o lote…"
+                className="w-full pl-9 pr-8 py-2 rounded-xl border bg-white text-[12px] outline-none focus:ring-2 focus:ring-sky-200"
+                style={{ borderColor: 'rgba(30,80,40,0.15)' }} />
+              {busqueda && (
+                <button onClick={() => setBusqueda('')} title="Limpiar búsqueda"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100">
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            {tab === 'pendientes' && (
+              <button onClick={() => setSoloPorEnviar(v => !v)}
+                className="px-3 py-2 rounded-xl text-[11px] font-semibold border transition-all"
+                style={soloPorEnviar
+                  ? { background: '#B45309', color: 'white', borderColor: '#B45309' }
+                  : { background: 'white', color: '#92400E', borderColor: '#FCD34D' }}
+                title="Ocultar los lotes e individuales que ya se enviaron completos">
+                Solo por enviar
+              </button>
+            )}
+          </div>
+        )}
+
         {loading && <div className="text-center py-12 text-gray-400">Cargando...</div>}
 
         {/* ── PENDIENTES ──────────────────────────────────────────────────────── */}
@@ -562,55 +742,50 @@ export default function Certificados() {
                 🏛 No hay mascotas de la Alcaldía en los reportes grupales.
               </div>
             )}
-            {reportesVisibles.length > 0 && (
-              <div className="space-y-3">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5"><Flame size={12} /> Reportes grupales{soloAlcaldia && ' · solo Alcaldía'}</h3>
-                {reportesVisibles.map(r => (
-                  <TarjetaReporte key={r.id} reporte={r} saving={saving} soloAlcaldia={soloAlcaldia}
-                    onGenerar={handleGenerar} onEnviarTodos={handleEnviarTodos}
-                    onEnviarUno={handleEnviarUno} onReenviar={(reporte, item) => setReenvio({ reporte, item })}
-                    onImprimirItem={handleImprimirItem} />
-                ))}
-              </div>
-            )}
-
-            {!soloAlcaldia && individuales.length > 0 && (
-              <div className="space-y-3">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5"><Award size={12} /> Certificados individuales</h3>
-                <div className="space-y-2">
-                  {individuales.map(item => {
-                    const cfg = TIPO_CFG[item.tipo] || {}
-                    const yaEnviado = item.cert?.enviado_whatsapp
-                    return (
-                      <div key={item.servicio_id} className="flex items-center gap-3 px-4 py-3 rounded-xl border"
-                        style={item.vip
-                          ? { borderColor: VIP_ORO.borde, background: VIP_ORO.bg }
-                          : { borderColor: 'rgba(30,80,40,0.1)', background: '#fff' }}>
-                        <span className="text-xl">{petEmoji(item.especie)}</span>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[13px] font-semibold text-gray-900">{item.mascota}</span>
-                            {item.vip && <VipStar />}
-                            <Pill cfg={cfg} />
-                            {yaEnviado && <span className="text-[10px] text-green-700 bg-green-100 px-2 py-0.5 rounded-full flex items-center gap-1"><CheckCircle2 size={9} /> Enviado</span>}
+            {/* Por mes de proceso: el más reciente abierto, los demás plegados */}
+            {mesesPendientes.map((g, idx) => {
+              const abierto = mesAbierto(g.key, idx)
+              const grupales = g.entradas.filter(e => e.tipo === 'grupal')
+              const inds = g.entradas.filter(e => e.tipo === 'ind')
+              return (
+                <div key={g.key} className="space-y-3">
+                  <EncabezadoMes label={g.label} abierto={abierto} onToggle={() => alternarMes(g.key, idx)}
+                    lotes={grupales.length} individuales={inds.length}
+                    pendientes={g.entradas.reduce((a, e) => a + e.pend, 0)} />
+                  {abierto && (
+                    <div className="space-y-4 pl-2 md:pl-4">
+                      {grupales.length > 0 && (
+                        <div className="space-y-3">
+                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5"><Flame size={12} /> Reportes grupales{soloAlcaldia && ' · solo Alcaldía'}</h3>
+                          {grupales.map(e => (
+                            <TarjetaReporte key={e.key} reporte={e.reporte} saving={saving} soloAlcaldia={soloAlcaldia}
+                              filtroItem={e.filtroItem} fechaProceso={e.fecha}
+                              onGenerar={handleGenerar} onEnviarTodos={handleEnviarTodos}
+                              onEnviarUno={handleEnviarUno} onReenviar={(reporte, item) => setReenvio({ reporte, item })}
+                              onImprimirItem={handleImprimirItem} />
+                          ))}
+                        </div>
+                      )}
+                      {inds.length > 0 && (
+                        <div className="space-y-3">
+                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5"><Award size={12} /> Certificados individuales</h3>
+                          <div className="space-y-2">
+                            {inds.map(e => (
+                              <FilaIndividual key={e.key} item={e.item} saving={saving}
+                                onGenerar={handleGenerarIndividual} onEnviarWA={handleEnviarWAIndividual} />
+                            ))}
                           </div>
-                          <p className="text-[11px] text-gray-500 mt-0.5">{item.cliente}{item.whatsapp && <span className="text-gray-400"> · {item.whatsapp}</span>}</p>
                         </div>
-                        <div className="flex gap-2">
-                          <Button size="sm" variant="secondary" onClick={() => handleGenerarIndividual(item)} disabled={saving}>
-                            <Printer size={12} /> {item.cert ? 'Reimprimir' : 'Generar'}
-                          </Button>
-                          {item.whatsapp && (
-                            <Button size="sm" onClick={() => handleEnviarWAIndividual(item)} disabled={saving}
-                              style={yaEnviado ? { background: '#16A34A', color: 'white' } : { background: '#25D366', color: 'white' }}>
-                              <MessageCircle size={12} /> {yaEnviado ? 'Reenviar' : 'WA'}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
+                      )}
+                    </div>
+                  )}
                 </div>
+              )
+            })}
+
+            {filtrando && mesesPendientes.length === 0 && (reportesVisibles.length > 0 || (!soloAlcaldia && individuales.length > 0)) && (
+              <div className="rounded-2xl border border-dashed p-8 text-center text-[13px] text-gray-500" style={{ borderColor: 'rgba(30,80,40,0.2)' }}>
+                {q ? <>Nada coincide con «{q}»{soloPorEnviar && ' entre lo que falta por enviar'}.</> : 'Todo está enviado. 🎉'}
               </div>
             )}
 
@@ -644,7 +819,16 @@ export default function Certificados() {
                   ))}</tr>
                 </thead>
                 <tbody>
-                  {historial.map(e => (
+                  {historialFiltrado.length === 0 && (
+                    <tr><td colSpan={7} className="px-4 py-8 text-center text-[13px] text-gray-500">Nada coincide con «{q}».</td></tr>
+                  )}
+                  {mesesHistorial.map(g => [
+                    <tr key={`mes-${g.key}`} className="bg-gray-50 border-b" style={{ borderColor: 'rgba(30,80,40,0.1)' }}>
+                      <td colSpan={7} className="px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-gray-600">
+                        <span className="inline-flex items-center gap-1.5"><CalendarDays size={12} /> {g.label} · {g.entradas.length} envío{g.entradas.length !== 1 ? 's' : ''}</span>
+                      </td>
+                    </tr>,
+                    ...g.entradas.map(e => (
                     <tr key={e.id} className="border-b hover:bg-gray-50" style={{ borderColor: 'rgba(30,80,40,0.06)' }}>
                       <td className="px-4 py-3 font-semibold text-gray-900">
                         <span className="flex items-center gap-1.5 flex-wrap">{e.mascota_nombre || '-'}{e.es_alcaldia && <ChipAlcaldia />}</span>
@@ -671,7 +855,8 @@ export default function Certificados() {
                       </td>
                       <td className="px-4 py-3 text-gray-500">{fmtDateTime(e.created_at)}</td>
                     </tr>
-                  ))}
+                    )),
+                  ])}
                 </tbody>
               </table>
             </div>
