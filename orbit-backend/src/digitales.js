@@ -1,9 +1,10 @@
 // Digitales — piezas digitales publicables por servicio (evolución de memorial.js).
-// MEMORIAL: render propio (Remotion) → Instagram. VIDEO/SHORT: se hacen en Canva,
-// se publican a mano en YouTube y aquí solo se registra el enlace.
+// MEMORIAL: Herbario nocturno → revisión privada. VIDEO y SHORT tienen sus propias colas.
 // Envío al cliente: registrado en digitales_envios + marca ENTREGADO los
 // servicio_recordatorios digitales correspondientes.
 // Diseño: docs/Modulo_Digitales_Diseno.md · Migración: 035_digitales.sql
+import { fotoUnica, fechaLarga } from '../memorial/datos.mjs'
+import { candidatosSQL, corte, iniciarCola } from '../memorial/cola.mjs'
 import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
@@ -132,21 +133,18 @@ async function memorialDeclinado(client, servicioId, recMemorial) {
   return rows[0]?.declinado === true
 }
 
-async function fotoDelServicio(client, servicioId, recMemorial) {
+async function fotoDelServicio(client, servicioId, recMemorial, automatico) {
+  if (!uuidOrNull(recMemorial)) return null
   const { rows } = await client.query(
-    `SELECT sr.imagen_cliente_url, sr.imagenes_cliente_urls
+    `SELECT sr.id,sr.imagen_cliente_url,sr.imagenes_cliente_urls
      FROM public.servicio_recordatorios sr
-     WHERE sr.servicio_id = $1
-       AND (sr.imagen_cliente_url IS NOT NULL
-            OR COALESCE(array_length(sr.imagenes_cliente_urls, 1), 0) > 0)
-     ORDER BY (sr.recordatorio_id = $2::uuid) DESC NULLS LAST, sr.created_at ASC`,
-    [servicioId, uuidOrNull(recMemorial)]
+     WHERE sr.servicio_id=$1 AND sr.recordatorio_id=$2::uuid
+       AND sr.origen IS DISTINCT FROM 'REMOVIDO' AND sr.estado <> 'NA'
+       AND (NOT $3::boolean OR sr.estado='EN_PROCESO')
+     FOR SHARE OF sr`,
+    [servicioId,recMemorial,automatico]
   )
-  for (const r of rows) {
-    if (r.imagen_cliente_url) return r.imagen_cliente_url
-    if (Array.isArray(r.imagenes_cliente_urls) && r.imagenes_cliente_urls[0]) return r.imagenes_cliente_urls[0]
-  }
-  return null
+  return fotoUnica(rows,servicioId)
 }
 
 // ── Enlace firmado del archivo (para <video> y descarga sin header de auth) ──
@@ -372,7 +370,7 @@ export async function listarServicios() {
 // ── Generar memorial (render async en segundo plano) ──
 const FORMATOS = ['1080x1350', '1080x1920']
 
-export async function generarMemorial({ servicioId, personalId, formato: formatoReq, ajuste }) {
+export async function generarMemorial({ servicioId, personalId, formato: formatoReq, ajuste, automatico = false }) {
   const actor = uuidOrNull(personalId)
   const ajusteNorm = normalizarAjuste(ajuste)   // null si no se envió → conserva el guardado
   const client = await pool.connect()
@@ -385,7 +383,7 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
 
     const { rows: svcRows } = await client.query(
       `SELECT s.id, s.estado, s.fecha_imagenes_recibidas,
-              to_char(s.fecha_ingreso, 'FMDD · FMMM · YYYY') AS fecha_texto,
+              s.created_at, to_char(s.fecha_ingreso,'YYYY-MM-DD') AS ingreso,
               m.nombre AS mascota, p.codigo AS plan_codigo
        FROM public.servicios s
        JOIN public.mascotas m ON m.id_mascota = s.mascota_id
@@ -409,8 +407,19 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
       return { status: 422, body: { error: 'El cliente indicó que no desea el memorial.' } }
     }
 
-    const foto = await fotoDelServicio(client, servicioId, recMemorial)
-    if (!foto) { await client.query('ROLLBACK'); return { status: 422, body: { error: 'No hay una foto del cliente para este servicio.' } } }
+    const rechazar = async error => {
+      await client.query('ROLLBACK')
+      return {status:422, body:{error}}
+    }
+    const desde=corte(cfg)
+    if (automatico && (!desde || !svc.created_at || +new Date(svc.created_at)<Date.parse(desde) ||
+        svc.estado==='ENTREGADO' || (await client.query(
+        "SELECT 1 FROM public.digitales_envios WHERE servicio_id=$1 AND COALESCE(estado,'ENVIADO')='ENVIADO' LIMIT 1",
+        [servicioId])).rowCount)) return await rechazar('Fuera de la cola automática.')
+    svc.fecha_texto=fechaLarga(svc.ingreso)
+    if (!svc.mascota?.trim() || !svc.fecha_texto) return await rechazar('Revisar nombre y fecha de ingreso.')
+    const foto = await fotoDelServicio(client, servicioId, recMemorial, automatico)
+    if (!foto) { await client.query('ROLLBACK'); return { status: 422, body: { error: 'Se necesita una foto confirmada del memorial de este servicio.' } } }
 
     const frase = typeof cfg.frase === 'string' ? cfg.frase : CONFIG_DEFAULTS.frase
     const formato = FORMATOS.includes(formatoReq) ? formatoReq
@@ -431,12 +440,14 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
          generado_por = EXCLUDED.generado_por,
          error = NULL,
          updated_at = now()
+       WHERE NOT $7::boolean AND piezas_digitales.estado NOT IN ('GENERANDO','PUBLICANDO','PUBLICADO')
        RETURNING id, ajuste_foto`,
-      [servicioId, svc.mascota, svc.fecha_texto, formato, actor, ajusteNorm ? JSON.stringify(ajusteNorm) : null]
+      [servicioId, svc.mascota, svc.fecha_texto, formato, actor, ajusteNorm ? JSON.stringify(ajusteNorm) : null, automatico]
     )
+    if(!up.length) return await rechazar('El memorial ya existe o está en proceso.')
     piezaId = up[0].id
     const ajusteEfectivo = up[0].ajuste_foto || {}
-    payload = { name: svc.mascota, date: svc.fecha_texto, photo: foto, frase, compositionId, ...ajusteEfectivo }
+    payload = { name: svc.mascota, date: svc.ingreso, ...foto, frase, compositionId, ...normalizarAjuste(ajusteEfectivo) }
     await client.query('COMMIT')
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {})
@@ -619,6 +630,22 @@ async function runRender(piezaId, payload) {
 // Se marcan ERROR para que aparezca el botón "Regenerar". NO se reencolan solas
 // a propósito: un render son ~157 s de CPU y, si lo que tumbó al backend fue el
 // propio render, el reintento automático deja el contenedor en bucle de caídas.
+let temporizadorHerbario
+export async function siguienteMemorial() {
+  if (enCola>0) return
+  const cfg=await cargarConfig(pool)
+  const desde=corte(cfg)
+  if (!desde) return
+  const rec=await recordatorioMemorial(pool)
+  if (!rec) return
+  const {rows}=await pool.query(candidatosSQL,[rec,desde,Array.isArray(cfg.planes_excluidos)?cfg.planes_excluidos:[]])
+  for (const r of rows) {
+    if(enCola>0) return
+    const result=await generarMemorial({servicioId:r.id, automatico:true})
+    if(result.status===200) return result
+  }
+}
+
 export async function recuperarRendersHuerfanos() {
   try {
     const { rowCount } = await pool.query(
@@ -632,6 +659,7 @@ export async function recuperarRendersHuerfanos() {
   } catch (e) { log('[digitales] recuperarRendersHuerfanos ERROR', e.message) }
   // Mismo motivo: lo que dejaron a medias los renders que no cerraron solos.
   await limpiarTemporalesViejos()
+  temporizadorHerbario ??= iniciarCola({siguiente:siguienteMemorial,log})
 }
 
 export async function aprobarMemorial({ id, personalId }) {
