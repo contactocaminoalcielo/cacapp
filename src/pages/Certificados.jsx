@@ -7,7 +7,7 @@ import { Modal } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { db } from '@/lib/supabase'
 import { FECHA_CORTE } from '@/lib/constants'
-import { petEmoji, fmtDateTime, parseDate } from '@/lib/utils'
+import { petEmoji, fmtDateTime, parseDate, hoyLocalISO } from '@/lib/utils'
 import {
   generarHTMLIndividual, certificableIndividual, fechaProcesoIndividual, imprimirCertificado, registrarCertificado,
   marcarEnviadoWA, generarYSubirPDF,
@@ -21,8 +21,8 @@ import ControlGrupal from '@/components/ControlGrupal'
 import LotesTab from '@/components/LotesTab'
 import {
   FileText, RefreshCw, CheckCircle2, Printer, MessageCircle,
-  ChevronDown, ChevronUp, Award, Flame, Send, AlertTriangle, Clock, XCircle, Sparkles, ExternalLink,
-  Search, X, CalendarDays,
+  ChevronDown, ChevronUp, Send, AlertTriangle, Clock, XCircle, Sparkles, ExternalLink,
+  Search, X, CalendarDays, Users, User,
 } from 'lucide-react'
 import { esAliadoVip, VipStar, VIP_ORO } from '@/components/servicio/VipAliado'
 
@@ -79,6 +79,27 @@ function agruparPorMes(entradas, fechaDe = e => e.fecha) {
     .sort((a, b) => (a.key === 'sin-fecha') - (b.key === 'sin-fecha') || b.key.localeCompare(a.key))
     .map(g => ({ ...g, entradas: g.entradas.sort((a, b) => ts(b) - ts(a)) }))
 }
+
+// Dentro del mes, por DÍA de proceso (del más reciente al más viejo).
+function agruparPorDia(entradas, fechaDe = e => e.fecha) {
+  const map = new Map()
+  for (const e of entradas) {
+    const d = parseDate(fechaDe(e))
+    const ok = d && !isNaN(d)
+    const key = ok ? hoyLocalISO(d) : 'sin-fecha'
+    if (!map.has(key)) {
+      const label = ok ? d.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }) : 'Sin fecha de proceso'
+      map.set(key, { key, label: label.charAt(0).toUpperCase() + label.slice(1), entradas: [] })
+    }
+    map.get(key).entradas.push(e)
+  }
+  return [...map.values()].sort((a, b) => (a.key === 'sin-fecha') - (b.key === 'sin-fecha') || b.key.localeCompare(a.key))
+}
+
+// Filtros de la pestaña Pendientes
+const FILTRO_PROCESO = [['TODOS', 'Todos los procesos'], ['CREMACION', 'Cremación'], ['COMPOSTAJE', 'Compostaje']]
+const FILTRO_ESTADO  = [['TODOS', 'Todos los estados'], ['POR_ENVIAR', 'Por enviar'], ['ENVIADOS', 'Ya enviados']]
+const esDeProceso = (tipo, f) => f === 'TODOS' || String(tipo || '').startsWith(f)
 
 const yaEnviadoItem = i => ['ENVIADO', 'REENVIADO'].includes(i.estado)
 
@@ -356,6 +377,20 @@ function EncabezadoMes({ label, abierto, onToggle, lotes, individuales, pendient
   )
 }
 
+// ─── Encabezado de un día dentro del mes ─────────────────────────────────────
+function EncabezadoDia({ label, cantidad, unidad, pendientes }) {
+  return (
+    <div className="flex items-center gap-2 pt-1">
+      <span className="text-[12px] font-semibold text-gray-700">{label}</span>
+      <span className="text-[11px] text-gray-400">{cantidad} {unidad}{cantidad !== 1 ? (unidad === 'lote' ? 's' : 'es') : ''}</span>
+      {pendientes > 0 && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700">{pendientes} por enviar</span>}
+      <span className="flex-1 h-px bg-gray-200" />
+    </div>
+  )
+}
+
+const selectCls = 'px-3 py-2 rounded-xl border bg-white text-[12px] text-gray-700 outline-none focus:ring-2 focus:ring-sky-200'
+
 // ─── Componente principal ─────────────────────────────────────────────────────
 export default function Certificados() {
   const { personalData } = useAuth()
@@ -381,8 +416,13 @@ export default function Certificados() {
   const [iaLoading, setIaLoading]     = useState(false)
   // Buscador y meses plegables (sin esto la lista era un scroll eterno)
   const [busqueda, setBusqueda]       = useState('')
-  const [soloPorEnviar, setSoloPorEnviar] = useState(false)
-  const [mesesAbiertos, setMesesAbiertos] = useState({})  // { 'AAAA-MM': bool }
+  // Grupales e individuales NUNCA se mezclan (David, 17-dic): cada uno su vista,
+  // y dentro va por mes y luego por día de proceso.
+  const [vista, setVista]             = useState('grupales')  // 'grupales' | 'individuales'
+  const [fProceso, setFProceso]       = useState('TODOS')
+  const [fEstado, setFEstado]         = useState('TODOS')
+  const [fMes, setFMes]               = useState('')          // 'AAAA-MM' o '' (todos)
+  const [mesesAbiertos, setMesesAbiertos] = useState({})  // { 'vista:AAAA-MM': bool }
 
   const cargarHistorial = useCallback(async (solo) => {
     const r = await obtenerHistorial({ soloAlcaldia: solo })
@@ -393,6 +433,7 @@ export default function Certificados() {
   function alternarAlcaldia() {
     const v = !soloAlcaldia
     setSoloAlcaldia(v); soloAlcaldiaRef.current = v
+    if (v) setVista('grupales')  // la Alcaldía solo tiene grupales
     cargarHistorial(v).catch(e => console.error('Error cargando historial:', e))
   }
 
@@ -594,9 +635,12 @@ export default function Certificados() {
     : reportes
   const totalPend = pendGrupales + pendInd
 
-  // ── Búsqueda + agrupación por mes de proceso ─────────────────────────────────
+  // ── Búsqueda + filtros; cada vista agrupa por mes y por día de proceso ───────
   const q = busqueda.trim()
+  const pasaEstado = (pend, sinGenerar = false) =>
+    fEstado === 'TODOS' || (fEstado === 'POR_ENVIAR' ? (pend > 0 || sinGenerar) : (pend === 0 && !sinGenerar))
   const entradasGrupales = reportesVisibles.map(r => {
+    if (!esDeProceso(r.tipo_proceso, fProceso)) return null
     const vivos = (r.reportes_grupales_items || []).filter(i => i.estado !== 'EXCLUIDO' && (!soloAlcaldia || i.es_alcaldia))
     let filtroItem = null
     // Si coincide el número de lote se ve el lote entero; si no, solo las mascotas encontradas
@@ -605,17 +649,22 @@ export default function Certificados() {
       if (!vivos.some(filtroItem)) return null
     }
     const pend = vivos.filter(i => (!filtroItem || filtroItem(i)) && !yaEnviadoItem(i)).length
-    if (soloPorEnviar && pend === 0 && r.estado !== 'PENDIENTE') return null
-    return { tipo: 'grupal', key: r.id, fecha: fechaProcesoReporte(r), reporte: r, pend, filtroItem }
+    if (!pasaEstado(pend, r.estado === 'PENDIENTE')) return null
+    return { key: r.id, fecha: fechaProcesoReporte(r), reporte: r, pend, filtroItem }
   }).filter(Boolean)
-  const entradasInd = soloAlcaldia ? [] : individuales
-    .filter(i => coincide(q, i.mascota, i.cliente, i.whatsapp) && (!soloPorEnviar || !i.cert?.enviado_whatsapp))
-    .map(i => ({ tipo: 'ind', key: `ind-${i.servicio_id}`, fecha: i.fecha_proceso, item: i, pend: i.cert?.enviado_whatsapp ? 0 : 1 }))
-  const mesesPendientes = agruparPorMes([...entradasGrupales, ...entradasInd])
-  // Buscando: todo abierto. Si no: el mes más reciente abierto, los demás plegados.
-  const mesAbierto = (key, idx) => q ? true : (mesesAbiertos[key] ?? idx === 0)
-  const alternarMes = (key, idx) => setMesesAbiertos(m => ({ ...m, [key]: !mesAbierto(key, idx) }))
-  const filtrando = !!q || soloPorEnviar
+  const entradasInd = individuales
+    .filter(i => esDeProceso(i.tipo, fProceso) && coincide(q, i.mascota, i.cliente, i.whatsapp)
+      && pasaEstado(i.cert?.enviado_whatsapp ? 0 : 1))
+    .map(i => ({ key: `ind-${i.servicio_id}`, fecha: i.fecha_proceso, item: i, pend: i.cert?.enviado_whatsapp ? 0 : 1 }))
+  const esGrupal = vista === 'grupales'
+  const mesesDeVista = agruparPorMes(esGrupal ? entradasGrupales : entradasInd)
+  const mesesPendientes = fMes ? mesesDeVista.filter(g => g.key === fMes) : mesesDeVista
+  // Buscando o con un mes elegido: abierto. Si no: el más reciente abierto, los demás plegados.
+  const mesAbierto = (key, idx) => (q || fMes) ? true : (mesesAbiertos[`${vista}:${key}`] ?? idx === 0)
+  const alternarMes = (key, idx) => setMesesAbiertos(m => ({ ...m, [`${vista}:${key}`]: !mesAbierto(key, idx) }))
+  const filtrando = !!q || fProceso !== 'TODOS' || fEstado !== 'TODOS' || !!fMes
+  const limpiarFiltros = () => { setBusqueda(''); setFProceso('TODOS'); setFEstado('TODOS'); setFMes('') }
+  const hayDeVista = esGrupal ? reportesVisibles.length > 0 : individuales.length > 0
 
   const historialFiltrado = q
     ? historial.filter(e => coincide(q, e.mascota_nombre, e.propietario_nombre, e.numero_lote))
@@ -701,14 +750,28 @@ export default function Certificados() {
               )}
             </div>
             {tab === 'pendientes' && (
-              <button onClick={() => setSoloPorEnviar(v => !v)}
-                className="px-3 py-2 rounded-xl text-[11px] font-semibold border transition-all"
-                style={soloPorEnviar
-                  ? { background: '#B45309', color: 'white', borderColor: '#B45309' }
-                  : { background: 'white', color: '#92400E', borderColor: '#FCD34D' }}
-                title="Ocultar los lotes e individuales que ya se enviaron completos">
-                Solo por enviar
-              </button>
+              <>
+                <select value={fProceso} onChange={e => setFProceso(e.target.value)} className={selectCls}
+                  style={{ borderColor: 'rgba(30,80,40,0.15)' }} title="Filtrar por tipo de proceso">
+                  {FILTRO_PROCESO.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+                <select value={fEstado} onChange={e => setFEstado(e.target.value)} className={selectCls}
+                  style={{ borderColor: 'rgba(30,80,40,0.15)' }} title="Filtrar por estado de envío">
+                  {FILTRO_ESTADO.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+                <select value={fMes} onChange={e => setFMes(e.target.value)} className={selectCls}
+                  style={{ borderColor: 'rgba(30,80,40,0.15)' }} title="Filtrar por mes de proceso">
+                  <option value="">Todos los meses</option>
+                  {fMes && !mesesDeVista.some(g => g.key === fMes) && <option value={fMes}>{mesDe(`${fMes}-01`).label}</option>}
+                  {mesesDeVista.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+                </select>
+                {filtrando && (
+                  <button onClick={limpiarFiltros}
+                    className="px-3 py-2 rounded-xl text-[11px] font-semibold text-gray-600 hover:bg-gray-100 flex items-center gap-1">
+                    <X size={12} /> Limpiar filtros
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}
@@ -718,8 +781,27 @@ export default function Certificados() {
         {/* ── PENDIENTES ──────────────────────────────────────────────────────── */}
         {!loading && tab === 'pendientes' && (
           <div className="space-y-6">
+            {/* Grupales e individuales van aparte: nunca en la misma lista */}
+            <div className="grid grid-cols-2 gap-2 max-w-xl">
+              {[
+                { id: 'grupales', label: 'Grupales', Icono: Users, pend: soloAlcaldia ? pendAlcaldia : pendGrupales },
+                { id: 'individuales', label: 'Individuales', Icono: User, pend: pendInd, off: soloAlcaldia },
+              ].map(({ id, label, Icono, pend, off }) => (
+                <button key={id} onClick={() => setVista(id)} disabled={off}
+                  title={off ? 'La Alcaldía solo tiene certificados grupales' : undefined}
+                  className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border text-[13px] font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={vista === id
+                    ? { background: '#0B1D4F', color: 'white', borderColor: '#0B1D4F' }
+                    : { background: 'white', color: '#374151', borderColor: 'rgba(30,80,40,0.15)' }}>
+                  <Icono size={15} /> {label}
+                  {pend > 0 && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
+                    style={vista === id ? { background: 'white', color: '#0B1D4F' } : { background: '#FEF3C7', color: '#92400E' }}>{pend} por enviar</span>}
+                </button>
+              ))}
+            </div>
+
             {/* Asistente IA: resumen + priorización (solo sugiere) */}
-            {reportes.length > 0 && (
+            {esGrupal && reportes.length > 0 && (
               <div className="rounded-xl border p-4" style={{ background: '#F5F3FF', borderColor: '#C4B5FD' }}>
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2">
@@ -737,55 +819,55 @@ export default function Certificados() {
               </div>
             )}
 
-            {soloAlcaldia && reportesVisibles.length === 0 && (
+            {esGrupal && soloAlcaldia && reportesVisibles.length === 0 && (
               <div className="rounded-2xl border border-dashed p-8 text-center text-[13px] text-gray-500" style={{ borderColor: '#BAE6FD' }}>
                 🏛 No hay mascotas de la Alcaldía en los reportes grupales.
               </div>
             )}
-            {/* Por mes de proceso: el más reciente abierto, los demás plegados */}
+            {/* Mes (plegable) → día → lotes o individuales de la vista elegida */}
             {mesesPendientes.map((g, idx) => {
               const abierto = mesAbierto(g.key, idx)
-              const grupales = g.entradas.filter(e => e.tipo === 'grupal')
-              const inds = g.entradas.filter(e => e.tipo === 'ind')
               return (
                 <div key={g.key} className="space-y-3">
                   <EncabezadoMes label={g.label} abierto={abierto} onToggle={() => alternarMes(g.key, idx)}
-                    lotes={grupales.length} individuales={inds.length}
+                    lotes={esGrupal ? g.entradas.length : 0} individuales={esGrupal ? 0 : g.entradas.length}
                     pendientes={g.entradas.reduce((a, e) => a + e.pend, 0)} />
                   {abierto && (
                     <div className="space-y-4 pl-2 md:pl-4">
-                      {grupales.length > 0 && (
-                        <div className="space-y-3">
-                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5"><Flame size={12} /> Reportes grupales{soloAlcaldia && ' · solo Alcaldía'}</h3>
-                          {grupales.map(e => (
-                            <TarjetaReporte key={e.key} reporte={e.reporte} saving={saving} soloAlcaldia={soloAlcaldia}
-                              filtroItem={e.filtroItem} fechaProceso={e.fecha}
-                              onGenerar={handleGenerar} onEnviarTodos={handleEnviarTodos}
-                              onEnviarUno={handleEnviarUno} onReenviar={(reporte, item) => setReenvio({ reporte, item })}
-                              onImprimirItem={handleImprimirItem} />
-                          ))}
+                      {agruparPorDia(g.entradas).map(d => (
+                        <div key={d.key} className="space-y-2">
+                          <EncabezadoDia label={d.label} cantidad={d.entradas.length} unidad={esGrupal ? 'lote' : 'individual'}
+                            pendientes={d.entradas.reduce((a, e) => a + e.pend, 0)} />
+                          {esGrupal
+                            ? d.entradas.map(e => (
+                                <TarjetaReporte key={e.key} reporte={e.reporte} saving={saving} soloAlcaldia={soloAlcaldia}
+                                  filtroItem={e.filtroItem} fechaProceso={e.fecha}
+                                  onGenerar={handleGenerar} onEnviarTodos={handleEnviarTodos}
+                                  onEnviarUno={handleEnviarUno} onReenviar={(reporte, item) => setReenvio({ reporte, item })}
+                                  onImprimirItem={handleImprimirItem} />
+                              ))
+                            : d.entradas.map(e => (
+                                <FilaIndividual key={e.key} item={e.item} saving={saving}
+                                  onGenerar={handleGenerarIndividual} onEnviarWA={handleEnviarWAIndividual} />
+                              ))}
                         </div>
-                      )}
-                      {inds.length > 0 && (
-                        <div className="space-y-3">
-                          <h3 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5"><Award size={12} /> Certificados individuales</h3>
-                          <div className="space-y-2">
-                            {inds.map(e => (
-                              <FilaIndividual key={e.key} item={e.item} saving={saving}
-                                onGenerar={handleGenerarIndividual} onEnviarWA={handleEnviarWAIndividual} />
-                            ))}
-                          </div>
-                        </div>
-                      )}
+                      ))}
                     </div>
                   )}
                 </div>
               )
             })}
 
-            {filtrando && mesesPendientes.length === 0 && (reportesVisibles.length > 0 || (!soloAlcaldia && individuales.length > 0)) && (
+            {mesesPendientes.length === 0 && hayDeVista && (
               <div className="rounded-2xl border border-dashed p-8 text-center text-[13px] text-gray-500" style={{ borderColor: 'rgba(30,80,40,0.2)' }}>
-                {q ? <>Nada coincide con «{q}»{soloPorEnviar && ' entre lo que falta por enviar'}.</> : 'Todo está enviado. 🎉'}
+                {q ? <>Nada coincide con «{q}» en {esGrupal ? 'grupales' : 'individuales'} con estos filtros.</> : 'Nada coincide con estos filtros.'}
+                {' '}<button onClick={limpiarFiltros} className="font-semibold text-sky-700 hover:underline">Limpiar filtros</button>
+              </div>
+            )}
+
+            {!hayDeVista && !(esGrupal && soloAlcaldia) && (reportes.length > 0 || individuales.length > 0) && (
+              <div className="rounded-2xl border border-dashed p-8 text-center text-[13px] text-gray-500" style={{ borderColor: 'rgba(30,80,40,0.2)' }}>
+                No hay certificados {esGrupal ? 'grupales' : 'individuales'} por ahora.
               </div>
             )}
 
