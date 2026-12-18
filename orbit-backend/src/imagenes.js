@@ -23,6 +23,7 @@ import {
 } from './ofertas.js'
 import { enviarPlantillaGenerica, consultarEstadoMensajeOperativo } from './whatsapp.js'
 import { LINEA_WA_NUMERO } from './linea-wa.js'
+import { avisoAusenciaPublico } from './ausencia.js'
 import { sanitizarEntrega, entregaNucleoOk } from './entrega.js'
 import { plantaParaPortalFotos, reservarPlantaPortalFotos } from './plantas.js'
 import { autorizacionDelPayload, registrarAutorizacion, titularDeServicio, FALTA_AUTORIZACION }
@@ -411,6 +412,9 @@ export async function datosPortal({ codigo }) {
       // en vez de dejarlas sin anuncio.
       oferta: ofertas[0] || null,
       planta,
+      // Vacaciones o cierre programado (migración 254): el portal lo anuncia
+      // con anticipación. `null` cuando no hay nada que avisar.
+      aviso_ausencia: await avisoAusenciaPublico(client),
       limites: { max_mb: parseInt(config.max_mb) || 8, mimes: config.mimes_permitidos || [] },
     } }
   } finally { client.release() }

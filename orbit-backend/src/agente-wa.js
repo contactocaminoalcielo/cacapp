@@ -33,6 +33,7 @@ import {
 import { imagenesRecientes, revisarImagenes, revisarAudios } from './whatsapp-media.js'
 import { enlacePersonalAliado, enlaceAfiliacion } from './aliados.js'
 import { construirEnlace } from './reglas-imagenes.js'
+import { responderAusencia } from './ausencia.js'
 import {
   prospectoAbiertoPorNumero, contextoProspectoParaAgente, registrarInteresDesdeAgente, crearProspecto,
   traspasoVivo, extenderTraspaso, pasarAComercial, devolverAOperacion, contextoAliadaParaVentas, reportarReclamo,
@@ -1816,6 +1817,13 @@ export async function responderSiAplica({ phoneNumberId, contacto, tipo, waMessa
       log(MOD, `${num}: ${laLleva} — el agente ni acusa recibo`)
       return
     }
+
+    // ── Modo ausencia (migración 254) ──
+    // Vacaciones o cierre programado: en vez de la IA sale UN mensaje fijo con
+    // las fechas y el número de servicios. No se acusa lectura a propósito: el
+    // chat queda sin leer en la bandeja y al regresar se ve quién escribió.
+    // Se gobierna por fechas — al terminar la ausencia el agente vuelve solo.
+    if (await responderAusencia({ agente, contacto: num, phoneNumberId })) return
 
     // Inmediato y sin await: el doble check azul y el "escribiendo…" son lo que
     // convierte la espera en atención. Es cosmético — si falla, da igual.

@@ -5,6 +5,7 @@ import { compressImage, sniffMime, extDeMime, MIMES_IMAGEN_OK } from '@/lib/imag
 import { portalDatos, portalRecibir, requiereImagen } from '@/lib/imagenes'
 import { LOCALIDADES_BOGOTA } from '@/components/ui/localidad-select'
 import { Ilustracion, PAPEL, PAPEL2, TINTA, APAGADO, HONDO, VERDE, BORDE } from '@/components/portal/Botanica'
+import AvisoAusencia from '@/components/portal/AvisoAusencia'
 import { Camera, Check, ChevronLeft, Loader2, Send, X, Plus, Gift, Package, Smartphone, Heart } from 'lucide-react'
 import CasillaDatos from '@/components/CasillaDatos'
 import { VERSION as POLITICA_VERSION } from '@/lib/privacidad'
@@ -87,6 +88,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const [cInput,      setCInput]     = useState(codigoProp || '')
   const [codigo,      setCodigo]     = useState((codigoProp || '').toUpperCase())
   const [servicio,    setServicio]   = useState(null)
+  const [ausencia,    setAusencia]   = useState(null)   // vacaciones/cierre (migr. 254)
   const [items,       setItems]      = useState([])
   const [fotos,       setFotos]      = useState({})
   const [textos,      setTextos]     = useState({})
@@ -257,6 +259,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
       if (r.status === 404 || !r.ok) { setFase('no_encontrado'); return }
       // tiene_entrega_fisica: si el backend no lo manda (versión vieja), asumimos true.
       setServicio({ ...r.servicio, tiene_entrega_fisica: r.tiene_entrega_fisica !== false })
+      setAusencia(r.aviso_ausencia || null)
       if (r.ya_recibido) { setFase('ya_procesado'); return }
       if (r.fuera_de_ventana) { setFase('fuera_ventana'); return }
       setLimites({ max_mb: r.limites?.max_mb || 8, mimes: r.limites?.mimes || MIMES_OK })
@@ -461,10 +464,10 @@ export default function FotosCliente({ codigo: codigoProp }) {
       texto={`Esta pantalla quedó con una versión anterior y por eso no pudimos recibir las fotos de ${mascota}. Toca el botón para actualizarla y vuelve a seleccionarlas: solo toma un momento.`}
       cta={{ label: 'Actualizar y volver a intentar', fn: () => { limpiarYRecargar() } }} />
   )
-  if (fase === 'enviado') return <PantallaEnviado mascota={mascota} plazo={plazo} />
+  if (fase === 'enviado') return <PantallaEnviado mascota={mascota} plazo={plazo} ausencia={ausencia} />
 
   if (incluye.length > 0 && !vioPortada) return (
-    <PortadaPlan mascota={mascota} plan={servicio?.plan} incluye={incluye}
+    <PortadaPlan mascota={mascota} plan={servicio?.plan} incluye={incluye} ausencia={ausencia}
       onEmpezar={() => { setVioPortada(true); window.scrollTo(0, 0) }} />
   )
 
@@ -500,6 +503,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
             variants={slide} initial="enter" animate="center" exit="exit"
             className="absolute inset-0 overflow-y-auto">
             <div className="max-w-lg mx-auto px-5 pt-7 pb-40">
+              {paso === 0 && <AvisoAusencia aviso={ausencia} className="mb-6" />}
               {itemActual && (
                 <PasoItem
                   item={itemActual}
@@ -898,7 +902,7 @@ function quePedimos(x) {
   return partes.join(' · ')
 }
 
-function PortadaPlan({ mascota, plan, incluye, onEmpezar }) {
+function PortadaPlan({ mascota, plan, incluye, onEmpezar, ausencia }) {
   const conFotos = incluye.filter(x => x.accion === 'SUBIR').length
   const grupoDe = x => (GRUPOS_PORTADA.some(o => o.cat === x.categoria) ? x.categoria : 'otro')
   const grupos = GRUPOS_PORTADA.map(g => ({
@@ -912,6 +916,7 @@ function PortadaPlan({ mascota, plan, incluye, onEmpezar }) {
   return (
     <div className="min-h-screen" style={{ background: BG }}>
       <div className="max-w-lg mx-auto px-5 pt-8 pb-40">
+        <AvisoAusencia aviso={ausencia} className="mb-6" />
         <div className="mb-3"><Ilustracion nombre="helecho" vivo tam={40} /></div>
         <p className="text-[13px] font-bold uppercase tracking-widest mb-2" style={{ color: APAGADO }}>
           Para los recuerdos de {mascota}
@@ -1763,7 +1768,7 @@ function EntradaScreen({ cInput, setCInput, onBuscar }) {
   )
 }
 
-function PantallaEnviado({ mascota, plazo }) {
+function PantallaEnviado({ mascota, plazo, ausencia }) {
   return (
     <Centrado>
       <motion.div initial={{ scale: 0.88, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
@@ -1780,6 +1785,7 @@ function PantallaEnviado({ mascota, plazo }) {
           El tiempo aproximado de elaboración y entrega de los recordatorios es de <strong>{plazo} días hábiles</strong> (lunes a viernes, sin festivos), desde hoy que recibimos todo.
         </p>
       )}
+      <AvisoAusencia aviso={ausencia} className="max-w-xs mt-4" />
       <p className="text-[13px] text-gray-400 mt-6">Puede cerrar esta ventana.</p>
     </Centrado>
   )

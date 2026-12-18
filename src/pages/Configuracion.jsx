@@ -16,6 +16,7 @@ import { RANGO_GRAMOS } from '@/lib/rangosPeso'
 import { contarServiciosVip, cumpleVip, VIP_MIN_POR_MES } from '@/lib/vipAliados'
 import { Plus, Search, Send, CheckCircle, AlertCircle, RefreshCw, Users, Building2, KeyRound, ClipboardList, Layers, Star, DollarSign, Tag, Trash2, Pencil, X, Package, MessageCircle, Smartphone, Truck, CalendarDays, Stethoscope, Copy, Heart, Flame, Leaf } from 'lucide-react'
 import TabPlantas from '@/components/configuracion/TabPlantas'
+import TabAusencias from '@/components/configuracion/TabAusencias'
 import CatalogoPublicoPanel from '@/components/configuracion/CatalogoPublicoPanel'
 import { subirImagenOferta } from '@/lib/ofertas'
 import { LocalidadSelect } from '@/components/ui/localidad-select'
@@ -3329,6 +3330,9 @@ export default function Configuracion() {
             <TabsTrigger value="festivos">
               <CalendarDays size={13} className="mr-1.5" /> Festivos
             </TabsTrigger>
+            <TabsTrigger value="ausencias">
+              <CalendarDays size={13} className="mr-1.5" /> Ausencias
+            </TabsTrigger>
             <TabsTrigger value="reconocimientos">
               <DollarSign size={13} className="mr-1.5" /> Recargos técnico
             </TabsTrigger>
@@ -3358,6 +3362,7 @@ export default function Configuracion() {
           <TabsContent value="whatsapp"><TabWhatsApp /></TabsContent>
           <TabsContent value="transporte"><TabTransporte /></TabsContent>
           <TabsContent value="festivos"><TabFestivos /></TabsContent>
+          <TabsContent value="ausencias"><TabAusencias /></TabsContent>
           <TabsContent value="reconocimientos"><TabReconocimientos /></TabsContent>
           <TabsContent value="pago-tecnico"><TabPagoTecnico /></TabsContent>
           <TabsContent value="afiliaciones"><TabAfiliaciones /></TabsContent>

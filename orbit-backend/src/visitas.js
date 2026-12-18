@@ -17,6 +17,7 @@ import { cargarConfig as cargarConfigTenjo } from './reglas.js'
 import { autorizacionDelPayload, registrarAutorizacion, titularDeServicio, FALTA_AUTORIZACION }
   from './autorizaciones.js'
 import { restosParaPortalVisita } from './plantas.js'
+import { fechasEnAusencia, avisoAusenciaPublico } from './ausencia.js'
 
 const MOD = 'VISITAS_TENJO'
 
@@ -82,13 +83,18 @@ export async function diasDisponiblesVisita(client, cfgVisitas = null, cfgTenjo 
   const cupo          = num(cfgV.max_por_dia, 3)
 
   // Candidatos: los próximos días de operación a partir de hoy + anticipación.
-  const fechas = []
   const d = new Date(`${hoy}T12:00:00`)   // mediodía: inmune a DST y a UTC
-  for (let i = 1; i <= 120 && fechas.length < cuantos; i++) {
+  const candidatas = []
+  for (let i = 1; i <= 120; i++) {
     d.setDate(d.getDate() + 1)
     if (i < anticipacion) continue
-    if (diasOperacion.includes(d.getDay())) fechas.push(iso(d))
+    if (diasOperacion.includes(d.getDay())) candidatas.push(iso(d))
   }
+  // Modo ausencia (migración 254): los días de vacaciones o cierre no se
+  // ofrecen. Como `guardarSolicitudVisita` revalida contra esta misma lista,
+  // el bloqueo cubre también el POST.
+  const enAusencia = await fechasEnAusencia(candidatas, client)
+  const fechas = candidatas.filter(f => !enAusencia.has(f)).slice(0, cuantos)
   if (!fechas.length) return []
 
   // Ocupación: solo cuentan las vivas. Una cancelada no bloquea el cupo.
@@ -191,6 +197,7 @@ export async function datosPortalVisita({ codigo }) {
       dias,
       franjas: franjasDe(cfgV),
       restos,
+      aviso_ausencia: await avisoAusenciaPublico(client),
     } }
   } finally {
     client.release()

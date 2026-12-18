@@ -17,6 +17,7 @@
 import { useState, useEffect } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { portalVisita, portalPedirVisita, portalResponderRestos, subirFotoRestos, FRANJA_LABEL } from '@/lib/visitas'
+import AvisoAusencia from '@/components/portal/AvisoAusencia'
 import { Ilustracion, ESTILOS, PAPEL, PAPEL2, TINTA, APAGADO, HONDO, VERDE, VIVO, BORDE } from '@/components/portal/Botanica'
 import CasillaDatos from '@/components/CasillaDatos'
 import { VERSION as POLITICA_VERSION } from '@/lib/privacidad'
@@ -526,6 +527,8 @@ export default function VisitaCliente({ codigo: codigoProp }) {
             Escoge el día que más te sirva.
           </p>
         </div>
+
+        <AvisoAusencia aviso={datos?.aviso_ausencia} className="mt-6" />
 
         {dias.length === 0 ? (
           <p className="text-[13px] leading-relaxed rounded-2xl px-4 py-3 mt-6 text-center"
