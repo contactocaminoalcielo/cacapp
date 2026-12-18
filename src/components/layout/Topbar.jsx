@@ -1,10 +1,11 @@
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useState, useEffect, useRef } from 'react'
 import { Bell } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { obtenerNoLeidas, marcarLeida, marcarTodasLeidas } from '@/lib/notificaciones'
 
 const PAGE_META = {
+  '/redes':        { title: 'Redes sociales', sub: 'Instagram, Facebook y reseñas de Google' },
   '/':             { title: 'Dashboard',              sub: 'Resumen operacional' },
   '/kanban':       { title: 'Tablero de servicios',   sub: 'Seguimiento en tiempo real' },
   '/registro':     { title: 'Nuevo servicio',         sub: 'Registro paso a paso' },
@@ -73,6 +74,7 @@ function metaDeRuta(pathname) {
 }
 
 export default function Topbar({ actions }) {
+  const navigate = useNavigate()
   const { pathname } = useLocation()
   const { personalData } = useAuth()
   const { title, sub } = metaDeRuta(pathname)
@@ -103,6 +105,7 @@ export default function Topbar({ actions }) {
 
   async function onClickNotif(n) {
     await marcarLeida(n.id)
+    if (n.tipo === 'REDES') { setAbierto(false); navigate('/redes') }
     setNotifs(prev => prev.filter(x => x.id !== n.id))
   }
 

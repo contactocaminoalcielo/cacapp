@@ -16,7 +16,7 @@ const ACCESO_TOTAL = {
     // Oferta posterior al servicio (migr. 210): oportunidades, envíos y «no contactar».
     '/ventas-posteriores',
     '/presequiales', '/reportes', '/configuracion', '/lotes-grupales', '/recibos', '/finanzas', '/certificados',
-    '/inventario',
+    '/inventario', '/redes',
     '/eutanasias', '/digitales', '/ofertas', '/whatsapp', '/agentes', '/costos-ia', '/plantillas-whatsapp',
     // Compra de recordatorios sin servicio (cédula de mascota): vender, cobrar, anular.
     '/compras-recordatorios',
@@ -53,7 +53,7 @@ export const ROLE_CONFIG = {
     // Bandeja de WhatsApp (pedido de David, 21-oct): SOLO la línea de familias,
     // para atender. El backend le fija la línea y le cierra plantillas en Meta,
     // materiales, bloqueo y campañas (BANDEJA_ACOTADA en orbit-backend/src/index.js).
-    routes:     new Set(['/', '/kanban', '/calendario', '/tenjo', '/produccion', '/imagenes', '/nps', '/digitales', '/inventario', '/compras-recordatorios', '/cedulas', '/whatsapp']),
+    routes:     new Set(['/', '/kanban', '/calendario', '/tenjo', '/produccion', '/imagenes', '/nps', '/digitales', '/inventario', '/compras-recordatorios', '/cedulas', '/whatsapp', '/redes']),
   },
   OPERARIO: {
     isTecnico:  false,

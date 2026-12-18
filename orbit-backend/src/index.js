@@ -1,6 +1,8 @@
 // orbit-backend — servicio backend propio de ORBIT en Contabo (Fase 2).
 // Jobs programados (cron del VPS → /jobs/*) + API con permisos en backend.
 import express from 'express'
+import { rutasRedes } from './redes/index.js'
+import { arrancarRedes } from './redes/cola.js'
 import { pool, log } from './db.js'
 import { requireJob, requireAuth, requireRol, tokenIgual } from './auth.js'
 import { generarPropuesta } from './jobs/propuesta.js'
@@ -139,6 +141,7 @@ const cargaAgente  = protegerCarga(requireRol('COORDINADOR', 'ADMIN'))
 // express.raw() marca el body como leído, así que el express.json() de abajo lo
 // salta solo y el resto de Orbit no se entera.
 app.use('/webhook/whatsapp', express.raw({ type: '*/*', limit: '1mb' }))
+app.use('/webhook/meta-redes', express.raw({ type: '*/*', limit: '1mb' }))
 
 // La base de conocimiento del agente admite imágenes de hasta 5 MB, que viajan
 // en base64 (≈ +33 %). Con el límite por defecto de express.json() (100 kB) la
@@ -208,6 +211,8 @@ function errorInterno(res, tag, e) {
 }
 
 // ── Salud ──
+rutasRedes(app)
+
 app.get('/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1')
@@ -2470,6 +2475,7 @@ ${razon.stack}` : String(razon)
 
 const PORT = parseInt(process.env.PORT) || 8787
 app.listen(PORT, () => {
+  arrancarRedes(pool)
   log(`orbit-backend escuchando en :${PORT} (TZ=${process.env.TZ || 'UTC'})`)
   // Se arranca DESPUÉS de escuchar: si el barrido tuviera un problema, que no
   // impida levantar el servidor. Ver migración 098.

@@ -65,6 +65,7 @@ const ALL_NAV_GROUPS = [
     label: 'AGENTES IA',
     items: [
       { path: '/whatsapp',  label: 'Bandeja WhatsApp', icon: MessageCircle, badge: 'whatsapp' },
+      { path: '/redes',     label: 'Redes sociales',   icon: MessageSquare, badge: 'redes' },
       { path: '/agentes',   label: 'Agentes',          icon: Bot },
       { path: '/plantillas-whatsapp', label: 'Plantillas', icon: FileText },
       { path: '/costos-ia', label: 'Costos',           icon: Wallet },

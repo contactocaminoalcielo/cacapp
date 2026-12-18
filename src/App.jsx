@@ -54,6 +54,7 @@ const Cedulas = lazy(() => import('@/pages/Cedulas'))
 const Whatsapp           = lazy(() => import('@/pages/Whatsapp'))
 const AgenteWhatsapp     = lazy(() => import('@/pages/AgenteWhatsapp'))
 const AgentesIA          = lazy(() => import('@/pages/AgentesIA'))
+const Redes              = lazy(() => import('@/pages/Redes'))
 const CostosIA           = lazy(() => import('@/pages/CostosIA'))
 const Automatizaciones   = lazy(() => import('@/pages/Automatizaciones'))
 const PlantillasWhatsapp = lazy(() => import('@/pages/PlantillasWhatsapp'))
@@ -125,6 +126,7 @@ function AppRoutes({ rol }) {
             {routes.has('/cedulas')        && <Route path="/cedulas"        element={<Cedulas />} />}
             {routes.has('/whatsapp')       && <Route path="/whatsapp"       element={<Whatsapp />} />}
             {/* ── Agentes IA ── */}
+            {routes.has('/redes') && <Route path="/redes" element={<Redes />} />}
             {routes.has('/agentes') && <Route path="/agentes" element={<AgentesIA />} />}
             {routes.has('/agentes') && <Route path="/agentes/:clave" element={<AgenteWhatsapp />} />}
             {routes.has('/costos-ia') && <Route path="/costos-ia" element={<CostosIA />} />}

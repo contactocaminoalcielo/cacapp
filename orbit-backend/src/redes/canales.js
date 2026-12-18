@@ -1,0 +1,188 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
+// Activos verificados en el portafolio de Camino al Cielo. Los identificadores
+// de Business Suite de Instagram son distintos de los que usa Graph.
+export const paginas = [
+  { clave:'BOGOTA', pagina:'338994729587151', ig:'17841408420943506',
+    nombre:'Camino Al Cielo Funeraria para Mascotas Bogotá', usuario:'@caminoalcielofuneraria' },
+  { clave:'MEMORIALES', pagina:'167724883084044', ig:'17841455550775023',
+    nombre:'Solutions Engineering Team', usuario:'@memorialcaminoalcielo' },
+]
+export const sedes = { BOGOTA:'Funeraria · Bogotá', TENJO:'Planta de cremación · Tenjo' }
+const graph = 'https://graph.facebook.com/v25.0/'
+const google = 'https://mybusiness.googleapis.com/v4/'
+const estrellas = { ONE:1,TWO:2,THREE:3,FOUR:4,FIVE:5 }
+const numero = s => /^\d{5,30}$/.test(s || '')
+const externo = s => typeof s === 'string' && /^[\w-]{1,512}$/.test(s)
+const lista = a => Array.isArray(a) ? a : []
+function fecha(v) {
+  const t = Number(v)
+  const ms = t < 1e12 ? t * 1000 : t
+  return ms > 0 && ms <= Date.now() + 60000 ? new Date(ms) : null
+}
+
+export function cuentas(env = process.env) {
+  const config = []
+  function agregar(clave, canal, nombre, datos, faltan) {
+    const corte = env['REDES_'+clave+'_DESDE']
+    const desde = /^\d{4}-\d\d-\d\dT.+Z$/.test(corte) ? Date.parse(corte) : NaN
+    if (!Number.isFinite(desde)) faltan.push('fecha de inicio')
+    const activa = !faltan.length && desde <= Date.now()
+    config.push({clave, canal, nombre, ...datos, desde, faltan, activa,
+      enviar: activa && env['REDES_'+clave+'_ENVIAR'] === '1'})
+  }
+  for (const p of paginas) {
+    const token = env['REDES_PAGINA_'+p.clave]
+    const falta = []
+    if (!token) falta.push('token de página')
+    if (!env.REDES_META_SECRET || !env.REDES_META_VERIFY) falta.push('webhook de Meta')
+    agregar('FB_'+p.clave,'FACEBOOK',p.nombre,{id:p.pagina,pagina:p.pagina,token},[...falta])
+    agregar('IG_'+p.clave,'INSTAGRAM',p.usuario,{id:p.ig,pagina:p.pagina,token},[...falta])
+  }
+  for (const [s,nombre] of Object.entries(sedes)) {
+    const id = env['REDES_GOOGLE_'+s]
+    const falta = []
+    if (!/^accounts\/\d+\/locations\/\d+$/.test(id || '')) falta.push('identificador de sede')
+    if (!env.REDES_GOOGLE_CLIENT_ID || !env.REDES_GOOGLE_CLIENT_SECRET || !env.REDES_GOOGLE_REFRESH) falta.push('acceso OAuth de Google')
+    if (s === 'TENJO' && id && id === env.REDES_GOOGLE_BOGOTA) falta.push('sede duplicada')
+    agregar('GOOGLE_'+s,'GOOGLE',nombre,{id},falta)
+  }
+  return config
+}
+
+export function firmaValida(raw, header, secreto) {
+  if (!Buffer.isBuffer(raw) || !secreto || !/^sha256=[a-f0-9]{64}$/.test(header || '')) return false
+  const firma = createHmac('sha256', secreto).update(raw).digest()
+  return timingSafeEqual(firma,Buffer.from(header.slice(7),'hex'))
+}
+
+export function eventosMeta(body, config) {
+  const canal = {page:'FACEBOOK',instagram:'INSTAGRAM'}[body?.object]
+  const eventos = []
+  const propios = new Set(config.filter(c=>c.canal!=='GOOGLE').map(c=>c.id))
+  for (const e of lista(body?.entry)) {
+    const c = config.find(a=>a.activa && a.canal===canal && a.id===String(e?.id))
+    if (!c) continue
+    function agregar(tipo, id, autor, texto, ts, adjunto) {
+      const cuando = fecha(ts)
+      if (!cuando || +cuando < c.desde || !id || typeof id !== 'string' || id.length > 1024 ||
+          propios.has(String(autor)) || (tipo==='DM' && !numero(autor))) return
+      const contenido = typeof texto === 'string' ? texto.replaceAll('\0','').trim() : ''
+      eventos.push({cuenta:c.clave,canal,tipo,externo:id,autor:autor ? String(autor):null,
+        texto:contenido.slice(0,6000),fecha:cuando,adjunto:!!adjunto || !contenido || !autor || contenido.length>6000})
+    }
+    for (const item of lista(e.messaging)) {
+      const m = item?.message
+      if (!m || m.is_echo || m.is_deleted || m.is_self || String(item.recipient?.id)!==c.id) continue
+      agregar('DM',m.mid,item.sender?.id,m.text,item.timestamp,m.attachments?.length || m.is_unsupported)
+    }
+    for (const cambio of lista(e.changes)) {
+      const v = cambio?.value
+      if (!v) continue
+      if (canal==='FACEBOOK' && cambio.field==='feed' && v.item==='comment' && v.verb==='add' && externo(v.comment_id)) {
+        agregar('COMENTARIO',v.comment_id,v.from?.id || v.sender_id,v.message,v.created_time || e.time,v.photo || v.video)
+      }
+      if (canal==='INSTAGRAM' && cambio.field==='comments' && externo(v.id)) {
+        agregar('COMENTARIO',v.id,v.from?.id,v.text,e.time)
+      }
+    }
+  }
+  return eventos
+}
+
+export class FalloCanal extends Error {
+  constructor(mensaje, estado='FALLIDO') { super(mensaje); this.estado=estado }
+}
+
+// Jamás registrar cuerpos, encabezados o tokens. Si no sabemos si se publicó,
+// no volvemos a enviar automáticamente.
+async function api(url, token, {method='GET', datos, formulario} = {}) {
+  const headers = token ? {Authorization:'Bearer '+token} : {}
+  if (datos) headers['Content-Type']='application/json'
+  const escritura = !!datos
+  let r
+  try {
+    r = await fetch(url, {method, headers, redirect:'error', signal:AbortSignal.timeout(12000),
+      body:formulario || (datos && JSON.stringify(datos))})
+  } catch {
+    throw new FalloCanal('Sin confirmación del proveedor.', escritura ? 'VERIFICAR':'FALLIDO')
+  }
+  const j = await r.json().catch(()=>null)
+  if (!r.ok || !j || j.error) {
+    throw new FalloCanal('El proveedor no confirmó la operación (HTTP '+r.status+').',
+      escritura && (!j || r.status>=500 || r.status===408) ? 'VERIFICAR':'FALLIDO')
+  }
+  return j
+}
+
+export async function accesoGoogle(env=process.env) {
+  const j = await api('https://oauth2.googleapis.com/token',null,{method:'POST',
+    formulario:new URLSearchParams({grant_type:'refresh_token',client_id:env.REDES_GOOGLE_CLIENT_ID,
+      client_secret:env.REDES_GOOGLE_CLIENT_SECRET,refresh_token:env.REDES_GOOGLE_REFRESH})})
+  if (!j.access_token) throw new FalloCanal('Google no autorizó el acceso.')
+  return j.access_token
+}
+
+export async function consultarGoogle(c, desde, guardar) {
+  const token = await accesoGoogle()
+  let pageToken = ''
+  do {
+    const params = new URLSearchParams({orderBy:'updateTime desc',pageSize:'50'})
+    if (pageToken) params.set('pageToken',pageToken)
+    const j = await api(google+c.id+'/reviews?'+params,token)
+    for (const r of lista(j.reviews)) {
+      if (Date.parse(r.updateTime) < desde) return
+      const id = r.reviewId
+      const fecha = Date.parse(r.createTime)
+      if (!externo(id) || r.reviewReply || !estrellas[r.starRating] || !Number.isFinite(fecha) ||
+          fecha < c.desde || fecha > Date.now()+60000) continue
+      await guardar({cuenta:c.clave, canal:'GOOGLE',tipo:'RESENA',externo:id,
+        texto:r.comment || '', estrellas:estrellas[r.starRating],fecha:new Date(fecha)})
+    }
+    pageToken = j.nextPageToken
+  } while (pageToken)
+}
+
+export async function comprobarMeta(c) {
+  const yo = await api(graph+'me?fields=id,instagram_business_account',c.token)
+  if (yo.id!==c.pagina || (c.canal==='INSTAGRAM' && yo.instagram_business_account?.id!==c.id)) {
+    throw new FalloCanal('El token no corresponde a la cuenta configurada.')
+  }
+}
+
+export function vencido(m) {
+  return m.tipo==='DM' && !(Date.now() < new Date(m.fecha).getTime()+86400000)
+}
+
+export async function enviar(c, m) {
+  if (!c?.enviar || m.canal!==c.canal || m.cuenta!==c.clave || +new Date(m.fecha)<c.desde) {
+    throw new FalloCanal('Cuenta pausada o mensaje anterior al inicio.')
+  }
+  if (c.canal==='GOOGLE') {
+    if (!externo(m.externo)) throw new FalloCanal('Reseña inválida.')
+    const token = await accesoGoogle()
+    const url = google+c.id+'/reviews/'+m.externo
+    const r = await api(url,token)
+    if (r.reviewReply || r.reviewId!==m.externo || (r.comment || '')!==m.texto || estrellas[r.starRating]!==m.estrellas) {
+      throw new FalloCanal('La reseña cambió o ya tiene respuesta. Revise en Google.', 'VERIFICAR')
+    }
+    const j = await api(url+'/reply',token,{method:'PUT',datos:{comment:m.respuesta}})
+    if (j.comment!==m.respuesta) throw new FalloCanal('Revise la respuesta en Google.', 'VERIFICAR')
+    return m.externo
+  }
+  await comprobarMeta(c)
+  let ruta, datos
+  if (m.tipo==='DM') {
+    if (vencido(m) || !numero(m.autor)) throw new FalloCanal('Mensaje privado sin ventana de respuesta.')
+    ruta = c.pagina+'/messages'
+    datos = {recipient:{id:m.autor},message:{text:m.respuesta},messaging_type:'RESPONSE'}
+  } else {
+    if (!externo(m.externo)) throw new FalloCanal('Comentario inválido.')
+    ruta = m.externo+(c.canal==='INSTAGRAM' ? '/replies' : '/comments')
+    datos = {message:m.respuesta}
+  }
+  const j = await api(graph+ruta,c.token,{method:'POST',datos})
+  const id = m.tipo==='DM' ? j.message_id : j.id
+  if (!id) throw new FalloCanal('Compruebe si Meta publicó la respuesta.', 'VERIFICAR')
+  return id
+}

@@ -24,6 +24,10 @@ export function BadgesProvider({ children }) {
     const fetchBadges = lecturaSerial(async () => {
       if (!vivo) return
       const datos = { ...(await cargarContadores()) }
+      if (veWhatsapp) {
+        try { datos.redes = (await orbitApi('/redes/pendientes')).total }
+        catch { /* Conservar el contador si se pierde la conexión. */ }
+      }
       // Si el backend falla, la burbuja se queda como estaba: no tumba las demás.
       if (veVentasPost) {
         try {
@@ -37,7 +41,7 @@ export function BadgesProvider({ children }) {
     tick()
     const id = setInterval(tick, 60000)
     return () => { vivo = false; clearInterval(id) }
-  }, [personalData?.id, veVentasPost])
+  }, [personalData?.id, veVentasPost, veWhatsapp])
 
   // Mantener el total de TODAS las líneas, como antes. La línea seleccionada
   // del chat tiene su propio contador y no debe cambiar el badge global.

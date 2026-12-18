@@ -70,12 +70,13 @@ export default function AgentesIA() {
       <Topbar />
       <div className="p-4 md:p-6 space-y-5 max-w-5xl mx-auto">
 
-        {admin&&<nav aria-label="Áreas de agentes" className="flex flex-wrap gap-2 border-b border-gray-200">
-          {[['whatsapp','WhatsApp'],['cine','Producción audiovisual']].map(([key,title])=>(
+        <nav aria-label="Áreas de agentes" className="flex flex-wrap gap-2 border-b border-gray-200">
+          {[['whatsapp','WhatsApp'],...(admin ? [['cine','Producción audiovisual']] : [])].map(([key,title])=>(
             <button type="button" key={key} aria-pressed={area===key} onClick={()=>setArea(key)}
               className={'min-h-11 border-b-2 px-3 text-sm font-semibold cursor-pointer '+(area===key?'border-teal-700 text-teal-800':'border-transparent text-gray-600 hover:bg-gray-100')}>{title}</button>
           ))}
-        </nav>}
+          <Link to="/redes" className="min-h-11 inline-flex items-center px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50">Redes sociales</Link>
+        </nav>
         {admin&&<div hidden={area!=='cine'}><EquipoCine/></div>}
         {(!admin||area==='whatsapp')&&<>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
