@@ -62,7 +62,7 @@ def recuperar(folder,p):
     d.update(model=model['base'],french=model['french'],shape=shape,
              coat=np.round(np.clip(1.22*coat**1.35,.085,.95),3).tolist(),
              bib=float(e.get('bib',0)>.36),mask=float(e.get('mask',0)>.32),
-             provisional=True,reference=i+1)
+             provisional=True,reference=i+1,ratio=round(ratio,2))
     p.update(character=role,privateOnly=True)
     p['warnings']=[w for w in p['warnings'] if 'paisaje' not in w.lower()]
     p['warnings'].append(f'Borrador 3D con referencia principal en la foto {i+1}. Confirme identidad y parecido. Solo revisión privada.')

@@ -124,7 +124,7 @@ def personalize(folder,p):
 
 def compare_render(p,folder):
     d=p['direction']
-    if not d.get('variant'):return
+    if not d.get('variant') and not (d.get('provisional') and d.get('ratio') is not None):return
     # En la portada el animal ocupa el lado derecho. Comparar estructura, no identidad.
     from PIL import Image
     with Image.open(folder/'0.jpg') as frame:

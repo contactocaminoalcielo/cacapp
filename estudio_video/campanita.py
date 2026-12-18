@@ -21,8 +21,17 @@ def put(pg,**params):
         if isinstance(v,np.ndarray):pg[key].write(np.ascontiguousarray(v,dtype='f').tobytes())
         else:pg[key].value=v
 
+def snout_drop(breed,shape,ratio):
+    # Distancia de ojos a nariz en unidades de la malla. Evitar trasladar
+    # medidas a especies o bases con otra anatomía.
+    if breed=='Schnauzer' and shape:
+        return round(min(.23,max(.07,.197+.35*(shape[1]-1.13))),3)
+    if breed=='Criollo' and ratio is not None and .12<ratio<1.42:
+        return round(min(.22,max(0.,.38*(ratio-.34))),3)
+    return 0.
+
 class Prado:
-    def __init__(self,w=1280,h=540,felino=False,coat=None,landscape=False,french=False,shape=None,bib=0.,mask=0.,breed=None):
+    def __init__(self,w=1280,h=540,felino=False,coat=None,landscape=False,french=False,shape=None,bib=0.,mask=0.,breed=None,ratio=None):
         self.felino=felino
         self.size=w,h
         headless=os.environ.get('CAMINO_EGL')=='1'
@@ -34,15 +43,16 @@ class Prado:
         self.memo = headless and not landscape and os.getenv('CINE_GEOMETRIA') == '1'
         self.covered = False
         surface = src('felino.frag' if felino else 'campa.frag')
+        drop=0. if felino or french else snout_drop(breed,shape,ratio)
         if self.memo:
-            self.model = (self.size, felino, french, tuple(shape or ()),breed)
+            self.model = (self.size, felino, french, tuple(shape or ()),breed,drop)
             surface = surface.replace('#version 330', '#version 330\n#define GEOMETRY')
             if not felino:
                 surface = surface.replace('uniform bool landscape,french;',
                     'uniform bool landscape; const bool french=' + ('true' if french else 'false') + ';')
         self.dog=program(FULL,surface)
         put(self.dog[0],coat=tuple(coat or (0.,0.,0.)),landscape=landscape,french=french,
-            beard=breed=='Schnauzer',english=breed=='Bulldog inglés',
+            beard=breed=='Schnauzer',english=breed=='Bulldog inglés',snoutDrop=drop,
             shape=tuple(float(x) for x in (shape or (1,1,1,1 if felino or french else -1))),bib=bib,faceMask=mask)
         self.grass=program(src('prado.vert'),"""#version 330
 in vec4 shade;in vec2 petal;flat in int flower;out vec4 frag;

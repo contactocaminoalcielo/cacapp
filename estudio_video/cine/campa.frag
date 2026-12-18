@@ -5,11 +5,16 @@ uniform vec3 cam;
 uniform vec3 coat;
 uniform bool landscape,french;
 uniform bool beard,english;
+uniform float snoutDrop;
 uniform vec4 shape;
 uniform float bib,faceMask;
 vec3 morph(vec3 q){
  q.x/=shape.x;
  q.z=.21+min(0.,q.z-.21)+max(0.,q.z-.21)/shape.y;
+ // La misma geometría determina la superficie, los materiales y la sombra.
+ if(snoutDrop>0.){
+    q.y+=snoutDrop*smoothstep(.34,.582,q.z)-.043*smoothstep(-.17,.08,q.y)*smoothstep(.06,.30,q.z);
+ }
  return q;
 }
 uniform mat3 axes,head;
@@ -61,9 +66,9 @@ vec2 dog(vec3 p){
    d=soft(d,ell(a-vec3(.092,-.16,.431),vec3(.14,.116,.145)),.047);
    d=soft(d,ell(q-vec3(0,-.287,.342),vec3(.179,.092,.161)),.037);
    if(beard){
-      vec3 whisk=a-vec3(.142,-.278,.394);
+      vec3 whisk=a-vec3(.156,-.305,.405);
       whisk.xy=rot(-.29)*whisk.xy;
-      d=soft(d,ell(whisk,vec3(.147,.218,.121)),.032);
+      d=soft(d,ell(whisk,vec3(.146,.25,.119)),.032);
       d=soft(d,ell(a-vec3(.218,.134,.331),vec3(.137,.051,.064)),.027);
    }
    }

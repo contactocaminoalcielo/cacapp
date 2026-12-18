@@ -294,7 +294,7 @@ class Film(Decorado):
         self.new_camera=lambda w,h:Prado(w,h,felino=self.cat,coat=p['direction']['coat'],
                           landscape=self.landscape,french=self.french,breed=p['direction'].get('model'),
                           shape=p['direction'].get('shape'),bib=p['direction'].get('bib',0.),
-                          mask=p['direction'].get('mask',0.))
+                          mask=p['direction'].get('mask',0.),ratio=p['direction'].get('ratio'))
 
         self.camera=self.new_camera(w,h)
         self.camera.covered = os.getenv('CINE_GEOMETRIA') == '1'

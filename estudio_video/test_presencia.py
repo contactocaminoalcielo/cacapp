@@ -23,6 +23,25 @@ class Presencia(unittest.TestCase):
             with self.assertRaises(ValueError):presence(escenas,mp4,{**checks,index:(fondo,fondo)})
             with self.assertRaises(ValueError):presence(escenas,mp4,{i:v for i,v in checks.items() if i!=index})
 
+    def test_proporciones_independientes(self):
+        from campanita import snout_drop
+        dog=base('canino','Schnauzer')
+        self.assertEqual(snout_drop('Schnauzer',dog['shape'],.80),.197)
+        self.assertEqual(snout_drop('Criollo',None,.95),.22)
+        self.assertEqual(snout_drop('Criollo',None,None),0.)
+        self.assertLess(snout_drop('Criollo',None,.60),snout_drop('Criollo',None,.95))
+        self.assertEqual(snout_drop('Bulldog inglés',None,.95),0.)
+
+    def test_revisar_tambien_las_recuperaciones(self):
+        from rostro import compare_render
+        p=dict(direction=dict(provisional=True,ratio=.9),warnings=[],privateOnly=True)
+        with patch('PIL.Image.open') as source,patch('rostro.landmarks',return_value=None):
+            frame=source.return_value.__enter__.return_value
+            frame.width,frame.height=960,540
+            self.assertIn('ojos y nariz',compare_render(p,Path('.')))
+        self.assertTrue(p['privateOnly'])
+        self.assertTrue(p['warnings'])
+
     def test_bases(self):
         self.assertEqual(base('canino','BULDOG INGLES')['base'],'Bulldog inglés')
         self.assertNotEqual(base('canino','Bulldog francés')['shape'],base('canino','English Bulldog')['shape'])
