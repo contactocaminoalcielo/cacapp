@@ -59,7 +59,7 @@ import {
   publicarManual, registrarEnlace, registrarEnvio, enviarAutomatico, previsualizarEnvio,
   descartarPieza, servirArchivo, recuperarRendersHuerfanos, jobEnviosDigitales,
 } from './digitales.js'
-import { publicarInstagram } from './digitales-ig.js'
+import { publicarInstagram, revocarInstagram } from './digitales-ig.js'
 import { analizarCuadre } from './cuadres-ia.js'
 import { verificarWebhook, recibirWebhook, listarEventos } from './whatsapp-cloud-webhook.js'
 import {
@@ -2410,11 +2410,20 @@ app.post('/digitales/:id/publicar', requireAuth, rolDigitales, async (req, res) 
 // Publicación automática en Instagram (Meta Graph API, Reels).
 app.post('/digitales/:id/publicar-instagram', requireAuth, rolDigitales, async (req, res) => {
   try {
-    const r = await publicarInstagram({ id: req.params.id, personalId: req.personal.id })
+    const r = await publicarInstagram({ id: req.params.id, personalId: req.personal.id, revision: req.body })
     res.status(r.status).json(r.body)
   } catch (e) {
     log('[digitales/publicar-instagram] ERROR', e.message)
     res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/digitales/:id/revocar-instagram', requireAuth, rolDigitales, async (req, res) => {
+  try {
+    const r = await revocarInstagram({ id: req.params.id, personalId: req.personal.id })
+    res.status(r.status).json(r.body)
+  } catch {
+    res.status(500).json({error: 'No se pudo registrar el retiro. Verifica el permiso antes de continuar.'})
   }
 })
 

@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { pool, log } from './db.js'
+import { estadoIG, permisoSQL } from './ig-permisos.js'
 import {
   enviarPlantillaGenerica, consultarEstadoMensajeOperativo, transporteWhatsAppOperativo,
 } from './whatsapp.js'
@@ -165,8 +166,9 @@ function urlArchivo(id) {
   return `/digitales/${id}/archivo?t=${firmarToken(id)}`
 }
 // URL absoluta con TTL largo — Meta descarga el video desde aquí al publicar el Reel.
-export function urlArchivoAbsoluta(id, ttlSec = 24 * 3600) {
-  return `${PUBLIC_API_BASE}/digitales/${id}/archivo?t=${firmarToken(id, ttlSec)}`
+export function urlArchivoAbsoluta(id, ttlSec, aprobado) {
+  const t = firmarToken(`ig:${id}:${aprobado}`, ttlSec)
+  return `${PUBLIC_API_BASE}/digitales/${id}/archivo?ig=${encodeURIComponent(aprobado)}&t=${t}`
 }
 
 // ── Normalización de enlaces de YouTube (video/short hechos en Canva) ──
@@ -257,6 +259,7 @@ export async function listarServicios() {
     const { rows: todos } = await client.query(
       `SELECT s.id AS servicio_id,
               to_char(s.fecha_imagenes_recibidas, 'YYYY-MM-DD') AS fecha_imagenes,
+              s.created_at AS ig_ingreso, ${permisoSQL} AS ig_autorizado,
               m.nombre AS mascota, COALESCE(al.vip, false) AS aliado_vip,
               TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) AS propietario,
               COALESCE(NULLIF(TRIM(c.whatsapp), ''), NULLIF(TRIM(c.telefono), ''), NULLIF(TRIM(c.telefono2), '')) AS telefono,
@@ -355,7 +358,7 @@ export async function listarServicios() {
 
     return {
       servicios,
-      ig_configurado: !!(process.env.IG_USER_ID && process.env.IG_ACCESS_TOKEN),
+      ...estadoIG(),
       plantillas: {
         mensaje_cliente: typeof cfg.mensaje_cliente === 'string' ? cfg.mensaje_cliente : '',
         caption_instagram: typeof cfg.caption_instagram === 'string' ? cfg.caption_instagram : '',
@@ -438,6 +441,7 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
          ajuste_foto = COALESCE($6::jsonb, public.piezas_digitales.ajuste_foto),
          intentos = public.piezas_digitales.intentos + 1,
          generado_por = EXCLUDED.generado_por,
+         aprobado_por = NULL, aprobado_en = NULL, publicacion_media_id = NULL,
          error = NULL,
          updated_at = now()
        WHERE NOT $7::boolean AND piezas_digitales.estado NOT IN ('GENERANDO','PUBLICANDO','PUBLICADO')
@@ -666,12 +670,14 @@ export async function aprobarMemorial({ id, personalId }) {
   const actor = uuidOrNull(personalId)
   const { rows } = await pool.query(`SELECT estado FROM public.piezas_digitales WHERE id = $1`, [id])
   if (!rows[0]) return { status: 404, body: { error: 'Pieza no encontrada' } }
-  if (!['GENERADO', 'APROBADO', 'PUBLICADO'].includes(rows[0].estado))
+  if (!['GENERADO', 'APROBADO'].includes(rows[0].estado))
     return { status: 422, body: { error: 'Solo se aprueba un memorial ya generado.' } }
-  await pool.query(
-    `UPDATE public.piezas_digitales SET estado='APROBADO', aprobado_por=$2, aprobado_en=now(), updated_at=now() WHERE id=$1`,
+  const aprobada = await pool.query(
+    `UPDATE public.piezas_digitales SET estado='APROBADO', aprobado_por=$2, aprobado_en=now(), updated_at=now()
+       WHERE id=$1 AND tipo='MEMORIAL' AND estado IN ('GENERADO','APROBADO') AND url_publica IS NULL`,
     [id, actor]
   )
+  if (!aprobada.rowCount) return {status:409,body:{error:'El memorial cambió. Actualiza la bandeja.'}}
   return { status: 200, body: { ok: true } }
 }
 
@@ -1252,7 +1258,18 @@ export async function registrarEnvio({ servicioId, personalId, telefono, mensaje
 // ── Servir el archivo (enlace firmado; sin JWT para que funcione en <video>) ──
 export async function servirArchivo(req, res) {
   const { id } = req.params
-  if (!verificarToken(id, req.query.t)) return res.status(403).end('Forbidden')
+  const ig = req.query.ig
+  if (!verificarToken(ig ? `ig:${id}:${ig}` : id, req.query.t)) return res.status(403).end('Forbidden')
+  if (ig) {
+    if (!estadoIG().ig_configurado) return res.status(403).end()
+    const permiso = await pool.query(
+      `SELECT 1 FROM public.piezas_digitales p JOIN public.servicios s ON s.id=p.servicio_id
+       JOIN public.mascotas m ON m.id_mascota=s.mascota_id
+       WHERE p.id=$1 AND p.tipo='MEMORIAL' AND p.estado='PUBLICANDO'
+         AND date_trunc('milliseconds',p.aprobado_en)=$2::timestamptz
+         AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND ${permisoSQL}`,[id,ig])
+    if (!permiso.rowCount) return res.status(403).end()
+  }
   const { rows } = await pool.query(`SELECT archivo_path FROM public.piezas_digitales WHERE id = $1`, [id])
   const ap = rows[0]?.archivo_path
   if (!ap) return res.status(404).end('No encontrado')

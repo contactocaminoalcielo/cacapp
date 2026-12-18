@@ -24,6 +24,13 @@ services:
     volumes:
       # Videos de memoriales — persisten entre reinicios/rebuilds del contenedor.
       - memorial_data:/data/memoriales
+      # Solo lectura. No incluir la credencial en la imagen, .env ni git.
+      - type: bind
+        source: /etc/orbit/instagram/memoriales
+        target: /run/secrets/orbit_memoriales_ig
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - supabase_default
 

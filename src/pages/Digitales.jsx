@@ -245,9 +245,22 @@ export default function Digitales() {
   const aprobar = (id) => accion(id, () => orbitApi(`/digitales/${id}/aprobar`, { method: 'POST' }))
   const descartar = (id) => accion(id, () => orbitApi(`/digitales/${id}/descartar`, { method: 'POST' }))
 
-  const publicarIG = (id) => accion(id, () =>
-    orbitApi(`/digitales/${id}/publicar-instagram`, { method: 'POST' }),
-    'Publicando en Instagram… el enlace se registrará solo.')
+  const publicarIG = async (mem) => {
+    const ok = await confirm(
+      `Confirmo que revisé el memorial de ${mem.mascota_nombre}. Solo aparece la mascota, sin personas ni datos de la familia. El Reel será público en @memorialcaminoalcielo.`,
+      { title: 'Publicar en Instagram', confirmLabel: 'Confirmar y publicar' })
+    if (ok) accion(mem.id, () => orbitApi(`/digitales/${mem.id}/publicar-instagram`, {
+      method: 'POST', body: { aprobado_en: mem.aprobado_en, solo_mascota: true },
+    }), 'Preparando el Reel para Instagram.')
+  }
+
+  const revocarIG = async (mem) => {
+    const ok = await confirm(
+      `Confirma que la familia de ${mem.mascota_nombre} retiró el permiso. Se bloqueará la publicación en Orbit. Si el Reel ya está en Instagram, retíralo también allí.`,
+      { title: 'Retirar permiso de Instagram', confirmLabel: 'Registrar retiro' })
+    if (ok) accion(mem.id, () => orbitApi(`/digitales/${mem.id}/revocar-instagram`, {method:'POST'}),
+      'Se registró el retiro del permiso de Instagram.')
+  }
 
   const publicarManual = (id) => {
     const url = (manual[id] || '').trim()
@@ -472,7 +485,9 @@ export default function Digitales() {
         {!data.ig_configurado && tab === 'pipeline' && !loading && (
           <div className="mb-4 flex items-center gap-2 rounded-xl px-4 py-2.5 text-[13px] bg-amber-50 text-amber-700">
             <Instagram size={15} className="shrink-0" />
-            La publicación automática en Instagram aún no está activada — se registra el enlace a mano.
+              {data.ig_credencial
+                ? 'Instagram · Credencial instalada para @memorialcaminoalcielo. Publicación en pausa.'
+                : 'Instagram · Publicación en pausa. Puedes registrar un enlace existente.'}
           </div>
         )}
 
@@ -519,7 +534,8 @@ export default function Digitales() {
             s={servicioDetalle}
             busy={busy}
             videoUrl={videoUrl}
-            igConfigurado={data.ig_configurado}
+            igConfigurado={data.ig_configurado && Date.parse(servicioDetalle.ig_ingreso) >= Date.parse(data.ig_desde)}
+            onRevocarIG={revocarIG}
             enlaces={enlaces}
             setEnlaces={setEnlaces}
             manual={manual}
@@ -676,7 +692,7 @@ function PipelineTable({ servicios, onOpen }) {
 
 // Tarjeta de un servicio con sus piezas
 function ServicioCard({
-  s, busy, videoUrl, igConfigurado, enlaces, setEnlaces, manual, setManual,
+  s, busy, videoUrl, igConfigurado, onRevocarIG, enlaces, setEnlaces, manual, setManual,
   onGenerar, onEncuadrar, onAprobar, onDescartar, onPublicarIG, onPublicarManual,
   onGuardarEnlace, onIrAEnviar,
 }) {
@@ -806,18 +822,14 @@ function ServicioCard({
                         <CheckCircle2 size={15} /> Aprobar
                       </Button>
                     )}
-                    {mem.estado === 'APROBADO' && igConfigurado && (
-                      <Button size="sm" onClick={() => onPublicarIG(mem.id)} disabled={busy[mem.id]}
+                    {mem.estado === 'APROBADO' && igConfigurado && s.ig_autorizado && !enviado && (
+                      <Button size="sm" onClick={() => onPublicarIG(mem)} disabled={busy[mem.id]}
                         title="Solo se publica la mascota: si en la pieza aparece una persona, no va a redes.">
                         {busy[mem.id] ? <Loader2 className="animate-spin" size={15} /> : <Instagram size={15} />} Publicar en Instagram
                       </Button>
                     )}
                     {mem.estado === 'PUBLICANDO' && (atascada(mem) ? (
-                      // Igual que el render: el poll de Instagram vive en memoria.
-                      // `publicarInstagram` acepta reintentar desde PUBLICANDO.
-                      <Button variant="secondary" size="sm" onClick={() => onPublicarIG(mem.id)} disabled={busy[mem.id] || !igConfigurado}>
-                        <RefreshCw size={15} /> La publicación se quedó a medias — reintentar
-                      </Button>
+                      <span className="text-xs text-amber-700">Verifica el Reel en Instagram antes de registrar el enlace. Evita duplicarlo.</span>
                     ) : (
                       <span className="inline-flex items-center gap-2 text-[13px] text-amber-600 font-medium px-2">
                         <Loader2 className="animate-spin" size={15} /> Publicando en Instagram…
@@ -835,16 +847,13 @@ function ServicioCard({
                       </Button>
                     )}
                   </div>
-                  {mem.estado === 'APROBADO' && (
-                    // La política dice que a redes solo va la mascota. Quien
-                    // aprueba es el único que mira la pieza antes de publicarla,
-                    // así que la regla se recuerda aquí y no en un documento que
-                    // nadie va a abrir en ese momento.
-                    <p className="text-[11.5px] text-gray-500 leading-relaxed">
-                      A redes solo va la mascota: si en la pieza aparece una persona, no se publica.
-                    </p>
-                  )}
-                  {['APROBADO', 'PUBLICADO'].includes(mem.estado) && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs leading-5 text-slate-600">
+                    {s.ig_autorizado ? <>
+                      <span>Instagram autorizado por la familia · Solo mascota</span>
+                      <button type="button" disabled={busy[mem.id]} className="underline" onClick={() => onRevocarIG(mem)}>Registrar retiro</button>
+                    </> : <span>Sin permiso de Instagram registrado. Orbit bloquea la publicación.</span>}
+                  </div>
+                  {(['APROBADO', 'PUBLICADO'].includes(mem.estado) || (mem.estado === 'PUBLICANDO' && atascada(mem))) && (
                     <div className="flex gap-2">
                       <Input
                         placeholder="Enlace de la publicación de Instagram (manual)"

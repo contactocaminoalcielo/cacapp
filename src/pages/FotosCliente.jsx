@@ -93,6 +93,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const [comentarios, setComentarios]= useState('')
   const [entrega,     setEntrega]    = useState({ direccion: '', barrio: '', localidad: '', recibe: '', telefono: '', telefono_adicional: '', horarios: '' })
   const [autorizo,    setAutorizo]   = useState(false)
+  const [autorizaIG, setAutorizaIG] = useState(false)
   const [anticipados, setAnticipados]= useState(null)
   const [interes,     setInteres]    = useState({ quiere: false, recordatorio_id: '', texto: '' })
   const [catalogo,    setCatalogo]   = useState([])
@@ -172,6 +173,8 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const mascota      = servicio?.mascota || 'tu mascota'
   // Un recordatorio declinado ("no deseo") cuenta como resuelto: no exige fotos.
   const todoListo    = items.every(it => declinados.has(it.id) || itemListo(it, fotos, textos))
+  const ofreceIG = items.some(it => it.memorial_ig === true && !declinados.has(it.id))
+  useEffect(() => { if (!ofreceIG) setAutorizaIG(false) }, [ofreceIG])
   // Una oferta está resuelta si dijo que no, o si dijo que sí y ya subió lo suyo.
   function ofertaResuelta(of) {
     const r = ofertaResp[of.id]
@@ -260,6 +263,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
       const it = (r.items || []).map(x => ({ ...x, id: x.sr_id,
         recordatorios: { ...x.recordatorio, nombre: x.recordatorio?.nombre_cliente || x.recordatorio?.nombre } }))
       setItems(it)
+      setAutorizaIG(false)
       setIncluye(Array.isArray(r.incluye) ? r.incluye : [])
       setVioPortada(false)
       setDeclinados(new Set())
@@ -373,7 +377,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
         anticipados: preguntarAnticipados ? anticipados : undefined,
         adicional_interes: interes.quiere ? { recordatorio_id: interes.recordatorio_id || null, texto: interes.texto.trim() || null } : null,
         entrega: entregaLlena ? entrega : undefined,
-        autorizacion: { aceptada: autorizo, politica_version: POLITICA_VERSION },
+        autorizacion: { aceptada: autorizo, politica_version: POLITICA_VERSION, memorial_instagram: ofreceIG && autorizaIG },
         ofertas: ofertasPayload.length ? ofertasPayload : undefined,
         // Solo ids y cantidades: el precio de la segunda planta lo pone el backend.
         planta: hayPasoPlanta ? {
@@ -548,6 +552,20 @@ export default function FotosCliente({ codigo: codigoProp }) {
                   className="mt-5 rounded-2xl"
                   style={avisoAutoriza && !autorizo ? { boxShadow: '0 0 0 2px #B45309' } : undefined}>
                   <CasillaDatos tono="portal" checked={autorizo} onChange={setAutorizo} />
+                  {ofreceIG && (
+                    <label className="mt-3 flex items-start gap-3 rounded-2xl border bg-white p-4 text-sm text-slate-800" style={{ borderColor: BORD }}>
+                      <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-teal-700"
+                        checked={autorizaIG} onChange={e => setAutorizaIG(e.target.checked)} />
+                      <span>
+                        <strong className="block mb-1">Compartir el memorial en Instagram (opcional)</strong>
+                        Autorizo a Camino al Cielo a publicar el memorial de {mascota} en @memorialcaminoalcielo.
+                        Solo se publicará si en la foto aparece la mascota sin personas.
+                        <span className="block mt-1 text-xs leading-5 text-slate-600">
+                          Puedes dejar esta casilla sin marcar o retirar el permiso después. Tu servicio y tus recordatorios no cambiarán.
+                        </span>
+                      </span>
+                    </label>
+                  )}
                 </motion.div>
               )}
             </div>

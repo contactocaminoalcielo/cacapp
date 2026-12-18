@@ -11,6 +11,7 @@
 // duplicarse, ninguna carga incompleta debe pasar a Producción y ninguna
 // solicitud de adicional debe convertirse en compra sin validación humana."
 import { pool, log } from './db.js'
+import { autorizaIG, marcarMemoriales, FINALIDAD } from './ig-permisos.js'
 import {
   cargarConfigImagenes, construirEnlace, mensajeSolicitud, requiereImagen, itemsPortal, incluyePortal,
   plantillaSolicitud, mensajeSolicitudCompetsSinRec, plazoEntrega, mensajeRecibido,
@@ -364,6 +365,7 @@ export async function datosPortal({ codigo }) {
     const soloAdicional = solRows[0]?.solo_adicional === true
 
     const items = (yaRecibido || fueraDeVentana) ? [] : await itemsPortal(client, s.id, soloAdicional)
+    await marcarMemoriales(client, items)
 
     // Portada "lo que incluye tu plan". Es informativa: si falla, el portal sigue
     // sin ella (las fotos son lo principal).
@@ -460,10 +462,6 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
     const versionPolitica = autorizacionDelPayload(payload)
     if (!versionPolitica) { await client.query('ROLLBACK'); return FALTA_AUTORIZACION }
     const { clienteId, titular } = await titularDeServicio(client, s.id)
-    await registrarAutorizacion(client, {
-      origen: 'PORTAL_FOTOS', medio: 'PORTAL_WEB', politicaVersion: versionPolitica,
-      titular, servicioId: s.id, clienteId, contexto,
-    })
 
     const { rows: solRows } = await client.query(
       `SELECT id, solo_adicional FROM public.solicitudes_imagenes
@@ -480,6 +478,14 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
     const declinados = new Set(
       (payload.declinados || []).map(String).filter(id => items.some(it => String(it.sr_id) === id))
     )
+    await marcarMemoriales(client, items)
+    const permiteIG = autorizaIG(payload, items, declinados)
+    await registrarAutorizacion(client, {
+      origen: 'PORTAL_FOTOS', medio: 'PORTAL_WEB', politicaVersion: versionPolitica,
+      titular, servicioId: s.id, clienteId, contexto,
+      finalidades: permiteIG ? ['SERVICIO', FINALIDAD] : ['SERVICIO'],
+      notas: permiteIG ? 'Instagram v1 · Memorial público en @memorialcaminoalcielo, solo mascota.' : null,
+    })
 
     // Ofertas: se re-resuelven contra la DB. Del payload solo se toma el
     // `acepta` (y el id, para casar cada respuesta con su anuncio y descartar
