@@ -46,6 +46,13 @@ const tiposDe = (s) => TIPOS.filter(t => s.esperadas.includes(t) || piezaDe(s, t
 const declinadasDe = (s) => (s.declinadas || []).filter(t => !piezaDe(s, t))
 
 const publicadas = (s) => s.piezas.filter(p => p.estado === 'PUBLICADO' && p.url_publica)
+const enlaceDe = p => p?.url_entrega || (p?.estado === 'PUBLICADO' ? p.url_publica : null)
+const entregables = s => s.piezas.filter(p => enlaceDe(p))
+const gestionManual = s => !!piezaDe(s, 'MEMORIAL')?.url_entrega
+const claveMensaje = s => {
+  const p = piezaDe(s,'MEMORIAL')
+  return gestionManual(s) ? [s.servicio_id,p.aprobado_en,p.url_entrega.split('?')[0]].join('|') : s.servicio_id
+}
 
 // Una pieza "en proceso" (GENERANDO / PUBLICANDO) que lleva demasiado tiempo así
 // está atascada, no trabajando: el render y el poll de Instagram viven en la
@@ -61,7 +68,7 @@ const listoParaEnviar = (s) => {
   const tipos = tiposDe(s)
   return tipos.length > 0 && tipos.every(t => {
     const p = piezaDe(s, t)
-    return p && p.estado === 'PUBLICADO' && p.url_publica
+    return !!enlaceDe(p)
   })
 }
 
@@ -87,7 +94,7 @@ const tiposDelPlan = (s) => TIPOS.filter(t => tiposDe(s).includes(t) || (s.decli
 // 3 digitales → plantilla completa · solo memorial → plantilla de memorial ·
 // cualquier otra combinación → sin plantilla (envío manual).
 function plantillaAplicable(s, zolutium) {
-  if (!zolutium?.activo) return null
+  if (gestionManual(s) || !zolutium?.activo) return null
   if (!tiposDe(s).length) return null   // todo declinado: no hay nada que enviar
   const tipos = tiposDelPlan(s)
   if (tipos.length === 3) return zolutium.plantilla_completos
@@ -108,7 +115,7 @@ const todoDeclinado = (s) => !tiposDe(s).length && declinadasDe(s).length > 0
 // Tipos que aún no tienen enlace publicado
 const piezasFaltantes = (s) => tiposDe(s).filter(t => {
   const p = piezaDe(s, t)
-  return !(p && p.estado === 'PUBLICADO' && p.url_publica)
+  return !enlaceDe(p)
 })
 
 const matchTexto = (q, ...campos) => {
@@ -125,7 +132,11 @@ const matchTexto = (q, ...campos) => {
 }
 
 function buildMensaje(plantilla, s) {
-  const links = publicadas(s).map(p => `• ${TIPO_LABEL[p.tipo] || p.tipo}: ${p.url_publica}`).join('\n')
+  const links = entregables(s).map(p => {
+    const link = enlaceDe(p)
+    const nota = link.includes('?familia=') ? '\nDescarga el memorial en los próximos 7 días. Cualquier persona con este enlace podrá verlo.' : ''
+    return `• ${TIPO_LABEL[p.tipo] || p.tipo}: ${link}${nota}`
+  }).join('\n')
   const base = plantilla || 'Hola 💛 Te compartimos los recuerdos digitales de {mascota}:\n\n{enlaces}\n\nCamino al Cielo 🕊️'
   return base.replaceAll('{mascota}', s.mascota || '').replaceAll('{enlaces}', links)
 }
@@ -160,7 +171,7 @@ function progresoServicio(s) {
   const tipos = tiposDe(s)
   const hechas = tipos.filter(t => {
     const p = piezaDe(s, t)
-    return p && p.estado === 'PUBLICADO' && p.url_publica
+    return !!enlaceDe(p)
   }).length
   return { hechas, total: tipos.length }
 }
@@ -242,7 +253,9 @@ export default function Digitales() {
     setTab('pipeline')
   }, 'Generando el memorial… tarda unos segundos.')
 
-  const aprobar = (id) => accion(id, () => orbitApi(`/digitales/${id}/aprobar`, { method: 'POST' }))
+  const aprobar = (mem) => accion(mem.id, () => orbitApi(`/digitales/${mem.id}/aprobar`, {
+    method: 'POST', body: { generado_en: mem.generado_en },
+  }))
   const descartar = (id) => accion(id, () => orbitApi(`/digitales/${id}/descartar`, { method: 'POST' }))
 
   const publicarIG = async (mem) => {
@@ -297,21 +310,39 @@ export default function Digitales() {
       'Enviado por WhatsApp — los digitales quedaron como entregados.')
   }
 
-  const registrarEnvio = (s, abrirWhatsApp) => {
-    const texto = mensajes[s.servicio_id] ?? buildMensaje(data.plantillas.mensaje_cliente, s)
+  const datosEntrega = s => {
+    const mensaje = mensajes[claveMensaje(s)] ?? buildMensaje(data.plantillas.mensaje_cliente, s)
+    const link = piezaDe(s,'MEMORIAL')?.url_entrega
+    const enlace_memorial = link?.includes('?familia=')
+      ? mensaje.match(/https:\/\/[^\s]+\/archivo\?familia=\d{10}\.[\w-]{43}/)?.[0] : link
+    return { mensaje, enlace_memorial }
+  }
+  const registrarEnvio = async (s, abrirWhatsApp) => {
+    const body = datosEntrega(s)
+    const texto = body.mensaje
     const tel = tels[s.servicio_id] ?? (s.telefono || '')
     const num = normalizarTel(tel)
     if (abrirWhatsApp) {
       if (!num) return flash('err', 'No hay un teléfono válido para WhatsApp.')
+      if (gestionManual(s)) {
+        try { await orbitApi(`/digitales/${s.servicio_id}/validar-entrega`, {method:'POST', body}) }
+        catch (e) { return flash('err', e.message) }
+      }
       window.open(`https://wa.me/${num}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener')
+      if (gestionManual(s)) return flash('ok','Después de enviar el mensaje en WhatsApp, pulsa Marcar enviado.')
     }
     accion(`envio:${s.servicio_id}`, () =>
-      orbitApi(`/digitales/${s.servicio_id}/envio`, { method: 'POST', body: { telefono: tel, mensaje: texto } }),
+      orbitApi(`/digitales/${s.servicio_id}/envio`, { method: 'POST', body: { telefono: tel, ...body } }),
       'Envío registrado — los digitales quedaron como entregados.')
   }
 
   const copiarMensaje = async (s) => {
-    const texto = mensajes[s.servicio_id] ?? buildMensaje(data.plantillas.mensaje_cliente, s)
+    const body = datosEntrega(s)
+    const texto = body.mensaje
+    if (gestionManual(s)) {
+      try { await orbitApi(`/digitales/${s.servicio_id}/validar-entrega`, {method:'POST', body}) }
+      catch (e) { return flash('err', e.message) }
+    }
     try { await navigator.clipboard.writeText(texto); flash('ok', 'Mensaje copiado al portapapeles.') }
     catch { flash('err', 'No se pudo copiar.') }
   }
@@ -482,6 +513,12 @@ export default function Digitales() {
           )}
         </div>
 
+        {data.ig_configurado && tab === 'pipeline' && !loading && (
+          <div className="mb-4 flex items-center gap-2 rounded-xl px-4 py-2.5 text-[13px] bg-teal-50 text-teal-800">
+            <Instagram size={15} className="shrink-0" />
+            @memorialcaminoalcielo · Publicación manual para pedidos nuevos con permiso y revisión. La entrega se confirma por separado.
+          </div>
+        )}
         {!data.ig_configurado && tab === 'pipeline' && !loading && (
           <div className="mb-4 flex items-center gap-2 rounded-xl px-4 py-2.5 text-[13px] bg-amber-50 text-amber-700">
             <Instagram size={15} className="shrink-0" />
@@ -502,7 +539,7 @@ export default function Digitales() {
           <EnviadosList enviados={enviados} q={q} fallidos={nFallidos} />
         ) : tab === 'enviar' ? (
           listos.length === 0
-            ? <Empty icon={Send} texto={q ? 'Nada coincide con la búsqueda.' : 'No hay servicios con todas sus piezas publicadas pendientes de envío.'} />
+            ? <Empty icon={Send} texto={q ? 'Nada coincide con la búsqueda.' : 'No hay servicios listos para entregar.'} />
             : <div className="grid gap-4">{listos.map(s => (
                 <EnvioCard key={s.servicio_id} s={s} busy={busy} tels={tels} setTels={setTels}
                   mensajes={mensajes} setMensajes={setMensajes}
@@ -534,7 +571,8 @@ export default function Digitales() {
             s={servicioDetalle}
             busy={busy}
             videoUrl={videoUrl}
-            igConfigurado={data.ig_configurado && Date.parse(servicioDetalle.ig_ingreso) >= Date.parse(data.ig_desde)}
+            igConfigurado={data.ig_configurado && servicioDetalle.ig_pendiente && servicioDetalle.estado_servicio !== 'ENTREGADO' &&
+              Date.parse(servicioDetalle.ig_ingreso) >= Date.parse(data.ig_desde)}
             onRevocarIG={revocarIG}
             enlaces={enlaces}
             setEnlaces={setEnlaces}
@@ -700,7 +738,7 @@ function ServicioCard({
   const declinadas = declinadasDe(s)
   const mem = piezaDe(s, 'MEMORIAL')
   const url = videoUrl(mem)
-  const nPub = publicadas(s).length
+  const nPub = entregables(s).length
   const enviado = fueEnviado(s)
 
   return (
@@ -805,10 +843,15 @@ function ServicioCard({
                       <AlertTriangle size={14} className="shrink-0 mt-0.5" /> {mem.error}
                     </div>
                   )}
-                  {mem.url_publica && (
-                    <a href={mem.url_publica} target="_blank" rel="noreferrer"
+                  {mem.url_entrega?.includes('?familia=') && (
+                    <a href={mem.url_entrega} target="_blank" rel="noreferrer" className="text-sm text-teal-800 underline">
+                      Ver enlace familiar · válido 7 días
+                    </a>
+                  )}
+                  {(mem.ig_permalink || mem.url_publica) && (
+                    <a href={mem.ig_permalink || mem.url_publica} target="_blank" rel="noreferrer"
                       className="inline-flex items-center gap-1.5 text-[13px] text-pink-600 font-medium hover:underline">
-                      <Instagram size={14} /> Ver publicación {mem.publicado_auto ? '· automática' : ''}
+                      <Instagram size={14} /> Ver publicación
                     </a>
                   )}
                   <div className="flex flex-wrap gap-2">
@@ -818,7 +861,7 @@ function ServicioCard({
                       </a>
                     )}
                     {mem.estado === 'GENERADO' && (
-                      <Button size="sm" onClick={() => onAprobar(mem.id)} disabled={busy[mem.id]}>
+                      <Button size="sm" onClick={() => onAprobar(mem)} disabled={busy[mem.id]}>
                         <CheckCircle2 size={15} /> Aprobar
                       </Button>
                     )}
@@ -835,29 +878,32 @@ function ServicioCard({
                         <Loader2 className="animate-spin" size={15} /> Publicando en Instagram…
                       </span>
                     ))}
+                    {!enviado && !['PUBLICANDO','PUBLICADO'].includes(mem.estado) && <>
                     <Button variant="secondary" size="sm" onClick={() => onEncuadrar(mem)} disabled={busy[s.servicio_id] || !s.foto_url}>
                       <Crop size={15} /> Encuadrar
                     </Button>
                     <Button variant="secondary" size="sm" onClick={onGenerar} disabled={busy[s.servicio_id]}>
                       <RefreshCw size={15} /> Regenerar
                     </Button>
-                    {mem.estado !== 'PUBLICADO' && (
                       <Button variant="ghost" size="sm" onClick={() => onDescartar(mem.id)} disabled={busy[mem.id]}>
                         <X size={15} /> Descartar
                       </Button>
-                    )}
+                    </>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs leading-5 text-slate-600">
                     {s.ig_autorizado ? <>
                       <span>Instagram autorizado por la familia · Solo mascota</span>
                       <button type="button" disabled={busy[mem.id]} className="underline" onClick={() => onRevocarIG(mem)}>Registrar retiro</button>
-                    </> : <span>Sin permiso de Instagram registrado. Orbit bloquea la publicación.</span>}
+                    </> : mem.ig_permalink || mem.url_publica
+                      ? <span>Sin permiso vigente en Orbit. Si la familia retiró el permiso, retira también el Reel en Instagram.</span>
+                      : <span>Solo entrega privada. Al aprobar el memorial podrás compartir el enlace familiar.</span>}
                   </div>
-                  {(['APROBADO', 'PUBLICADO'].includes(mem.estado) || (mem.estado === 'PUBLICANDO' && atascada(mem))) && (
+                  {(mem.url_publica || (igConfigurado && s.ig_autorizado && !enviado &&
+                    (mem.estado === 'PUBLICADO' || (mem.estado === 'PUBLICANDO' && atascada(mem))))) && (
                     <div className="flex gap-2">
                       <Input
                         placeholder="Enlace de la publicación de Instagram (manual)"
-                        value={manual[mem.id] ?? (mem.url_publica || '')}
+                        value={manual[mem.id] ?? (mem.ig_permalink || mem.url_publica || '')}
                         onChange={e => setManual(v => ({ ...v, [mem.id]: e.target.value }))}
                         className="text-[13px]"
                       />
@@ -910,8 +956,8 @@ function ServicioCard({
               {enviado
                 ? <>Enviado al cliente el {new Date(envioExitoso(s).enviado_en).toLocaleString('es-CO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</>
                 : listoParaEnviar(s)
-                  ? 'Todas las piezas publicadas — listo para enviar al cliente.'
-                  : `${nPub} de ${tipos.length} pieza${tipos.length > 1 ? 's' : ''} publicada${nPub > 1 ? 's' : ''}.`}
+                  ? 'Todas las piezas están listas para entregar.'
+                  : `${nPub} de ${tipos.length} piezas listas.`}
             </div>
             {listoParaEnviar(s) && !enviado && (
               <Button size="sm" onClick={onIrAEnviar}><Send size={14} /> Ir a enviar</Button>
@@ -1004,7 +1050,7 @@ function PreviewPlantilla({ servicioId }) {
 
 // ── Tarjeta de envío al cliente ─────────────────────────────────────────────
 function EnvioCard({ s, busy, tels, setTels, mensajes, setMensajes, plantilla, zolutium, onEnviarAuto, onEnviar, onMarcar, onCopiar }) {
-  const texto = mensajes[s.servicio_id] ?? buildMensaje(plantilla, s)
+  const texto = mensajes[claveMensaje(s)] ?? buildMensaje(plantilla, s)
   const noPedidas = (s.declinadas || []).filter(t => !tiposDe(s).includes(t))
   const tel = tels[s.servicio_id] ?? (s.telefono || '')
   const k = `envio:${s.servicio_id}`
@@ -1019,7 +1065,7 @@ function EnvioCard({ s, busy, tels, setTels, mensajes, setMensajes, plantilla, z
             <div className="text-[12px] text-gray-400 truncate">{s.propietario || 'Sin propietario'} · {s.plan_nombre || s.plan_codigo || ''}</div>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
-            {publicadas(s).map(p => <Badge key={p.tipo} variant="green">{TIPO_LABEL[p.tipo]}</Badge>)}
+            {entregables(s).map(p => <Badge key={p.tipo} variant="green">{TIPO_LABEL[p.tipo]}</Badge>)}
           </div>
         </div>
 
@@ -1058,6 +1104,8 @@ function EnvioCard({ s, busy, tels, setTels, mensajes, setMensajes, plantilla, z
               </p>
             )}
           </div>
+        ) : gestionManual(s) ? (
+          <p className="text-sm text-teal-800">Entrega manual. Revisa el mensaje, envíalo en WhatsApp y luego pulsa Marcar enviado.</p>
         ) : zolutium?.activo ? (
           <div className="flex items-start gap-2 text-amber-700 text-[12px] bg-amber-50 rounded-lg px-3 py-2">
             <AlertTriangle size={14} className="shrink-0 mt-0.5" />
@@ -1074,7 +1122,7 @@ function EnvioCard({ s, busy, tels, setTels, mensajes, setMensajes, plantilla, z
           )}
           <textarea
             value={texto}
-            onChange={e => setMensajes(v => ({ ...v, [s.servicio_id]: e.target.value }))}
+            onChange={e => setMensajes(v => ({ ...v, [claveMensaje(s)]: e.target.value }))}
             rows={Math.min(10, texto.split('\n').length + 1)}
             className="w-full rounded-xl border border-gray-200 px-3 py-2 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#3D5A27]/30"
           />
@@ -1083,7 +1131,7 @@ function EnvioCard({ s, busy, tels, setTels, mensajes, setMensajes, plantilla, z
         <div className="flex flex-wrap gap-2">
           <Button variant={plantillaZol ? 'secondary' : 'default'} onClick={onEnviar} disabled={busy[k]}>
             {busy[k] ? <Loader2 className="animate-spin" size={16} /> : <MessageCircle size={16} />}
-            {plantillaZol ? 'Enviar manual (wa.me)' : 'Enviar por WhatsApp'}
+            {gestionManual(s) ? 'Abrir WhatsApp' : plantillaZol ? 'Enviar manual (wa.me)' : 'Enviar por WhatsApp'}
           </Button>
           <Button variant="secondary" onClick={onCopiar}><Copy size={15} /> Copiar mensaje</Button>
           <Button variant="ghost" onClick={onMarcar} disabled={busy[k]}>

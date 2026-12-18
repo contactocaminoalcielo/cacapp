@@ -13,6 +13,7 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { pool, log } from './db.js'
 import { estadoIG, permisoSQL } from './ig-permisos.js'
+import { accesoFamilia, corteFamilia, enlaceFamilia, validarEnlace } from './entrega-memorial.js'
 import {
   enviarPlantillaGenerica, consultarEstadoMensajeOperativo, transporteWhatsAppOperativo,
 } from './whatsapp.js'
@@ -259,7 +260,10 @@ export async function listarServicios() {
     const { rows: todos } = await client.query(
       `SELECT s.id AS servicio_id,
               to_char(s.fecha_imagenes_recibidas, 'YYYY-MM-DD') AS fecha_imagenes,
-              s.created_at AS ig_ingreso, ${permisoSQL} AS ig_autorizado,
+              s.estado AS estado_servicio, s.created_at AS ig_ingreso, ${permisoSQL} AS ig_autorizado,
+              EXISTS (SELECT 1 FROM public.servicio_recordatorios sr WHERE sr.servicio_id=s.id
+                AND sr.recordatorio_id=$2 AND sr.origen IS DISTINCT FROM 'REMOVIDO'
+                AND sr.estado NOT IN ('NA','ENTREGADO')) AS ig_pendiente,
               m.nombre AS mascota, COALESCE(al.vip, false) AS aliado_vip,
               TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) AS propietario,
               COALESCE(NULLIF(TRIM(c.whatsapp), ''), NULLIF(TRIM(c.telefono), ''), NULLIF(TRIM(c.telefono2), '')) AS telefono,
@@ -310,7 +314,7 @@ export async function listarServicios() {
       const [pz, ev] = await Promise.all([
         client.query(
           `SELECT id, servicio_id, tipo, estado, plataforma, mascota_nombre, fecha_texto,
-                  formato, archivo_path, error, url_publica, publicado_auto, ajuste_foto,
+                  formato, archivo_path, error, url_publica, ig_permalink, aprobado_por, publicado_auto, ajuste_foto,
                   generado_en, aprobado_en, publicado_en, updated_at
            FROM public.piezas_digitales
            WHERE servicio_id = ANY($1::uuid[])`,
@@ -346,8 +350,13 @@ export async function listarServicios() {
     })
     piezas.forEach(p => {
       p.archivo_url = p.archivo_path ? urlArchivo(p.id) : null
-      delete p.archivo_path
       const s = porServicio[p.servicio_id]
+      if (s && p.estado !== 'PUBLICANDO' && !p.url_publica && corteFamilia(p) && s.esperadas.includes('MEMORIAL')) {
+        p.url_entrega = s.ig_autorizado && p.ig_permalink ? p.ig_permalink :
+          fs.existsSync(path.join(DATA_DIR,p.archivo_path)) ? enlaceFamilia(SIGN_SECRET,PUBLIC_API_BASE,p) : null
+      }
+      delete p.aprobado_por
+      delete p.archivo_path
       // Un intento fallido de un digital que el cliente declinó después no es un
       // error pendiente: manda lo que dijo el cliente (yuca: ERROR del 12-jul y
       // memorial declinado; se quedaba en "Con error" para siempre).
@@ -445,6 +454,7 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
          error = NULL,
          updated_at = now()
        WHERE NOT $7::boolean AND piezas_digitales.estado NOT IN ('GENERANDO','PUBLICANDO','PUBLICADO')
+         AND NOT EXISTS (SELECT 1 FROM public.digitales_envios e WHERE e.servicio_id=$1 AND coalesce(e.estado,'ENVIADO')='ENVIADO')
        RETURNING id, ajuste_foto`,
       [servicioId, svc.mascota, svc.fecha_texto, formato, actor, ajusteNorm ? JSON.stringify(ajusteNorm) : null, automatico]
     )
@@ -666,16 +676,19 @@ export async function recuperarRendersHuerfanos() {
   temporizadorHerbario ??= iniciarCola({siguiente:siguienteMemorial,log})
 }
 
-export async function aprobarMemorial({ id, personalId }) {
+export async function aprobarMemorial({ id, personalId, generadoEn }) {
   const actor = uuidOrNull(personalId)
+  if (!actor || typeof generadoEn !== 'string' || !Number.isFinite(Date.parse(generadoEn)))
+    return {status:409,body:{error:'Actualiza la bandeja y revisa el último corte.'}}
   const { rows } = await pool.query(`SELECT estado FROM public.piezas_digitales WHERE id = $1`, [id])
   if (!rows[0]) return { status: 404, body: { error: 'Pieza no encontrada' } }
   if (!['GENERADO', 'APROBADO'].includes(rows[0].estado))
     return { status: 422, body: { error: 'Solo se aprueba un memorial ya generado.' } }
   const aprobada = await pool.query(
     `UPDATE public.piezas_digitales SET estado='APROBADO', aprobado_por=$2, aprobado_en=now(), updated_at=now()
-       WHERE id=$1 AND tipo='MEMORIAL' AND estado IN ('GENERADO','APROBADO') AND url_publica IS NULL`,
-    [id, actor]
+       WHERE id=$1 AND tipo='MEMORIAL' AND estado='GENERADO' AND url_publica IS NULL
+         AND archivo_path IS NOT NULL AND date_trunc('milliseconds',generado_en)=$3::timestamptz`,
+    [id, actor, new Date(generadoEn)]
   )
   if (!aprobada.rowCount) return {status:409,body:{error:'El memorial cambió. Actualiza la bandeja.'}}
   return { status: 200, body: { ok: true } }
@@ -685,7 +698,7 @@ export async function aprobarMemorial({ id, personalId }) {
 // cuando no hay publicación automática; también corrige un enlace equivocado).
 export async function publicarManual({ id, personalId, url }) {
   const actor = uuidOrNull(personalId)
-  const { rows } = await pool.query(`SELECT estado, plataforma FROM public.piezas_digitales WHERE id = $1`, [id])
+  const { rows } = await pool.query(`SELECT estado, plataforma, tipo, url_publica FROM public.piezas_digitales WHERE id = $1`, [id])
   if (!rows[0]) return { status: 404, body: { error: 'Pieza no encontrada' } }
 
   let final = (url || '').trim()
@@ -696,6 +709,23 @@ export async function publicarManual({ id, personalId, url }) {
     return { status: 422, body: { error: 'El enlace no es válido (https://…).' } }
   } else {
     final = limpiarUrlInstagram(final)
+  }
+
+  // Conciliar una publicación confirmada o de resultado incierto, nunca saltarse la revisión.
+  if (rows[0].tipo === 'MEMORIAL' && !rows[0].url_publica) {
+    const cfg = estadoIG()
+    if (!actor || !cfg.ig_configurado || !/^https:\/\/(www\.)?instagram\.com\/(reel|p|tv)\/[\w-]+\/?$/.test(final))
+      return {status:422,body:{error:'Verifica el enlace de Instagram y la configuración.'}}
+    const r = await pool.query(
+      `UPDATE public.piezas_digitales p SET estado='PUBLICADO', ig_permalink=$2, error=NULL,
+         publicado_por=$3, publicado_en=coalesce(publicado_en,now()), updated_at=now()
+       FROM public.servicios s JOIN public.mascotas m ON m.id_mascota=s.mascota_id
+       WHERE p.id=$1 AND p.servicio_id=s.id AND p.tipo='MEMORIAL' AND p.url_publica IS NULL
+         AND p.publicacion_media_id IS NOT NULL AND p.aprobado_por IS NOT NULL AND p.aprobado_en>=p.generado_en
+         AND (p.estado='PUBLICADO' OR (p.estado='PUBLICANDO' AND p.updated_at<now()-interval '30 minutes'))
+         AND s.created_at>=$4::timestamptz AND s.estado NOT IN ('CANCELADO','ENTREGADO')
+         AND ${permisoSQL}`,[id,final,actor,cfg.ig_desde])
+    return r.rowCount ? {status:200,body:{ok:true}} : {status:409,body:{error:'Este memorial no admite corregir el enlace de Instagram.'}}
   }
 
   await pool.query(
@@ -746,7 +776,11 @@ export async function registrarEnlace({ servicioId, tipo, url, personalId }) {
 export async function descartarPieza({ id }) {
   const { rows } = await pool.query(`SELECT id FROM public.piezas_digitales WHERE id = $1`, [id])
   if (!rows[0]) return { status: 404, body: { error: 'Pieza no encontrada' } }
-  await pool.query(`UPDATE public.piezas_digitales SET estado='DESCARTADO', updated_at=now() WHERE id=$1`, [id])
+  const r = await pool.query(`UPDATE public.piezas_digitales SET estado='DESCARTADO', updated_at=now()
+    WHERE id=$1 AND estado NOT IN ('PUBLICANDO','PUBLICADO','GENERANDO')
+      AND NOT EXISTS (SELECT 1 FROM public.digitales_envios e WHERE e.servicio_id=piezas_digitales.servicio_id
+        AND coalesce(e.estado,'ENVIADO')='ENVIADO')`, [id])
+  if (!r.rowCount) return {status:409,body:{error:'La pieza está en proceso o ya se publicó.'}}
   return { status: 200, body: { ok: true } }
 }
 
@@ -1220,23 +1254,55 @@ function construirMensajeCliente(cfg, mascota, enlaces, declinadas = []) {
 }
 
 // ── Envío al cliente: registro + marca ENTREGADO en servicio_recordatorios ──
-export async function registrarEnvio({ servicioId, personalId, telefono, mensaje, canal }) {
+export async function registrarEnvio({ servicioId, personalId, telefono, mensaje, canal, enlaceMemorial, validar = false }) {
   const actor = uuidOrNull(personalId)
   const canalFinal = canal === 'ZOLUTIUM' ? 'ZOLUTIUM' : 'WHATSAPP_MANUAL'
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
-    const { rows: piezas } = await client.query(
-      `SELECT tipo, url_publica FROM public.piezas_digitales
-       WHERE servicio_id = $1 AND estado = 'PUBLICADO' AND url_publica IS NOT NULL
-       ORDER BY tipo`,
-      [servicioId]
-    )
-    if (!piezas.length) {
+    const conflicto = async error => {
       await client.query('ROLLBACK')
-      return { status: 422, body: { error: 'Este servicio no tiene piezas publicadas con enlace.' } }
+      return {status:409,body:{error}}
     }
-    const enlaces = piezas.map(p => ({ tipo: p.tipo, url: p.url_publica }))
+    const {rows:[servicio]} = await client.query(
+      `SELECT s.id, ${permisoSQL} AS ig_autorizado FROM public.servicios s
+       JOIN public.mascotas m ON m.id_mascota=s.mascota_id
+       WHERE s.id=$1 AND s.estado<>'CANCELADO' FOR UPDATE OF s`, [servicioId])
+    if (!servicio || !actor) return await conflicto('Servicio o responsable no disponible.')
+    const enviados = await client.query(`SELECT 1 FROM public.digitales_envios WHERE servicio_id=$1
+      AND coalesce(estado,'ENVIADO')='ENVIADO'`,[servicioId])
+    if (enviados.rowCount) return await conflicto('La entrega ya se registró.')
+    const {rows:piezas} = await client.query(
+      `SELECT id,servicio_id,tipo,estado,url_publica,ig_permalink,archivo_path,aprobado_por,aprobado_en,generado_en
+       FROM public.piezas_digitales WHERE servicio_id=$1 AND estado<>'DESCARTADO' ORDER BY tipo FOR UPDATE`,[servicioId])
+    const {rows:plan} = await client.query(
+      `SELECT r.tipo, bool_or(sr.estado<>'NA') AS activa FROM public.config_operativa c
+       CROSS JOIN LATERAL jsonb_each_text(c.valor) AS r(tipo,rec)
+       JOIN public.servicio_recordatorios sr ON sr.recordatorio_id::text=r.rec
+       WHERE c.modulo='DIGITALES' AND c.clave='recordatorios_tipo' AND sr.servicio_id=$1
+         AND sr.origen IS DISTINCT FROM 'REMOVIDO' GROUP BY r.tipo`,[servicioId])
+    const esperadas = plan.filter(r=>r.activa && TIPOS.includes(r.tipo)).map(r=>r.tipo)
+    const enlaces = []
+    for (const p of piezas) {
+      if (plan.some(r=>r.tipo===p.tipo && !r.activa)) continue
+      if (p.tipo==='MEMORIAL' && !p.url_publica) {
+        const publico = servicio.ig_autorizado && p.ig_permalink && p.ig_permalink===enlaceMemorial
+        const privado = validarEnlace(SIGN_SECRET,PUBLIC_API_BASE,p,enlaceMemorial) && fs.existsSync(path.join(DATA_DIR,p.archivo_path))
+        if (!esperadas.includes(p.tipo) || p.estado==='PUBLICANDO' || !corteFamilia(p) || (!publico && !privado) ||
+            typeof mensaje!=='string' || !mensaje.includes(enlaceMemorial) || (privado && /instagram\.com\/(reel|p|tv)\//i.test(mensaje)))
+          return await conflicto('Actualiza la bandeja y revisa el enlace del memorial antes de registrar la entrega.')
+        enlaces.push({tipo:p.tipo,url:enlaceMemorial})
+      } else if (p.estado==='PUBLICADO' && p.url_publica) {
+        enlaces.push({tipo:p.tipo,url:p.url_publica})
+      } else return await conflicto('Hay piezas pendientes de aprobación o publicación.')
+    }
+    if (!enlaces.length || esperadas.some(t=>!enlaces.some(e=>e.tipo===t)) ||
+        (enlaceMemorial && !enlaces.some(e=>e.tipo==='MEMORIAL' && e.url===enlaceMemorial)))
+      return await conflicto('Verifica todas las piezas del pedido.')
+    if (validar) {
+      await client.query('ROLLBACK')
+      return {status:200,body:{ok:true}}
+    }
 
     const { rows: env } = await client.query(
       `INSERT INTO public.digitales_envios (servicio_id, canal, telefono, enlaces, mensaje, enviado_por)
@@ -1259,7 +1325,13 @@ export async function registrarEnvio({ servicioId, personalId, telefono, mensaje
 export async function servirArchivo(req, res) {
   const { id } = req.params
   const ig = req.query.ig
-  if (!verificarToken(ig ? `ig:${id}:${ig}` : id, req.query.t)) return res.status(403).end('Forbidden')
+  const familiar = req.query.familia !== undefined
+  if (familiar) {
+    res.setHeader('Cache-Control','private, no-store')
+    res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive')
+    res.setHeader('Referrer-Policy','no-referrer')
+    if (!uuidOrNull(id) || ig !== undefined || req.query.t !== undefined) return res.status(403).end()
+  } else if (!verificarToken(ig ? `ig:${id}:${ig}` : id, req.query.t)) return res.status(403).end('Forbidden')
   if (ig) {
     if (!estadoIG().ig_configurado) return res.status(403).end()
     const permiso = await pool.query(
@@ -1270,7 +1342,16 @@ export async function servirArchivo(req, res) {
          AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND ${permisoSQL}`,[id,ig])
     if (!permiso.rowCount) return res.status(403).end()
   }
-  const { rows } = await pool.query(`SELECT archivo_path FROM public.piezas_digitales WHERE id = $1`, [id])
+  const { rows } = await pool.query(familiar ?
+    `SELECT p.id,p.tipo,p.estado,p.servicio_id,p.archivo_path,p.aprobado_por,p.aprobado_en,p.generado_en
+     FROM public.piezas_digitales p JOIN public.servicios s ON s.id=p.servicio_id
+     WHERE p.id=$1 AND s.estado<>'CANCELADO' AND EXISTS (
+       SELECT 1 FROM public.servicio_recordatorios sr JOIN public.config_operativa c
+       ON c.modulo='DIGITALES' AND c.clave='recordatorios_tipo' AND c.valor->>'MEMORIAL'=sr.recordatorio_id::text
+       WHERE sr.servicio_id=s.id AND sr.origen IS DISTINCT FROM 'REMOVIDO' AND sr.estado<>'NA')` :
+    `SELECT archivo_path FROM public.piezas_digitales WHERE id = $1`, [id])
+  if (familiar && !accesoFamilia(SIGN_SECRET,rows[0],req.query.familia))
+    return res.status(403).end('Enlace vencido o no disponible.')
   const ap = rows[0]?.archivo_path
   if (!ap) return res.status(404).end('No encontrado')
   const full = path.join(DATA_DIR, ap)
@@ -1283,9 +1364,13 @@ export async function servirArchivo(req, res) {
 
   const range = req.headers.range
   if (range) {
-    const m = /bytes=(\d+)-(\d*)/.exec(range)
+    const m = /^bytes=(\d+)-(\d*)$/.exec(range)
+    if (!m || Number(m[1]) >= size || (m[2] && Number(m[2]) < Number(m[1]))) {
+      res.setHeader('Content-Range', `bytes */${size}`)
+      return res.status(416).end()
+    }
     const start = parseInt(m[1])
-    const end = m[2] ? parseInt(m[2]) : size - 1
+    const end = m[2] ? Math.min(parseInt(m[2]),size-1) : size - 1
     res.status(206)
     res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`)
     res.setHeader('Content-Length', end - start + 1)

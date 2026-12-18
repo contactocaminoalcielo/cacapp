@@ -20,17 +20,25 @@ export function estadoIG(env = process.env, disponible = !!credencial()) {
   return { ig_configurado: !!activa, ig_credencial: disponible, ig_desde: activa ? desde : null }
 }
 
-export async function marcarMemoriales(client, items) {
+export async function marcarMemoriales(client, items, servicio, cfg = estadoIG()) {
   if (!items.length) return
+  const nuevo = cfg.ig_configurado && servicio?.created_at &&
+    new Date(servicio.created_at).getTime() >= Date.parse(cfg.ig_desde)
+  if (!nuevo || ['CANCELADO','ENTREGADO'].includes(servicio.estado)) {
+    for (const item of items) item.memorial_ig = false
+    return
+  }
   const { rows } = await client.query(
     "SELECT valor->>'MEMORIAL' AS id FROM public.config_operativa WHERE modulo='DIGITALES' AND clave='recordatorios_tipo'"
   )
   const id = rows[0]?.id
-  for (const item of items) item.memorial_ig = !!id && item.recordatorio?.id === id
+  for (const item of items) item.memorial_ig = !!id && item.recordatorio?.id === id && item.estado !== 'ENTREGADO'
 }
 
 export function autorizaIG(payload, items, declinados) {
-  return payload?.autorizacion?.memorial_instagram === true &&
+  const a = payload?.autorizacion
+  return a?.aceptada === true && a.politica_version === '1.2' &&
+    a.modalidad_memorial === 'INSTAGRAM' && a.memorial_instagram === true &&
     items.some(it => it.memorial_ig === true && !declinados.has(String(it.sr_id)))
 }
 
@@ -39,7 +47,7 @@ export function autorizaIG(payload, items, declinados) {
 export const permisoSQL = `EXISTS (
   SELECT 1 FROM public.autorizaciones_datos a
   WHERE a.servicio_id=s.id AND a.cliente_id=m.cliente_id AND a.origen='PORTAL_FOTOS'
-    AND a.accion='AUTORIZA' AND a.medio='PORTAL_WEB'
+    AND a.accion='AUTORIZA' AND a.medio='PORTAL_WEB' AND a.politica_version='1.2'
     AND 'MEMORIAL_INSTAGRAM'=ANY(a.finalidades)
     AND NOT EXISTS (
       SELECT 1 FROM public.autorizaciones_datos b

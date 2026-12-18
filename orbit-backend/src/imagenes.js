@@ -332,7 +332,7 @@ export async function datosPortal({ codigo }) {
   const client = await pool.connect()
   try {
     const { rows } = await client.query(
-      `SELECT s.id, s.estado, s.fecha_imagenes_recibidas, s.plan_id,
+      `SELECT s.id, s.estado, s.created_at, s.fecha_imagenes_recibidas, s.plan_id,
               m.nombre AS mascota, e.nombre AS especie,
               p.nombre AS plan, p.codigo AS plan_codigo, p.tipo_proceso
        FROM public.servicios s
@@ -365,7 +365,7 @@ export async function datosPortal({ codigo }) {
     const soloAdicional = solRows[0]?.solo_adicional === true
 
     const items = (yaRecibido || fueraDeVentana) ? [] : await itemsPortal(client, s.id, soloAdicional)
-    await marcarMemoriales(client, items)
+    await marcarMemoriales(client, items, s)
 
     // Portada "lo que incluye tu plan". Es informativa: si falla, el portal sigue
     // sin ella (las fotos son lo principal).
@@ -427,7 +427,7 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
     await lockClave(client, `fotos:${cod}`)
 
     const { rows: svcRows } = await client.query(
-      `SELECT s.id, s.estado, s.fecha_imagenes_recibidas, s.plan_id,
+      `SELECT s.id, s.estado, s.created_at, s.fecha_imagenes_recibidas, s.plan_id,
               p.codigo AS plan_codigo, p.tipo_proceso, p.dias_entrega_prometidos
        FROM public.servicios s
        LEFT JOIN public.planes p ON p.id = s.plan_id
@@ -478,13 +478,14 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
     const declinados = new Set(
       (payload.declinados || []).map(String).filter(id => items.some(it => String(it.sr_id) === id))
     )
-    await marcarMemoriales(client, items)
+    await marcarMemoriales(client, items, s)
     const permiteIG = autorizaIG(payload, items, declinados)
     await registrarAutorizacion(client, {
       origen: 'PORTAL_FOTOS', medio: 'PORTAL_WEB', politicaVersion: versionPolitica,
       titular, servicioId: s.id, clienteId, contexto,
       finalidades: permiteIG ? ['SERVICIO', FINALIDAD] : ['SERVICIO'],
-      notas: permiteIG ? 'Instagram v1 · Memorial público en @memorialcaminoalcielo, solo mascota.' : null,
+      notas: permiteIG ? 'Aceptación 1.2 · Memorial público en @memorialcaminoalcielo, solo mascota.'
+        : payload.autorizacion.modalidad_memorial === 'PRIVADO' ? 'Memorial privado elegido por la familia.' : null,
     })
 
     // Ofertas: se re-resuelven contra la DB. Del payload solo se toma el

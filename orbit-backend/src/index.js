@@ -2352,9 +2352,11 @@ app.post('/digitales/enlace', requireAuth, rolDigitales, async (req, res) => {
 })
 
 // Envío de enlaces al cliente: registro + marca ENTREGADO en servicio_recordatorios.
-app.post('/digitales/:servicioId/envio', requireAuth, rolDigitales, async (req, res) => {
+app.post(['/digitales/:servicioId/envio','/digitales/:servicioId/validar-entrega'], requireAuth, rolDigitales, async (req, res) => {
   try {
-    const r = await registrarEnvio({ servicioId: req.params.servicioId, personalId: req.personal.id, telefono: req.body.telefono, mensaje: req.body.mensaje, canal: req.body.canal })
+    const r = await registrarEnvio({ servicioId: req.params.servicioId, personalId: req.personal.id,
+      telefono: req.body.telefono, mensaje: req.body.mensaje, canal: req.body.canal,
+      enlaceMemorial: req.body.enlace_memorial, validar: !/\/envio\/?$/i.test(req.path) })
     res.status(r.status).json(r.body)
   } catch (e) {
     log('[digitales/envio] ERROR', e.message)
@@ -2388,7 +2390,7 @@ app.post(['/digitales/:servicioId/enviar-whatsapp', '/digitales/:servicioId/envi
 
 app.post('/digitales/:id/aprobar', requireAuth, rolDigitales, async (req, res) => {
   try {
-    const r = await aprobarMemorial({ id: req.params.id, personalId: req.personal.id })
+    const r = await aprobarMemorial({ id: req.params.id, personalId: req.personal.id, generadoEn: req.body?.generado_en })
     res.status(r.status).json(r.body)
   } catch (e) {
     log('[digitales/aprobar] ERROR', e.message)

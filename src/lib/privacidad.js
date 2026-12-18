@@ -14,8 +14,8 @@
 // termina en el login en vez de en la política que iba a leer.
 export const URL_POLITICA = '/#/privacidad'
 
-export const VERSION = '1.1'
-export const VIGENTE_DESDE = '2026-09-17'
+export const VERSION = '1.2'
+export const VIGENTE_DESDE = '2026-12-18'
 
 export const RESPONSABLE = {
   razon:     'MARTEN´S INVERSIONES S.A.S',
@@ -117,9 +117,10 @@ export const SECCIONES = [
   {
     t: 'Publicación de los memoriales',
     p: [
-      'Con la fotografía que usted nos envía elaboramos el memorial de su mascota. Esas piezas ' +
-      'pueden publicarse en nuestras redes sociales como parte de nuestra labor de divulgación y ' +
-      'acompañamiento a otras familias.',
+      'Elaboramos el memorial con la fotografía que usted nos envía. Solo si usted lo autoriza ' +
+      'en el portal de fotos, podremos compartirlo públicamente en Instagram en @memorialcaminoalcielo ' +
+      'para recordar a su mascota y acompañar a otras familias. Puede elegir «Prefiero que sea privado» ' +
+      'antes de aceptar. La entrega del memorial no depende de que lo publiquemos.',
       'Solo publicamos piezas en las que aparece la mascota. No publicamos fotografías en las que ' +
       'aparezcan personas, ni el nombre, el teléfono ni ningún otro dato que lo identifique a usted.',
       'Si usted prefiere que la de su mascota no se publique, basta con decírnoslo por cualquiera de ' +

@@ -3,7 +3,7 @@ import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { estadoIG, autorizaIG, marcarMemoriales, confirmaRevision, CUENTA, USUARIO } from '../src/ig-permisos.js'
 
-const ok = {autorizacion:{memorial_instagram:true}}
+const ok = {autorizacion:{aceptada:true,politica_version:'1.2',modalidad_memorial:'INSTAGRAM',memorial_instagram:true}}
 const fecha = new Date('2026-01-01T00:00:00Z')
 const revision = {solo_mascota:true,aprobado_en:fecha.toISOString()}
 const id = '11111111-1111-4111-8111-111111111111'
@@ -18,13 +18,23 @@ test('Credencial y activación requieren dos condiciones independientes y una fe
 
 test('El portal exige aceptación explícita y memorial vigente identificado por el catálogo',async()=>{
   const items = [{sr_id:'1',recordatorio:{id:'m'}},{sr_id:'2',recordatorio:{id:'v'}}]
-  await marcarMemoriales({query:async()=>({rows:[{id:'m'}]})},items)
+  const client={query:async()=>({rows:[{id:'m'}]})}
+  const cfg={ig_configurado:true,ig_desde:fecha.toISOString()}
+  for (const s of [{},{created_at:new Date(0)},{created_at:fecha,estado:'ENTREGADO'},{created_at:fecha,estado:'CANCELADO'}]) {
+    await marcarMemoriales(client,items,s,cfg)
+    assert.equal(autorizaIG(ok,items,new Set()),false)
+  }
+  await marcarMemoriales(client,items,{created_at:fecha},cfg)
   for(const p of [{},{autorizacion:{aceptada:true}},{autorizacion:{memorial_instagram:'true'}},{autorizacion:{memorial_instagram:false}}]){
     assert.equal(autorizaIG(p,items,new Set()),false)
   }
   assert.equal(autorizaIG(ok,items,new Set(['1'])),false)
   assert.equal(autorizaIG(ok,items.slice(1),new Set()),false)
   assert.equal(autorizaIG(ok,items,new Set()),true)
+  for(const cambio of [{aceptada:false},{politica_version:'1.1'},{modalidad_memorial:'PRIVADO'},
+    {modalidad_memorial:null},{memorial_instagram:false},{memorial_instagram:'true'}]) {
+    assert.equal(autorizaIG({autorizacion:{...ok.autorizacion,...cambio}},items,new Set()),false)
+  }
 })
 
 test('No acepta una revisión anterior ni una pieza sin confirmación de solo mascota',()=>{
@@ -45,6 +55,8 @@ mock.module('../src/db.js',{namedExports:{log:()=>{},pool:{query:async(sql)=>{
     assert.match(sql,/p.estado='APROBADO'/)
     assert.match(sql,/MEMORIAL_INSTAGRAM/)
     assert.match(sql,/REVOCA/)
+    assert.match(sql,/s.created_at >= \$2/)
+    assert.match(sql,/p.aprobado_en >= p.generado_en/)
     if(!permiso||reservada)return {rowCount:0}
     reservada=true
     return {rowCount:1,rows:[{mascota_nombre:'Demo'}]}
@@ -97,4 +109,6 @@ test('Dos clics concurrentes crean un solo Reel simulado',async t=>{
   assert.deepEqual(r.map(x=>x.status).sort(),[200,409])
   assert.equal(llamadas.filter(x=>x.endsWith('/media_publish')).length,1)
   assert.equal(llamadas.filter(x=>x.endsWith('/media')).length,1)
+  assert.ok(consultas.some(s=>s.includes("SET estado='PUBLICADO',ig_permalink=$2")))
+  assert.ok(!consultas.some(s=>s.includes('url_publica=$2') || s.includes('INSERT INTO public.digitales_envios')))
 })

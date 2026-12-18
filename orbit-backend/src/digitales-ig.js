@@ -49,7 +49,7 @@ export async function revocarInstagram({id, personalId}) {
 const vigente = `p.servicio_id=s.id AND p.tipo='MEMORIAL' AND p.plataforma='INSTAGRAM'
   AND s.created_at >= $2::timestamptz AND s.estado NOT IN ('CANCELADO','ENTREGADO')
   AND p.aprobado_en >= p.generado_en AND p.aprobado_por IS NOT NULL
-  AND p.archivo_path IS NOT NULL AND p.url_publica IS NULL AND p.publicado_en IS NULL
+  AND p.archivo_path IS NOT NULL AND p.url_publica IS NULL AND p.ig_permalink IS NULL AND p.publicado_en IS NULL
   AND s.fecha_imagenes_recibidas IS NOT NULL
   AND EXISTS (SELECT 1 FROM public.servicio_recordatorios sr
        JOIN public.config_operativa c ON c.modulo='DIGITALES' AND c.clave='recordatorios_tipo'
@@ -129,7 +129,7 @@ async function esperarContenedor(id,contenedor,actor,desde) {
       if (/^https:\/\/(www\.)?instagram\.com\/(reel|p|tv)\/[\w-]+\/?$/.test(permalink)) link=permalink
     } catch { /* Se conserva el identificador para conciliación manual. */ }
     await pool.query(
-      `UPDATE public.piezas_digitales SET estado='PUBLICADO',url_publica=$2,
+      `UPDATE public.piezas_digitales SET estado='PUBLICADO',ig_permalink=$2,
          publicacion_media_id=$3,publicado_auto=true,publicado_por=$4,publicado_en=now(),
          error=NULL,updated_at=now() WHERE id=$1 AND estado='PUBLICANDO' AND publicacion_media_id=$5`,
       [id,link,pub.id,actor,contenedor])

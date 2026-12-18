@@ -26,7 +26,7 @@ const TEXTOS = {
 }
 
 export default function CasillaDatos({
-  checked, onChange, variante = 'titular', tono = 'claro', error = null, className = '',
+  checked, onChange, variante = 'titular', tono = 'claro', error = null, className = '', textoTitular,
 }) {
   const id = useId()
   const errId = `${id}-err`
@@ -56,7 +56,7 @@ export default function CasillaDatos({
           className="cac-foco mt-0.5 h-5 w-5 flex-shrink-0 rounded"
         />
         <span className="text-[13px] leading-relaxed">
-          {TEXTOS[variante] || TEXTOS.titular}{' '}
+          {textoTitular ?? TEXTOS[variante] ?? TEXTOS.titular}{' '}
           <a
             href={URL_POLITICA}
             target="_blank"
