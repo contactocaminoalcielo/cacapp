@@ -3,6 +3,7 @@ import { Film, CheckCircle2, Lock, RefreshCw, Youtube, Loader2, AlertTriangle } 
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Button } from '@/components/ui/button'
 
+import {portadaCine} from './portadaCine.mjs'
 import {videoRows,labels} from './cineEstados.mjs'
 
 const base='/digitales/cine/'
@@ -31,6 +32,10 @@ function Corte({job,run,busy,account,enabled}){
     }).catch(e=>{if(!closed)setError(e.message)}),0)
     return ()=>{closed=true;clearTimeout(timer);controller.abort();if(url)URL.revokeObjectURL(url)}
   },[job.id,job.cut,job.digest,job.retake,ready])
+  const [poster,setPoster]=useState('')
+  useEffect(()=>{
+    if(src&&job.verifiedPet)return portadaCine(src,setPoster)
+  },[src,job.verifiedPet])
   const mayPublish=job.verifiedPet&&account&&enabled&&job.eligible&&job.privateOnly===false
   const save=publish=>run(job.id+'/aprobar',{cut:job.cut,digest:job.digest,checked,publish,
     channel:account?.id,kids:kids==='si',permission:consent,onlyPet,evidence},
@@ -42,7 +47,7 @@ function Corte({job,run,busy,account,enabled}){
       <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1.5 text-xs text-amber-900"><Lock size={13}/> {job.privateOnly?'Solo revisión privada':'Revisión en Orbit'}</span>
     </div>
     {error&&<p role="alert" className="text-red-700">{error}</p>}
-    {ready ? src?<video className="w-full rounded-xl aspect-video bg-stone-950" controls controlsList="nodownload" playsInline src={src}/>:
+    {ready ? src?<video className="w-full rounded-xl aspect-video bg-stone-950" controls controlsList="nodownload" playsInline src={src} poster={poster||undefined}/>:
       !error&&<p className="text-sm text-gray-500">Cargando la película privada…</p>:
       <div className="p-5 bg-stone-50 rounded-xl text-sm">
         {job.error?<p className="text-red-700">{job.error}</p>:<>
@@ -188,7 +193,7 @@ export default function CineOrbit({services,reload,openOrder,loading}){
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>{c.name}</strong>
           {c.digest?<Button size="sm" variant="secondary" onClick={()=>verPrivada(versionPrivada===c.cut?'':c.cut)}>{versionPrivada===c.cut?'Cerrar':'Ver corrección'}</Button>:
             <span>{c.error||(c.state==='generando'?'Generando · '+c.progress+' %':'En cola')}</span>}</div>
-          {c.digest&&versionPrivada===c.cut&&<Corte job={c} busy={false}/>}
+          {c.digest&&versionPrivada===c.cut&&<Corte key={c.digest} job={c} busy={false}/>}
         </div>)}
       </section>}
       <details className="bg-white border border-gray-200 p-4 rounded-xl text-sm">
@@ -201,7 +206,7 @@ export default function CineOrbit({services,reload,openOrder,loading}){
       </details>
       {job?<div className="space-y-3">
         <Button variant="secondary" onClick={()=>select('')} disabled={busy}>← Volver al gestor</Button>
-        <Corte key={job.id+job.cut} job={job} account={data.account} enabled={data.enabled&&board?.automatic} run={run} busy={busy}/>
+        <Corte key={job.id+job.cut+(job.digest||'')} job={job} account={data.account} enabled={data.enabled&&board?.automatic} run={run} busy={busy}/>
       </div>:<>
         <div className="flex flex-wrap gap-2 items-center">
           <input type="search" value={search} placeholder="Buscar mascota, cliente o pedido" aria-label="Buscar vídeo"
