@@ -24,7 +24,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 MODELO = os.environ.get('RECORTE_MODELO', 'isnet-general-use')
 PUERTO = int(os.environ.get('PORT', '8789'))
@@ -33,6 +33,13 @@ MAX_BYTES = 10 * 1024 * 1024   # el formulario manda la foto ya reducida (~0,5 M
 LADO_ENTRADA = 1600            # más grande no mejora el borde y sí tarda más
 LADO_SALIDA = 1000             # la carita impresa mide ~3 cm: sobra
 PROPORCION_CARITA = 1.6        # alto del recorte = 1,6 × el ancho de la cabeza (ver `carita`)
+# Bordes suaves (David, 18-dic-2026, al ver la primera cédula automática: «no
+# está dándole bordes suaves a la imagen de la mascota y la huella se nota mucho
+# los recortes»). En fracción del lado mayor del recorte:
+BORDE_CARITA = 0.014           # ~0,4 mm en la cédula impresa: borde blando, sin comerse el pelo
+BORDE_COMPLETO = 0.028         # la huella o patica va sobre un círculo blanco: más fundida
+FUNDIDO_MARCO = 0.22           # donde la FOTO cortó a la mascota (brazo, cuello): se desvanece
+TOCA_MARCO = 0.12              # cuánto de un lado de la foto debe ocupar para contar como cortada
 
 _sesion = None
 _candado = threading.Lock()
@@ -51,6 +58,46 @@ def sesion():
                 _sesion = new_session(MODELO, providers=['CPUExecutionProvider'])
                 print('[recorte] listo', flush=True)
     return _sesion
+
+
+def _escalon(t):
+    """0→1 sin esquinas (smoothstep)."""
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def borde_suave(alfa: np.ndarray, radio: float) -> np.ndarray:
+    """Difumina la silueta HACIA ADENTRO (alfa 0-255, float32).
+
+    El modelo entrega un borde duro, de tijera. Aquí se funde en `radio` píxeles
+    sin crecer hacia afuera: crecer traería de vuelta un halo del fondo viejo.
+    """
+    if radio < 0.6:
+        return alfa
+    img = Image.fromarray(alfa.astype(np.uint8))
+    difuso = np.asarray(img.filter(ImageFilter.GaussianBlur(radio))).astype(np.float32) / 255.0
+    return np.minimum(alfa, _escalon((difuso - 0.5) * 2.0) * 255.0)
+
+
+def fundir_marco(alfa: np.ndarray, lados: dict) -> np.ndarray:
+    """Desvanece hacia los lados donde la FOTO misma cortó a la mascota.
+
+    Una patica sostenida en la mano llega hasta el borde de la foto: sin esto el
+    brazo termina en una línea recta, que es lo que más se nota en el impreso.
+    """
+    h, w = alfa.shape
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    f = np.ones((h, w), np.float32)
+    dy, dx = max(1.0, h * FUNDIDO_MARCO), max(1.0, w * FUNDIDO_MARCO)
+    if lados.get('arriba'):
+        f *= _escalon(yy / dy)
+    if lados.get('abajo'):
+        f *= _escalon((h - 1 - yy) / dy)
+    if lados.get('izquierda'):
+        f *= _escalon(xx / dx)
+    if lados.get('derecha'):
+        f *= _escalon((w - 1 - xx) / dx)
+    return alfa * f
 
 
 def carita(img: Image.Image, completo: bool = False):
@@ -88,18 +135,32 @@ def carita(img: Image.Image, completo: bool = False):
     banda = m[y0:y0 + corte]
     cols = np.flatnonzero(banda.any(axis=0))
     x0, x1 = int(cols[0]), int(cols[-1]) + 1
+    # Por dónde la foto cortó a la mascota (la silueta llega al marco de la foto
+    # en un tramo largo, no en un pelo suelto). Abajo no cuenta si ya se cortó el
+    # cuerpo: de ese lado se encarga la curva.
+    H, W = m.shape
+    lados = {
+        'arriba': y0 == 0 and m[:3].any(axis=0).mean() > TOCA_MARCO,
+        'abajo': (not cortar) and y1 == H and m[-3:].any(axis=0).mean() > TOCA_MARCO,
+        'izquierda': x0 == 0 and m[y0:y0 + corte, :3].any(axis=1).mean() > TOCA_MARCO,
+        'derecha': x1 == W and m[y0:y0 + corte, -3:].any(axis=1).mean() > TOCA_MARCO,
+    }
     rec = img.crop((x0, y0, x1, y0 + corte))
+    w, h = rec.size
+    alfa = np.asarray(rec.getchannel('A')).astype(np.float32)
+    alfa = borde_suave(alfa, max(w, h) * (BORDE_COMPLETO if completo else BORDE_CARITA))
     if cortar:
         # Corte curvo por debajo, como el del diseño: una elipse que redondea
         # las esquinas de abajo en vez de dejar una línea recta en el cuello.
-        w, h = rec.size
+        # Se desvanece en un tramo ancho (0,24): con 0,06 quedaba a tijera.
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         cx, cy = w / 2, h * 0.42
         d = ((xx - cx) / (w * 0.60)) ** 2 + ((yy - cy) / (h * 0.58)) ** 2
-        suave = np.clip((1.0 - d) / 0.06, 0.0, 1.0)
+        suave = _escalon((1.0 - d) / 0.24)
         suave[yy <= cy] = 1.0
-        alfa = (np.asarray(rec.getchannel('A')).astype(np.float32) * suave).astype(np.uint8)
-        rec.putalpha(Image.fromarray(alfa))
+        alfa = alfa * suave
+    alfa = fundir_marco(alfa, lados)
+    rec.putalpha(Image.fromarray(np.clip(alfa, 0, 255).astype(np.uint8)))
     rec.thumbnail((LADO_SALIDA, LADO_SALIDA), Image.LANCZOS)
     return rec, ('carita' if cortar else 'completo')
 

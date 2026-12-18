@@ -244,6 +244,13 @@ sale la cédula grande parte frontal».
     resolución original. Medido en local el 30-nov.
 - **`orbit-recorte`**: `/recortar?modo=completo` (no corta el cuerpo) y **se calienta al arrancar**
   (antes el primer recorte tras un reinicio tardaba ~70 s y se vencía).
+- **Bordes suaves (18-dic-2026)**, tras la primera cédula automática (CR-8): David vio la
+  carita con borde de tijera y la huella con «los recortes» a la vista. Ahora `orbit-recorte`
+  funde la silueta hacia adentro (`borde_suave`: 1,4 % en la carita, 2,8 % en modo completo),
+  la curva del cuello se desvanece en un tramo ancho y, donde la FOTO cortó a la mascota
+  (el brazo de una patica sostenida en la mano), el recorte se desvanece en vez de terminar
+  en línea recta (`fundir_marco`). 🪤 Los recortes ya guardados NO cambian solos: en
+  Ajustar → «Recortar de nuevo» (la huella: «Quitar el fondo de nuevo»).
 - **El PDF siempre trajo todas las hojas** (una por cara, en páginas seguidas); no se notaba.
   Ahora el botón dice «Descargar PDF (4 hojas)» y Ajustar lista el orden.
 - Probado: reglas (24), integración (51), arnés en el navegador (lista de veterinarias, fotos
