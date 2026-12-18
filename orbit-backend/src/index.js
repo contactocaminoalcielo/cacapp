@@ -58,10 +58,10 @@ import { validarTokenPortal, crearSolicitudAliado, registrarAfiliacion, aprobarA
 import { contextoPeticion } from './autorizaciones.js'
 import {
   listarCandidatos, listarServicios, generarMemorial, aprobarMemorial,
-  publicarManual, registrarEnlace, registrarEnvio, enviarAutomatico, previsualizarEnvio,
-  descartarPieza, servirArchivo, recuperarRendersHuerfanos, jobEnviosDigitales,
+  publicarManual, registrarEnlace, registrarEnvio, enviarAutomatico, previsualizarEnvio, confirmarWhatsApp,
+  descartarPieza, servirArchivo, servirCorto, recuperarRendersHuerfanos, jobEnviosDigitales,
 } from './digitales.js'
-import { publicarInstagram, revocarInstagram } from './digitales-ig.js'
+import { publicarInstagram, revocarInstagram, publicarRevisados } from './digitales-ig.js'
 import { analizarCuadre } from './cuadres-ia.js'
 import { verificarWebhook, recibirWebhook, listarEventos } from './whatsapp-cloud-webhook.js'
 import {
@@ -2373,7 +2373,7 @@ app.post(['/digitales/:servicioId/envio','/digitales/:servicioId/validar-entrega
 // enlaces ya resueltos. No envía ni registra nada.
 app.get('/digitales/:servicioId/preview-envio', requireAuth, rolDigitales, async (req, res) => {
   try {
-    const r = await previsualizarEnvio({ servicioId: req.params.servicioId, telefono: req.query.telefono })
+    const r = await previsualizarEnvio({ servicioId: req.params.servicioId, telefono: req.query.telefono, personalId:req.personal.id })
     res.status(r.status).json(r.body)
   } catch (e) {
     log('[digitales/preview-envio] ERROR', e.message)
@@ -2385,7 +2385,8 @@ app.get('/digitales/:servicioId/preview-envio', requireAuth, rolDigitales, async
 // durante la transición para no romper un frontend que aún esté en caché.
 app.post(['/digitales/:servicioId/enviar-whatsapp', '/digitales/:servicioId/enviar-zolutium'], requireAuth, rolDigitales, async (req, res) => {
   try {
-    const r = await enviarAutomatico({ servicioId: req.params.servicioId, personalId: req.personal.id, telefono: req.body.telefono })
+    const r = await confirmarWhatsApp({ servicioId: req.params.servicioId, personalId: req.personal.id,
+      telefono: req.body.telefono, vista:req.body.vista, firma:req.body.firma })
     res.status(r.status).json(r.body)
   } catch (e) {
     log('[digitales/enviar-whatsapp] ERROR', e.message)
@@ -2446,6 +2447,9 @@ app.post('/digitales/:id/descartar', requireAuth, rolDigitales, async (req, res)
 
 // Archivo del memorial — enlace firmado (sin JWT) para <video>, descarga y Meta.
 // Se mantiene el alias /memoriales/:id/archivo por enlaces firmados aún vigentes.
+app.get('/m/:codigo',async(req,res)=>{
+  try{await servirCorto(req,res)}catch{if(!res.headersSent)res.status(503).end()}
+})
 app.get(['/digitales/:id/archivo', '/memoriales/:id/archivo'], async (req, res) => {
   try {
     await servirArchivo(req, res)
@@ -2489,4 +2493,5 @@ app.listen(PORT, () => {
   // La cola de renders del memorial vive en memoria: lo que estuviera
   // "Generando…" cuando murió el proceso anterior no lo va a terminar nadie.
   recuperarRendersHuerfanos()
+  setInterval(publicarRevisados,30000).unref()
 })

@@ -94,6 +94,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const [entrega,     setEntrega]    = useState({ direccion: '', barrio: '', localidad: '', recibe: '', telefono: '', telefono_adicional: '', horarios: '' })
   const [autorizo,    setAutorizo]   = useState(false)
   const [privado, setPrivado] = useState(false)
+  const [sinYoutube,setSinYoutube] = useState(false)
   const [anticipados, setAnticipados]= useState(null)
   const [interes,     setInteres]    = useState({ quiere: false, recordatorio_id: '', texto: '' })
   const [catalogo,    setCatalogo]   = useState([])
@@ -175,7 +176,10 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const todoListo    = items.every(it => declinados.has(it.id) || itemListo(it, fotos, textos))
   const ofreceIG = items.some(it => it.memorial_ig === true && !declinados.has(it.id))
   // La aceptación anterior no ampara un texto distinto.
-  useEffect(() => { setAutorizo(false) }, [ofreceIG])
+  const tiposYT = ['VIDEO','SHORT'].filter(t => items.some(it=>it.youtube_tipo===t && !declinados.has(it.id)))
+  const mediosYT = tiposYT.map(t=>t==='VIDEO'?'la película':'el Short').join(' y ')
+  const aceptaYT = !!mediosYT && !sinYoutube
+  useEffect(() => { setAutorizo(false) }, [ofreceIG,mediosYT])
   // Una oferta está resuelta si dijo que no, o si dijo que sí y ya subió lo suyo.
   function ofertaResuelta(of) {
     const r = ofertaResp[of.id]
@@ -265,6 +269,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
         recordatorios: { ...x.recordatorio, nombre: x.recordatorio?.nombre_cliente || x.recordatorio?.nombre } }))
       setItems(it)
       setPrivado(false)
+      setSinYoutube(false)
       setAutorizo(false)
       setIncluye(Array.isArray(r.incluye) ? r.incluye : [])
       setVioPortada(false)
@@ -383,6 +388,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
           aceptada: autorizo, politica_version: POLITICA_VERSION,
           memorial_instagram: autorizo && ofreceIG && !privado,
           modalidad_memorial: ofreceIG ? (privado ? 'PRIVADO' : 'INSTAGRAM') : null,
+          youtube_oculto: aceptaYT, piezas_youtube: aceptaYT ? tiposYT : [],
         },
         ofertas: ofertasPayload.length ? ofertasPayload : undefined,
         // Solo ids y cantidades: el precio de la segunda planta lo pone el backend.
@@ -569,10 +575,19 @@ export default function FotosCliente({ codigo: codigoProp }) {
                       </button>
                     </div>
                   )}
+                  {mediosYT && <div className="mb-3 text-sm leading-5 text-[#2A2620]">
+                    <p aria-live="polite" className="font-semibold">{sinYoutube?'Entrega privada sin YouTube':'YouTube oculto · opcional'}</p>
+                    <p>Podemos subir {mediosYT} al canal de Camino al Cielo. Cualquiera con el enlace podrá ver y compartir el video. Puedes retirar el permiso o pedir entrega privada.</p>
+                    <button type="button" className="cac-foco min-h-11 font-semibold text-[#2F5D45] underline underline-offset-4"
+                      onClick={()=>{setAutorizo(false);setSinYoutube(v=>!v)}}>
+                      {sinYoutube?'Permitir YouTube oculto':'Prefiero que no se suba a YouTube'}
+                    </button>
+                  </div>}
                   <CasillaDatos tono="portal" checked={autorizo} onChange={setAutorizo}
-                    textoTitular={!ofreceIG ? undefined : privado
-                      ? 'Autorizo a Camino al Cielo a tratar mis datos para prestar el servicio y entregar el memorial de forma privada, conforme a la'
-                      : 'Autorizo a Camino al Cielo a tratar mis datos para prestar el servicio y a publicar el memorial de mi mascota, sin personas ni datos de mi familia, en Instagram (@memorialcaminoalcielo), conforme a la'} />
+                    textoTitular={!ofreceIG && !mediosYT ? undefined :
+                      'Autorizo a Camino al Cielo a tratar mis datos para prestar el servicio' +
+                      (ofreceIG && !privado ? ', a publicar el memorial de mi mascota sin personas ni datos familiares en Instagram público (@memorialcaminoalcielo)' : '') +
+                      (aceptaYT ? ', a subir '+mediosYT+' a YouTube en modo oculto' : '') + ', conforme a la'} />
                 </motion.div>
               )}
             </div>

@@ -166,7 +166,7 @@ export default function CineOrbit({services,reload,openOrder,loading}){
     {!data&&!error&&<p>Consultando videos…</p>}
     {data&&<>
       <div className="flex gap-2 flex-wrap text-sm">
-        <span className="rounded-full px-3 py-1 bg-white">{board?.automatic?'Envío automático con autorización':board?'Envío automático en pausa':'Envío sin verificar'}</span>
+        <span className="rounded-full px-3 py-1 bg-white">{board?.automatic?'Envío automático con autorización':board?'Confirma el WhatsApp en Digitales':'Envío sin verificar'}</span>
         <span className="rounded-full px-3 py-1 bg-white">{data.worker?'Motor conectado':'Esperando motor'}</span>
         {data.last&&<span className="px-3 py-1 text-gray-500">Última lectura {new Date(data.last).toLocaleTimeString('es-CO')}</span>}
       </div>

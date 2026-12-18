@@ -13,7 +13,7 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { pool, log } from './db.js'
 import { estadoIG, permisoSQL } from './ig-permisos.js'
-import { accesoFamilia, corteFamilia, enlaceFamilia, validarEnlace } from './entrega-memorial.js'
+import { accesoFamilia, corteFamilia, enlaceFamilia, validarEnlace, codigoFamilia, leerCodigo, verificaCodigo } from './entrega-memorial.js'
 import {
   enviarPlantillaGenerica, consultarEstadoMensajeOperativo, transporteWhatsAppOperativo,
 } from './whatsapp.js'
@@ -314,7 +314,7 @@ export async function listarServicios() {
       const [pz, ev] = await Promise.all([
         client.query(
           `SELECT id, servicio_id, tipo, estado, plataforma, mascota_nombre, fecha_texto,
-                  formato, archivo_path, error, url_publica, ig_permalink, aprobado_por, publicado_auto, ajuste_foto,
+                  formato, archivo_path, error, url_publica, ig_permalink, aprobado_por, control_auto, publicado_auto, ajuste_foto,
                   generado_en, aprobado_en, publicado_en, updated_at
            FROM public.piezas_digitales
            WHERE servicio_id = ANY($1::uuid[])`,
@@ -336,6 +336,9 @@ export async function listarServicios() {
     }
 
     const porServicio = Object.fromEntries(servicios.map(s => [s.servicio_id, s]))
+    const controles = await client.query(
+      'SELECT servicio_id,tipo,estado,detalle,actualizado FROM public.calidad_digital WHERE servicio_id=ANY($1::uuid[])',[ids])
+    for (const c of controles.rows) (porServicio[c.servicio_id].controles ??= []).push(c)
     servicios.forEach(s => {
       s.esperadas = TIPOS.filter(t => (s.rec_ids || []).includes(String(mapa[t] || '')))
       // Declinados por el cliente: se informan aparte de `esperadas` para que no
@@ -351,11 +354,14 @@ export async function listarServicios() {
     piezas.forEach(p => {
       p.archivo_url = p.archivo_path ? urlArchivo(p.id) : null
       const s = porServicio[p.servicio_id]
-      if (s && p.estado !== 'PUBLICANDO' && !p.url_publica && corteFamilia(p) && s.esperadas.includes('MEMORIAL')) {
+      const enCola = s?.ig_autorizado && p.control_auto?.publicar && !p.error && p.estado==='APROBADO'
+      if (s && !enCola && p.estado !== 'PUBLICANDO' && !p.url_publica && corteFamilia(p) && s.esperadas.includes('MEMORIAL')) {
         p.url_entrega = s.ig_autorizado && p.ig_permalink ? p.ig_permalink :
           fs.existsSync(path.join(DATA_DIR,p.archivo_path)) ? enlaceFamilia(SIGN_SECRET,PUBLIC_API_BASE,p) : null
       }
       delete p.aprobado_por
+      p.aprobado_agente=p.control_auto?.aprobado===true
+      delete p.control_auto
       delete p.archivo_path
       // Un intento fallido de un digital que el cliente declinó después no es un
       // error pendiente: manda lo que dijo el cliente (yuca: ERROR del 12-jul y
@@ -450,7 +456,7 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
          ajuste_foto = COALESCE($6::jsonb, public.piezas_digitales.ajuste_foto),
          intentos = public.piezas_digitales.intentos + 1,
          generado_por = EXCLUDED.generado_por,
-         aprobado_por = NULL, aprobado_en = NULL, publicacion_media_id = NULL,
+         aprobado_por = NULL, aprobado_en = NULL, publicacion_media_id = NULL, control_auto=NULL,
          error = NULL,
          updated_at = now()
        WHERE NOT $7::boolean AND piezas_digitales.estado NOT IN ('GENERANDO','PUBLICANDO','PUBLICADO')
@@ -460,6 +466,7 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
     )
     if(!up.length) return await rechazar('El memorial ya existe o está en proceso.')
     piezaId = up[0].id
+    await client.query("DELETE FROM public.calidad_digital WHERE servicio_id=$1 AND tipo='MEMORIAL'",[servicioId])
     const ajusteEfectivo = up[0].ajuste_foto || {}
     payload = { name: svc.mascota, date: svc.ingreso, ...foto, frase, compositionId, ...normalizarAjuste(ajusteEfectivo) }
     await client.query('COMMIT')
@@ -589,15 +596,16 @@ async function runRender(piezaId, payload) {
 
   await new Promise((resolve) => {
     let cerrado = false
-    const terminar = async (ok, error) => {
+    const terminar = async (ok, error, control) => {
       if (cerrado) return          // 'error' y 'close' pueden llegar los dos
       cerrado = true
       clearTimeout(guardia)
       try {
         if (ok) {
           await pool.query(
-            `UPDATE public.piezas_digitales SET estado='GENERADO', archivo_path=$2, generado_en=now(), error=NULL, updated_at=now() WHERE id=$1`,
-            [piezaId, `${piezaId}.mp4`]
+            `UPDATE public.piezas_digitales SET estado='GENERADO', archivo_path=$2, generado_en=now(),
+             control_auto=$3::jsonb,error=NULL,updated_at=now() WHERE id=$1 AND estado='GENERANDO'`,
+            [piezaId, `${piezaId}.mp4`, control ? JSON.stringify({fuente:control.fuente,digest:control.digest,item:payload.itemId}) : null]
           )
           log('[digitales] memorial generado', piezaId)
         } else {
@@ -622,13 +630,13 @@ async function runRender(piezaId, payload) {
     child.on('error', (e) => terminar(false, `No se pudo lanzar el render: ${e.message}`))
 
     child.on('close', (code) => {
-      let ok = false, error = null
+      let ok = false, error = null, control = null
       try {
         const last = out.trim().split('\n').pop() || '{}'
         const j = JSON.parse(last)
-        ok = j.ok === true; error = j.error || null
+        ok = j.ok === true; error = j.error || null; control=j.control
       } catch { error = (err || `exit ${code}`).slice(0, 500) }
-      terminar(ok && fs.existsSync(outPath), error)
+      terminar(ok && fs.existsSync(outPath), error, control)
     })
   })
 }
@@ -721,7 +729,7 @@ export async function publicarManual({ id, personalId, url }) {
          publicado_por=$3, publicado_en=coalesce(publicado_en,now()), updated_at=now()
        FROM public.servicios s JOIN public.mascotas m ON m.id_mascota=s.mascota_id
        WHERE p.id=$1 AND p.servicio_id=s.id AND p.tipo='MEMORIAL' AND p.url_publica IS NULL
-         AND p.publicacion_media_id IS NOT NULL AND p.aprobado_por IS NOT NULL AND p.aprobado_en>=p.generado_en
+         AND p.publicacion_media_id IS NOT NULL AND (p.aprobado_por IS NOT NULL OR p.control_auto->>'aprobado'='true') AND p.aprobado_en>=p.generado_en
          AND (p.estado='PUBLICADO' OR (p.estado='PUBLICANDO' AND p.updated_at<now()-interval '30 minutes'))
          AND s.created_at>=$4::timestamptz AND s.estado NOT IN ('CANCELADO','ENTREGADO')
          AND ${permisoSQL}`,[id,final,actor,cfg.ig_desde])
@@ -886,7 +894,7 @@ async function marcarDigitalesEntregados(client, servicioId, tiposEnviados, recI
  * Devuelve `{ error, status }` cuando el servicio no se puede enviar, o el
  * paquete listo para `enviarPlantillaGenerica`.
  */
-export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnvioPrevio = false, sinFoto = null }) {
+export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnvioPrevio = false, sinFoto = null, vista = null }) {
   if (!uuidOrNull(servicioId)) return { status: 422, error: 'Servicio inválido' }
 
   // 1) Lecturas y validaciones (sin transacción: el envío es una llamada de red)
@@ -896,7 +904,7 @@ export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnv
   const mapa = (cfg.recordatorios_tipo && typeof cfg.recordatorios_tipo === 'object') ? cfg.recordatorios_tipo : {}
 
   const { rows: svcRows } = await pool.query(
-    `SELECT s.id, s.estado,
+    `SELECT s.id, s.estado, ${permisoSQL} AS permiso_ig,
             m.nombre AS mascota,
             TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) AS propietario,
             COALESCE(NULLIF(TRIM(c.whatsapp), ''), NULLIF(TRIM(c.telefono), ''), NULLIF(TRIM(c.telefono2), '')) AS telefono
@@ -939,7 +947,8 @@ export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnv
       [servicioId, recIds.length ? recIds : ['00000000-0000-0000-0000-000000000000']]
     ),
     pool.query(
-      `SELECT tipo, estado, url_publica FROM public.piezas_digitales
+      `SELECT id,servicio_id,tipo,estado,url_publica,ig_permalink,aprobado_por,control_auto,
+              archivo_path,generado_en,aprobado_en,error FROM public.piezas_digitales
        WHERE servicio_id = $1 AND estado <> 'DESCARTADO'`,
       [servicioId]
     ),
@@ -961,6 +970,15 @@ export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnv
   const urls = Object.fromEntries(
     piezas.filter(p => p.estado === 'PUBLICADO' && p.url_publica)
       .map(p => [p.tipo, limpiarUrlInstagram(p.url_publica)]))
+  // Estos enlaces solo se resuelven en la vista y la confirmación humanas.
+  if (vista && !urls.MEMORIAL && esperadasRec.includes(String(mapa.MEMORIAL))) {
+    const p=piezas.find(x=>x.tipo==='MEMORIAL')
+    if (corteFamilia(p) && p.estado!=='PUBLICANDO' &&
+        !(svc.permiso_ig && p.control_auto?.publicar && p.estado==='APROBADO' && !p.error)) {
+      if (svc.permiso_ig && p.ig_permalink) urls.MEMORIAL=p.ig_permalink
+      else if (fs.existsSync(path.join(DATA_DIR,p.archivo_path))) urls.MEMORIAL=PUBLIC_API_BASE+'/m/'+codigoFamilia(SIGN_SECRET,p,vista)
+    }
+  }
 
   // Cierre sin fotos (migr. 227): la familia nunca mandó la foto y el memorial
   // no se va a hacer. Va con `sinFoto` en lugar del enlace y NO se marca
@@ -1011,6 +1029,7 @@ export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnv
 
   return {
     ok: true, cfg, envioAuto, svc, destino,
+    corteMemorial: piezas.find(p=>p.tipo==='MEMORIAL')?.aprobado_en,
     // `tipos` = lo que se entrega de verdad (lo que se marca ENTREGADO).
     plantilla, bodyParams, mensaje, enlaces, tipos: tiposEnvio, declinadas, tiposPlan, sinFotoTipos,
   }
@@ -1022,10 +1041,31 @@ export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnv
  * pasa a NA con la nota — en la misma transacción que la evidencia del envío,
  * para que el cierre sin ruta del Ecogrupal (trigger sobre los ítems) lo vea.
  */
-export async function enviarAutomatico({ servicioId, personalId, videoEsperado, telefono, sinFoto = null, notaSinFoto = null }) {
+function firmarVista(prep,vista,actor) {
+  return crypto.createHmac('sha256',SIGN_SECRET).update(JSON.stringify(['whatsapp-v1',vista,actor,prep.svc.id,
+    prep.destino,prep.plantilla.nombre,prep.mensaje,prep.bodyParams])).digest('hex')
+}
+
+export async function confirmarWhatsApp({servicioId,personalId,telefono,vista,firma}){
+  if(!uuidOrNull(personalId)||!uuidOrNull(servicioId)||!Number.isSafeInteger(vista)||vista>Date.now()||
+      Date.now()-vista>600000||typeof firma!=='string'||!/^[a-f0-9]{64}$/.test(firma))
+    return {status:409,body:{error:'Actualiza y confirma la vista previa de WhatsApp.'}}
+  const db=await pool.connect()
+  const clave='whatsapp-digitales:'+servicioId
+  try{
+    if(!(await db.query('SELECT pg_try_advisory_lock(hashtext($1)) ok',[clave])).rows[0].ok)
+      return {status:409,body:{error:'Ya hay una entrega en curso.'}}
+    return await enviarAutomatico({servicioId,personalId,telefono,vista,firma})
+  }finally{try{await db.query('SELECT pg_advisory_unlock(hashtext($1))',[clave])}finally{db.release()}}
+}
+export async function enviarAutomatico({ servicioId, personalId, videoEsperado, telefono, sinFoto = null, notaSinFoto = null, vista=null, firma }) {
   const actor = uuidOrNull(personalId)
-  const prep = await prepararEnvioAutomatico({ servicioId, telefono, sinFoto })
+  const prep = await prepararEnvioAutomatico({ servicioId, telefono, sinFoto, vista })
   if (!prep.ok) return { status: prep.status, body: { error: prep.error } }
+  if(vista && (!actor || firma!==firmarVista(prep,vista,actor)))
+    return {status:409,body:{error:'Los enlaces o el mensaje cambiaron. Vuelve a revisar antes de enviar.'}}
+  if(vista && prep.mensaje.length>LIMITE_META)
+    return {status:422,body:{error:'La plantilla supera el límite. Usa la entrega manual.'}}
   if(videoEsperado && !prep.enlaces.some(x=>x.tipo==='VIDEO' && x.url===videoEsperado))
     return {status:409,body:{error:'El video cambió antes del envío.'}}
   const { envioAuto, svc, destino, plantilla, bodyParams, mensaje, enlaces, tipos, sinFotoTipos, cfg } = prep
@@ -1117,8 +1157,9 @@ const LIMITE_META = 1024
  * espejo del cuerpo (`texto`) no está cargado en config_operativa — y entonces
  * eso mismo es lo que queda como evidencia del envío.
  */
-export async function previsualizarEnvio({ servicioId, telefono }) {
-  const prep = await prepararEnvioAutomatico({ servicioId, telefono, ignorarEnvioPrevio: true })
+export async function previsualizarEnvio({ servicioId, telefono, personalId }) {
+  const vista=Date.now()
+  const prep = await prepararEnvioAutomatico({ servicioId, telefono, ignorarEnvioPrevio: true, vista })
   if (!prep.ok) return { status: 200, body: { ok: false, motivo: prep.error } }
 
   const { plantilla, bodyParams, mensaje, destino, tipos, declinadas, tiposPlan } = prep
@@ -1138,6 +1179,8 @@ export async function previsualizarEnvio({ servicioId, telefono }) {
       },
       telefono: destino,
       texto: mensaje,
+      vista, firma: firmarVista(prep,vista,uuidOrNull(personalId)),
+      corte_memorial: prep.corteMemorial,
       caracteres: mensaje.length,
       limite: LIMITE_META,
       parametros: orden.map((t, i) => ({
@@ -1273,7 +1316,7 @@ export async function registrarEnvio({ servicioId, personalId, telefono, mensaje
       AND coalesce(estado,'ENVIADO')='ENVIADO'`,[servicioId])
     if (enviados.rowCount) return await conflicto('La entrega ya se registró.')
     const {rows:piezas} = await client.query(
-      `SELECT id,servicio_id,tipo,estado,url_publica,ig_permalink,archivo_path,aprobado_por,aprobado_en,generado_en
+      `SELECT id,servicio_id,tipo,estado,url_publica,ig_permalink,archivo_path,aprobado_por,control_auto,aprobado_en,generado_en
        FROM public.piezas_digitales WHERE servicio_id=$1 AND estado<>'DESCARTADO' ORDER BY tipo FOR UPDATE`,[servicioId])
     const {rows:plan} = await client.query(
       `SELECT r.tipo, bool_or(sr.estado<>'NA') AS activa FROM public.config_operativa c
@@ -1322,6 +1365,19 @@ export async function registrarEnvio({ servicioId, personalId, telefono, mensaje
 }
 
 // ── Servir el archivo (enlace firmado; sin JWT para que funcione en <video>) ──
+export async function servirCorto(req,res){
+  const codigo=req.params.codigo
+  const meta=leerCodigo(codigo)
+  res.setHeader('Cache-Control','private, no-store')
+  if(!meta)return res.status(403).end('Enlace vencido o no disponible.')
+  const {rows}=await pool.query(`SELECT id,servicio_id,tipo,estado,archivo_path,aprobado_por,aprobado_en,generado_en,control_auto
+     FROM public.piezas_digitales WHERE tipo='MEMORIAL' AND right(id::text,4)=$1 AND aprobado_en IS NOT NULL`,[meta.sufijo])
+  const p=rows.find(p=>verificaCodigo(SIGN_SECRET,p,codigo))
+  if(!p)return res.status(403).end('Enlace vencido o no disponible.')
+  const familia=enlaceFamilia(SIGN_SECRET,PUBLIC_API_BASE,p,meta.emitido).split('?familia=')[1]
+  return servirArchivo({params:{id:p.id},query:{familia,dl:req.query.dl},headers:req.headers},res)
+}
+
 export async function servirArchivo(req, res) {
   const { id } = req.params
   const ig = req.query.ig
@@ -1343,7 +1399,7 @@ export async function servirArchivo(req, res) {
     if (!permiso.rowCount) return res.status(403).end()
   }
   const { rows } = await pool.query(familiar ?
-    `SELECT p.id,p.tipo,p.estado,p.servicio_id,p.archivo_path,p.aprobado_por,p.aprobado_en,p.generado_en
+    `SELECT p.id,p.tipo,p.estado,p.servicio_id,p.archivo_path,p.aprobado_por,p.control_auto,p.aprobado_en,p.generado_en
      FROM public.piezas_digitales p JOIN public.servicios s ON s.id=p.servicio_id
      WHERE p.id=$1 AND s.estado<>'CANCELADO' AND EXISTS (
        SELECT 1 FROM public.servicio_recordatorios sr JOIN public.config_operativa c

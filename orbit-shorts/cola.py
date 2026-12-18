@@ -30,7 +30,8 @@ def render(d):
     with f.open('rb') as stream: digest=hashlib.file_digest(stream,'sha256').hexdigest()
     lines=json.loads((d/'textos.json').read_text())
     f.replace(d/'video.mp4')
-    write(d,'revisar',digest=digest,seconds=24,renderSeconds=round(time.monotonic()-started),copy=lines)
+    hashes=json.loads((d/'entrada.json').read_text())['hashes']
+    write(d,'revisar',digest=digest,seconds=24,renderSeconds=round(time.monotonic()-started),copy=lines,hashes=hashes)
 def tick():
     (ROOT/'activo').touch()
     for d in sorted((p for p in ROOT.iterdir() if re.fullmatch('[a-f0-9]{64}',p.name) and p.is_dir()),key=lambda p:p.stat().st_mtime):

@@ -1,5 +1,6 @@
 // Herbario nocturno. Los fondos son comunes y no contienen datos del pedido.
 import fs from 'node:fs/promises'
+import {createHash} from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -105,6 +106,7 @@ export async function render(payload, prueba=null) {
     const [v,a]=JSON.parse(stdout).streams
     if(v?.width!==1080||v.height!==H||v.nb_frames!=='360'||a?.codec_name!=='aac'||Math.abs(+a.duration-12)>.06)throw Error('El memorial no pasó el control de formato o duración.')
     await fs.rename(tmp,dest)
+    return {fuente:createHash('sha256').update(data).digest('hex'),digest:createHash('sha256').update(await fs.readFile(dest)).digest('hex')}
   } finally {
     await fs.rm(dir,{recursive:true,force:true})
     await fs.rm(tmp,{force:true})

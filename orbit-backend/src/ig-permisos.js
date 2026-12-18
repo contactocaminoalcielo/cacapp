@@ -24,20 +24,35 @@ export async function marcarMemoriales(client, items, servicio, cfg = estadoIG()
   if (!items.length) return
   const nuevo = cfg.ig_configurado && servicio?.created_at &&
     new Date(servicio.created_at).getTime() >= Date.parse(cfg.ig_desde)
-  if (!nuevo || ['CANCELADO','ENTREGADO'].includes(servicio.estado)) {
-    for (const item of items) item.memorial_ig = false
+  if (!servicio?.created_at || ['CANCELADO','ENTREGADO'].includes(servicio.estado)) {
+    for (const item of items) { item.memorial_ig = false; item.youtube_tipo = null }
     return
   }
   const { rows } = await client.query(
-    "SELECT valor->>'MEMORIAL' AS id FROM public.config_operativa WHERE modulo='DIGITALES' AND clave='recordatorios_tipo'"
+    `SELECT valor->>'MEMORIAL' AS id, valor->>'SHORT' AS corto, valor->>'VIDEO' AS pelicula,
+       (SELECT valor #>> '{}' FROM public.config_operativa WHERE modulo='DIGITALES' AND clave='calidad_desde') AS desde
+     FROM public.config_operativa WHERE modulo='DIGITALES' AND clave='recordatorios_tipo'`
   )
-  const id = rows[0]?.id
-  for (const item of items) item.memorial_ig = !!id && item.recordatorio?.id === id && item.estado !== 'ENTREGADO'
+  const {id,corto,pelicula,desde} = rows[0] || {}
+  for (const item of items) {
+    const rec=item.estado!=='ENTREGADO' && item.recordatorio?.id
+    item.memorial_ig = !!nuevo && !!id && rec===id
+    item.youtube_tipo = rec && +new Date(servicio.created_at)>=Date.parse(desde)
+      ? (rec===corto?'SHORT':rec===pelicula?'VIDEO':null) : null
+  }
+}
+
+export function permisosYT(payload,items,declinados) {
+  const a=payload?.autorizacion
+  if (a?.aceptada!==true || a.politica_version!=='1.3' || a.youtube_oculto!==true ||
+      !Array.isArray(a.piezas_youtube)) return []
+  return ['VIDEO','SHORT'].filter(t=>a.piezas_youtube.includes(t) &&
+    items.some(i=>i.youtube_tipo===t && !declinados.has(String(i.sr_id)))).map(t=>t+'_YOUTUBE')
 }
 
 export function autorizaIG(payload, items, declinados) {
   const a = payload?.autorizacion
-  return a?.aceptada === true && a.politica_version === '1.2' &&
+  return a?.aceptada === true && ['1.2','1.3'].includes(a.politica_version) &&
     a.modalidad_memorial === 'INSTAGRAM' && a.memorial_instagram === true &&
     items.some(it => it.memorial_ig === true && !declinados.has(String(it.sr_id)))
 }
@@ -47,7 +62,7 @@ export function autorizaIG(payload, items, declinados) {
 export const permisoSQL = `EXISTS (
   SELECT 1 FROM public.autorizaciones_datos a
   WHERE a.servicio_id=s.id AND a.cliente_id=m.cliente_id AND a.origen='PORTAL_FOTOS'
-    AND a.accion='AUTORIZA' AND a.medio='PORTAL_WEB' AND a.politica_version='1.2'
+    AND a.accion='AUTORIZA' AND a.medio='PORTAL_WEB' AND a.politica_version IN ('1.2','1.3')
     AND 'MEMORIAL_INSTAGRAM'=ANY(a.finalidades)
     AND NOT EXISTS (
       SELECT 1 FROM public.autorizaciones_datos b

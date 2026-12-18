@@ -94,7 +94,7 @@ const tiposDelPlan = (s) => TIPOS.filter(t => tiposDe(s).includes(t) || (s.decli
 // 3 digitales → plantilla completa · solo memorial → plantilla de memorial ·
 // cualquier otra combinación → sin plantilla (envío manual).
 function plantillaAplicable(s, zolutium) {
-  if (gestionManual(s) || !zolutium?.activo) return null
+  if (!zolutium?.activo) return null
   if (!tiposDe(s).length) return null   // todo declinado: no hay nada que enviar
   const tipos = tiposDelPlan(s)
   if (tipos.length === 3) return zolutium.plantilla_completos
@@ -296,17 +296,27 @@ export default function Digitales() {
     const tel = tels[s.servicio_id] ?? (s.telefono || '')
     if (!normalizarTel(tel)) return flash('err', 'No hay un teléfono válido para WhatsApp.')
     const plantilla = plantillaAplicable(s, data.zolutium)
+    let vista
+    try {
+      vista=await orbitApi(`/digitales/${s.servicio_id}/preview-envio?telefono=${encodeURIComponent(tel)}`)
+      if(!vista.ok || !vista.firma) return flash('err',vista.motivo || 'Revisa la vista previa.')
+      if(vista.caracteres>vista.limite) return flash('err','El mensaje supera el límite de WhatsApp. Usa la entrega manual.')
+      if(entregables(s).some(p=>!vista.parametros.some(x=>x.tipo===p.tipo &&
+        (x.valor===enlaceDe(p) || (x.valor?.includes('/api/m/') && enlaceDe(p).includes('?familia=') &&
+        vista.corte_memorial===p.aprobado_en)))))
+        return flash('err','Cambiaron los enlaces. Actualiza la bandeja.')
+    } catch(e){return flash('err',e.message)}
     const noPedidas = (s.declinadas || []).filter(t => !tiposDe(s).includes(t))
     const ok = await confirm(
       `Se enviará la plantilla «${plantilla}» por WhatsApp al ${tel} con los enlaces de ${s.mascota}.` +
       (noPedidas.length
         ? ` ${noPedidas.map(t => TIPO_CORTO[t]).join(' y ')} no lo pidió el cliente: en su lugar irá una nota, no un enlace.`
         : ''),
-      { title: 'Enviar digitales al cliente', variant: 'success', confirmLabel: 'Enviar' }
+      { title: 'Confirmar WhatsApp al cliente', variant: 'success', confirmLabel: 'Aprobar y enviar' }
     )
     if (!ok) return
     accion(`envio:${s.servicio_id}`, () =>
-      orbitApi(`/digitales/${s.servicio_id}/enviar-whatsapp`, { method: 'POST', body: { telefono: tel } }),
+      orbitApi(`/digitales/${s.servicio_id}/enviar-whatsapp`, { method: 'POST', body: { telefono: tel,vista:vista.vista,firma:vista.firma } }),
       'Enviado por WhatsApp — los digitales quedaron como entregados.')
   }
 
@@ -329,7 +339,7 @@ export default function Digitales() {
         catch (e) { return flash('err', e.message) }
       }
       window.open(`https://wa.me/${num}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener')
-      if (gestionManual(s)) return flash('ok','Después de enviar el mensaje en WhatsApp, pulsa Marcar enviado.')
+      return flash('ok','Después de enviar el mensaje en WhatsApp, pulsa Marcar enviado.')
     }
     accion(`envio:${s.servicio_id}`, () =>
       orbitApi(`/digitales/${s.servicio_id}/envio`, { method: 'POST', body: { telefono: tel, ...body } }),
@@ -516,7 +526,7 @@ export default function Digitales() {
         {data.ig_configurado && tab === 'pipeline' && !loading && (
           <div className="mb-4 flex items-center gap-2 rounded-xl px-4 py-2.5 text-[13px] bg-teal-50 text-teal-800">
             <Instagram size={15} className="shrink-0" />
-            @memorialcaminoalcielo · Publicación manual para pedidos nuevos con permiso y revisión. La entrega se confirma por separado.
+            Calidad revisa los pedidos nuevos. Con permiso, publica el memorial en Instagram y los videos ocultos en YouTube. Tú confirmas el WhatsApp.
           </div>
         )}
         {!data.ig_configurado && tab === 'pipeline' && !loading && (
@@ -770,6 +780,22 @@ function ServicioCard({
           </div>
         </div>
 
+        {!!s.controles?.length && <section className="rounded-xl border border-teal-100 bg-teal-50/60 p-3 space-y-2">
+          <h4 className="font-semibold text-sm text-teal-900">Agente de calidad</h4>
+          {s.controles.map(c=>{
+            const p=piezaDe(s,c.tipo)
+            const publicado=p?.estado==='PUBLICADO'
+            return <div key={c.tipo} className="text-xs leading-5 text-slate-700">
+              <strong>{TIPO_LABEL[c.tipo]} · </strong>
+              {publicado ? (p.ig_permalink || p.url_publica ? 'Publicado y registrado' : 'Publicado. Verifica el enlace en Instagram.') :
+                p?.estado==='PUBLICANDO' ? 'Publicando en Instagram…' :
+                c.estado==='APROBADO' && !s.ig_autorizado ? 'Permiso retirado. Entrega privada.' :
+                p?.error || c.detalle}
+            </div>
+          })}
+          <p className="text-xs text-teal-800">{enviado?'Entrega registrada.':'El mensaje a la familia requiere confirmación.'}</p>
+        </section>}
+
         {/* Lo que el cliente rechazó en su formulario de carga de imágenes */}
         {declinadas.length > 0 && (
           <div className="flex items-start gap-2 rounded-xl bg-gray-50 text-gray-500 text-[13px] px-3 py-2.5">
@@ -865,7 +891,7 @@ function ServicioCard({
                         <CheckCircle2 size={15} /> Aprobar
                       </Button>
                     )}
-                    {mem.estado === 'APROBADO' && igConfigurado && s.ig_autorizado && !enviado && (
+                    {mem.estado === 'APROBADO' && (!mem.aprobado_agente || mem.error) && igConfigurado && s.ig_autorizado && !enviado && (
                       <Button size="sm" onClick={() => onPublicarIG(mem)} disabled={busy[mem.id]}
                         title="Solo se publica la mascota: si en la pieza aparece una persona, no va a redes.">
                         {busy[mem.id] ? <Loader2 className="animate-spin" size={15} /> : <Instagram size={15} />} Publicar en Instagram
@@ -1091,10 +1117,10 @@ function EnvioCard({ s, busy, tels, setTels, mensajes, setMensajes, plantilla, z
             <PreviewPlantilla servicioId={s.servicio_id} />
             <div className="flex flex-wrap items-center gap-2">
               <Button onClick={onEnviarAuto} disabled={busy[k]}>
-                {busy[k] ? <Loader2 className="animate-spin" size={16} /> : <Send size={16} />} Enviar
+                {busy[k] ? <Loader2 className="animate-spin" size={16} /> : <Send size={16} />} Revisar y enviar WhatsApp
               </Button>
               <span className="text-[12px] text-gray-400">
-                Automático por WhatsApp · {zolutium.transporte === 'META' ? 'Meta directo' : 'transición GHL'} · plantilla «{plantillaZol}»
+                Requiere tu confirmación · plantilla «{plantillaZol}»
               </span>
             </div>
             {noPedidas.length > 0 && (

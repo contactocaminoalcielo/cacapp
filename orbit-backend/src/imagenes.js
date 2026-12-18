@@ -11,7 +11,7 @@
 // duplicarse, ninguna carga incompleta debe pasar a Producción y ninguna
 // solicitud de adicional debe convertirse en compra sin validación humana."
 import { pool, log } from './db.js'
-import { autorizaIG, marcarMemoriales, FINALIDAD } from './ig-permisos.js'
+import { autorizaIG, permisosYT, marcarMemoriales, FINALIDAD } from './ig-permisos.js'
 import {
   cargarConfigImagenes, construirEnlace, mensajeSolicitud, requiereImagen, itemsPortal, incluyePortal,
   plantillaSolicitud, mensajeSolicitudCompetsSinRec, plazoEntrega, mensajeRecibido,
@@ -480,12 +480,14 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
     )
     await marcarMemoriales(client, items, s)
     const permiteIG = autorizaIG(payload, items, declinados)
+    const youtube = permisosYT(payload,items,declinados)
     await registrarAutorizacion(client, {
       origen: 'PORTAL_FOTOS', medio: 'PORTAL_WEB', politicaVersion: versionPolitica,
       titular, servicioId: s.id, clienteId, contexto,
-      finalidades: permiteIG ? ['SERVICIO', FINALIDAD] : ['SERVICIO'],
-      notas: permiteIG ? 'Aceptación 1.2 · Memorial público en @memorialcaminoalcielo, solo mascota.'
-        : payload.autorizacion.modalidad_memorial === 'PRIVADO' ? 'Memorial privado elegido por la familia.' : null,
+      finalidades: ['SERVICIO', ...(permiteIG?[FINALIDAD]:[]), ...youtube],
+      notas: [permiteIG ? 'Memorial público en @memorialcaminoalcielo, solo mascota.'
+        : payload.autorizacion.modalidad_memorial === 'PRIVADO' ? 'Memorial privado elegido por la familia.' : '',
+        youtube.length ? 'YouTube oculto · '+youtube.join(', ') : ''].filter(Boolean).join(' ') || null,
     })
 
     // Ofertas: se re-resuelven contra la DB. Del payload solo se toma el

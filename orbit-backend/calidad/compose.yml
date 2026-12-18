@@ -1,0 +1,37 @@
+name: orbit-calidad
+services:
+  agente:
+    image: orbit-calidad:ligero
+    init: true
+    restart: unless-stopped
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 1.0
+    mem_limit: 1400m
+    pids_limit: 96
+    tmpfs: ["/tmp:size=220m,mode=1777"]
+    networks: [supabase_default]
+    environment:
+      PGHOST: ${PGHOST:-supabase-db}
+      PGPORT: ${PGPORT:-5432}
+      PGUSER: ${PGUSER:-postgres}
+      PGDATABASE: ${PGDATABASE:-postgres}
+      PGPASSWORD: ${PGPASSWORD:?}
+      CANAL: UC8p1lP83a1Z9VAUs2Bc4u2w
+      CALIDAD_ACTIVA: "si"
+    volumes:
+      - memorial_data:/memoriales:ro
+      - /opt/orbit-cine/model:/model:ro
+      - /opt/orbit-cine/cola:/cola:ro
+      - /opt/orbit-cine/privado:/privado:ro
+      - /opt/orbit-cine/keys/google:/keys/google:ro
+      - /opt/orbit-shorts/cola:/shorts:ro
+networks:
+  supabase_default:
+    external: true
+volumes:
+  memorial_data:
+    name: orbit-backend_memorial_data
+    external: true

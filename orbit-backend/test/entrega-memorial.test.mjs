@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { Writable } from 'node:stream'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
-import {accesoFamilia,enlaceFamilia,validarEnlace} from '../src/entrega-memorial.js'
+import {accesoFamilia,enlaceFamilia,validarEnlace,codigoFamilia,verificaCodigo,leerCodigo} from '../src/entrega-memorial.js'
 
 const id='11111111-1111-4111-8111-111111111111'
 const p={id,servicio_id:'servicio',tipo:'MEMORIAL',estado:'APROBADO',archivo_path:'entrega-memorial.test.mjs',
@@ -11,6 +11,16 @@ const p={id,servicio_id:'servicio',tipo:'MEMORIAL',estado:'APROBADO',archivo_pat
 const key='test-only', base='https://example.invalid/api', now=Date.now()
 const url=enlaceFamilia(key,base,p,now)
 const token=url.split('=')[1]
+test('Enlace corto de WhatsApp rechaza cambios, colisiones, cortes nuevos y vencimiento',()=>{
+  const code=codigoFamilia(key,p,now)
+  assert.equal(code.length,24)
+  assert.equal(leerCodigo(code,now).sufijo,p.id.slice(-4))
+  assert.ok(verificaCodigo(key,p,code,now))
+  assert.equal(verificaCodigo(key,{...p,id:'otro-1111'},code,now),false)
+  assert.equal(verificaCodigo(key,{...p,aprobado_en:new Date(1600)},code,now),false)
+  assert.equal(verificaCodigo(key,p,code.slice(0,-1)+(code.endsWith('A')?'B':'A'),now),false)
+  assert.equal(verificaCodigo(key,p,code,now+604800000),false)
+})
 
 test('Enlace de 7 días vinculado al servicio, al archivo y al corte aprobado',()=>{
   assert.ok(validarEnlace(key,base,p,url))

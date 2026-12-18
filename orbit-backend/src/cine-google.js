@@ -64,7 +64,7 @@ export function google(dir,key){
     if((await channel(access_token)).id!==id)fail('El canal conectado cambió.')
     return headers(access_token)
   }
-  async function publish(auth,file,name,channelId,kids,progress){
+  async function publish(auth,file,name,channelId,kids,progress,beforePut){
     const size=String((await fs.stat(file)).size)
     const start=await send('https://www.googleapis.com/upload/youtube/v3/videos?part=snippet,status&uploadType=resumable&notifySubscribers=false',{
       method:'POST',headers:{...auth,'Content-Type':'application/json','X-Upload-Content-Type':'video/mp4','X-Upload-Content-Length':size},
@@ -73,6 +73,7 @@ export function google(dir,key){
     const location=new URL(start.headers.get('location'))
     if(location.protocol!=='https:'||!['www.googleapis.com','youtube.googleapis.com','upload.youtube.com'].includes(location.host))
       fail('Destino de carga inesperado.')
+    if(beforePut)await beforePut()
     const {id}=await (await send(location,{method:'PUT',body:createReadStream(file),duplex:'half',signal:AbortSignal.timeout(1200000),
       headers:{...auth,'Content-Length':size,'Content-Type':'video/mp4'}})).json()
     if(!/^[a-zA-Z0-9_-]{11}$/.test(id))fail('Identificador de video inesperado.')
