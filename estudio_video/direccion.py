@@ -10,7 +10,7 @@ from opciones import Decorado,INK,BROWN,bgr,mark,layer,over,blend,V,X,Y
 from vuelo import ease,flight,FPS
 import equipo
 
-from control_cine import audit
+from control_cine import audit,reference
 
 def pages(words):
     """Partir la dedicatoria por ideas antes de componer los renglones."""
@@ -251,6 +251,8 @@ def verify(p):
 def prepare(folder,p):
     p['team']=[]
     equipo.identity(folder,p)
+    from recuperar import recuperar
+    recuperar(folder,p)
     equipo.proofread(p)
     equipo.editor(p)
     p['team'][-1]['decision']+=' Recuerdos · '+' / '.join(memories(p))
@@ -290,7 +292,7 @@ class Film(Decorado):
         w,h=(768,432) if os.environ.get('CAMINO_EGL')=='1' else V
         self.french=p['direction'].get('french',False)
         self.new_camera=lambda w,h:Prado(w,h,felino=self.cat,coat=p['direction']['coat'],
-                          landscape=self.landscape,french=self.french,
+                          landscape=self.landscape,french=self.french,breed=p['direction'].get('model'),
                           shape=p['direction'].get('shape'),bib=p['direction'].get('bib',0.),
                           mask=p['direction'].get('mask',0.))
 
@@ -367,6 +369,8 @@ class Film(Decorado):
 
 def render(folder,p,progress):
     verify(p)
+    if p.get('character') not in ('canino','felino') or not p['direction'].get('model'):
+        raise ValueError('Sin personaje 3D fiable. Revise la raza y seleccione dos fotos distintas con la cara despejada. No se generó un paisaje.')
     for i,f in enumerate(p['photos']):
         if sha(folder/f'{i}.img')!=f['hash']:raise ValueError('Cambió una fotografía.')
     film=Film(p)
@@ -379,6 +383,7 @@ def render(folder,p,progress):
 def encode(film,folder,p,progress):
     duration=p['seconds']
     total=duration*FPS
+    checks={}
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         work=Path(tmp)
         sound(work/'mix.wav',duration,p['scenes'])
@@ -398,6 +403,8 @@ def encode(film,folder,p,progress):
                 count=s['seconds']*FPS
                 for j in range(count):
                     img=shot(j/FPS)
+                    if s['style'] in ('title','quote','end') and j==(FPS if s['style']=='end' else count//2):
+                        checks[k//12]=reference(film.camera,shot,j/FPS,img)
                     if j==count//2:
                         jpg=cv.imencode('.jpg',cv.resize(img,(960,540)))[1]
                         (work/'frame.jpg').write_bytes(jpg.tobytes())
@@ -422,7 +429,7 @@ def encode(film,folder,p,progress):
             a['channels']!=2 or v['avg_frame_rate']!='24/1' or
             abs(float(a['duration'])-duration)>.1 or (v['width'],v['height'])!=(1920,1080)):
             raise ValueError('Archivo incompleto o audio desincronizado.')
-        p['qualityReport']=audit(folder,p['scenes'],work/'final.mp4')
+        p['qualityReport']=audit(folder,p['scenes'],work/'final.mp4',checks)
         equipo.quality(p,folder)
         timings['quality']=round(time.monotonic()-started,3)
         (work/'final.mp4').replace(folder/'video.mp4')

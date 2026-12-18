@@ -31,7 +31,27 @@ export const hash = data => createHash('sha256').update(data).digest('hex')
 export const idFor = ({raza,createdAt,...p}) => huellaSeleccion(p)
 export const revision = ({especie,raza,createdAt,...selection}) => huellaSeleccion(selection)
 export const fail = (message, status=409) => {throw Object.assign(new Error(message),{safe:true,status})}
-export const styles=['normal','lectura','paisaje']
+export const styles=['normal','lectura']
+// Vincular la verificación del personaje con este MP4 y las cinco fotos, en orden.
+export function visiblePet(job,r,species){
+  const expected={perro:'canino',canino:'canino',gato:'felino',felino:'felino'}[String(species||'').trim().toLowerCase()]
+  const q=r?.quality, checks=q?.presence, hashes=job?.hashes
+  if(!expected || r?.character!==expected || !r.model || r.style==='paisaje' || job?.choice==='paisaje' ||
+    !Array.isArray(hashes)||hashes.length!==5||hashes.some(v=>!/^([0-9a-f]{64})$/.test(v))||
+    !q||q.video!==r.digest||!r.digest||q.sources!==hash(hashes.join('|'))||
+    !Array.isArray(checks)||checks.length<4||checks.length!==q.shots-5)return false
+  let previous=0
+  return checks.every((check,i)=>{
+    if(!check)return false
+    const {style,scene,area,match}=check
+    const kind=!i?'title':i===checks.length-1?'end':'quote'
+    if(style!==kind||!Number.isInteger(scene)||scene<=previous||scene>q.shots||
+      (!i&&scene!==1)||(kind==='end'&&scene!==q.shots)||
+      !Number.isFinite(area)||area<(kind==='end'?38:110)||!Number.isFinite(match)||match<.86||match>1)return false
+    previous=scene
+    return true
+  })
+}
 export function validate(p){
   if(p.copies!==1 || !p.name?.trim() || p.name.length>100 || p.expected!==5 ||
      !Array.isArray(p.urls) || p.urls.length!==5) fail('Verifica el nombre y las cinco fotos del pedido.')
@@ -74,6 +94,42 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
   const dataFile=id=>path.join(privateDir,id+'.json')
   let syncing=false, last=null, problem=false
   const busy=new Set()
+  // Las nuevas versiones privadas no sustituyen un enlace ya registrado.
+  const copies=path.join(root,'.correcciones')
+  async function retakes(expire=false){
+    const entries=await fs.readdir(copies,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e})
+    const out=[]
+    for(const entry of entries){
+      const cut=entry.name
+      if(!entry.isDirectory()||!/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(cut))continue
+      const dir=path.join(copies,cut)
+      try{
+        const meta=await read(path.join(dir,'origen.json'))
+        if(meta?.cut!==cut||!Number.isSafeInteger(meta.created)||meta.created>Date.now())continue
+        const expires=meta.created+7*86400000
+        if(Date.now()>=expires){
+          if(expire)for(const f of await fs.readdir(dir)){
+            if(/^(video\.mp4|\d+\.(jpg|img)|entrada\.json|resultado\.json)$/.test(f))await fs.unlink(path.join(dir,f))
+          }
+          continue
+        }
+        if(expire)continue
+        const {job}=await load(meta.id)
+        if(job?.cut!==cut||job.upload||job.mediaReleased)continue
+        const input=await read(path.join(dir,'entrada.json'))
+        if(!input?.privateOnly||input.species!==job.species||input.breed!==job.breed||
+          JSON.stringify(input.hashes)!==JSON.stringify(job.hashes))continue
+        const r=await read(path.join(dir,'resultado.json'))
+        const ok=r?.state==='revisar'&&r.privateOnly===true&&visiblePet(job,r,input.species)
+        const state=ok?'privado':!r?'en cola':r.state==='generando'?'generando':'error'
+        out.push({cut,name:input.name,species:input.species,privateOnly:true,retake:true,expires,state,
+          progress:r?.progress||0,verifiedPet:ok,model:r?.model,quality:ok?r.quality:null,
+          seconds:r?.seconds,digest:ok?r.digest:null,warnings:r?.warnings||[],
+          error:state==='error'?'No se pudo verificar el personaje. Revisar los originales.':null})
+      }catch{console.error('No se pudo comprobar una corrección privada.')}
+    }
+    return out
+  }
   async function active(id){
     const row=(await get()).find(p=>idFor(p)===id)
     if(!row)fail('El pedido cambió o salió de la cola. Actualiza la bandeja.')
@@ -173,6 +229,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
     syncing=true
     try{
       const rows=await get()
+      await retakes(true).catch(()=>console.error('Verificar caducidad de correcciones privadas.'))
       last=Date.now();problem=false
       const keys=new Set(rows.map(idFor))
       for(const name of await fs.readdir(privateDir)){
@@ -205,13 +262,14 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
       const state=job?.mediaReleased==='caducado'?'caducado':job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
       return {id,service:p.service,eligible:eligible(p,start),review:reviews.find(e=>e.cut===job?.cut),name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
         choice:result?.style||job?.choice,progress:result?.progress||0,seconds:result?.seconds,
+        verifiedPet:visiblePet(job,result,p.especie),
         policyVersion:result?.policyVersion,team:result?.team,model:result?.model,quality:result?.quality,digest:job?.mediaReleased?null:result?.digest,expires:job?.mediaReleased?null:expires(job,result),template:result?.template,privateOnly:result?.privateOnly,
         warnings:result?.warnings||[],error:result?.error||issues.get(id),
         qualities:p.words?.Cualidad,texts:p.words?.['Frase o leyenda'],channel:job?.upload?.channel}
     }))
     const stat=await fs.stat(path.join(root,'activo')).catch(()=>null)
-    return {jobs,last,problem,syncing,worker:!!stat && (Date.now()-stat.mtimeMs<90000 ||
+    return {jobs,retakes:await retakes(),last,problem,syncing,worker:!!stat && (Date.now()-stat.mtimeMs<90000 ||
        jobs.some(j=>j.state==='generando'))}
   }
-  return {clean,settings,configure,get,load,serial,sync,list,create,active,dataFile}
+  return {clean,settings,configure,get,load,serial,sync,list,create,active,dataFile,retakes}
 }

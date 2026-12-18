@@ -4,7 +4,7 @@ import express from 'express'
 import fs from 'node:fs/promises'
 import {createReadStream} from 'node:fs'
 import {createHash} from 'node:crypto'
-import {queue,revision,write,read,fail} from './cine-cola.js'
+import {queue,revision,write,read,fail,visiblePet} from './cine-cola.js'
 import {registrarVideoEstudio,consultaSeleccion,huellaSeleccion} from './registro-video.js'
 import {redirect} from './cine-google.js'
 
@@ -86,6 +86,13 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
     await jobs.create(p,req.body?.choice,req.personal.id)
     res.json({ok:true})
   }))
+  app.get('/correcciones/:cut/:digest',route(async(req,res)=>{
+    const copy=(await jobs.retakes()).find(c=>c.cut===req.params.cut&&c.digest===req.params.digest&&c.verifiedPet)
+    if(!copy)fail('La versión privada no está disponible.',404)
+    const file=root+'/.correcciones/'+copy.cut+'/video.mp4'
+    if(await digest(file)!==copy.digest)fail('La copia cambió. Revisar el archivo.')
+    res.type('video/mp4').sendFile(file,{cacheControl:false,dotfiles:'allow'})
+  }))
   app.get('/:id/video/:cut',route(async(req,res)=>{
     const {id,cut}=req.params
     await jobs.active(id)
@@ -101,6 +108,7 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
       if(!job||job.mediaReleased||('breed' in job&&(p.raza||null)!==job.breed)||result?.state!=='revisar'||!result.quality||job.upload||b.cut!==job.cut||
          !result.digest||result.digest!==b.digest||b.checked!==true||b.publish!==true&&job.approval)
         fail('Verifica el corte actual, los textos y el sonido antes de aprobar.')
+      if(!visiblePet(job,result,p.especie))fail('Falta comprobar el personaje en este video. Genera otro corte con las fotos del pedido.')
       const file=folder+'/video.mp4'
       if(await digest(file)!==b.digest)fail('El archivo cambió. Vuelve a generarlo.')
       const actor=req.personal.id

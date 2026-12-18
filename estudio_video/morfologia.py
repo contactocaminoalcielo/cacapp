@@ -9,6 +9,7 @@ from statistics import median
 DOGS={
  'Criollo':(1,.97,1,-.65),
  'Bulldog francés':(1,1,1,1),
+ 'Bulldog inglés':(1.16,.96,.90,-.63),
  'Pug':(.97,.84,.93,-.43),
  'Cocker':(1.04,.94,.91,-1.13),
  'Poodle':(.92,1.1,.98,-.92),
@@ -31,13 +32,14 @@ def key(s):
 
 ALIASES={'criolla':'criollo','mestizo':'criollo','mestiza':'criollo','buldogfrances':'bulldogfrances','frenchbulldog':'bulldogfrances','frenchie':'bulldogfrances',
  'bulldogfrancespuro':'bulldogfrances','frenchpoodle':'poodle','caniche':'poodle','pincher':'pinscher',
+ 'buldogingles':'bulldogingles','englishbulldog':'bulldogingles',
  'cockerspaniel':'cocker','yorkie':'yorkshireterrier','yorkshire':'yorkshireterrier',
  'husky':'huskysiberiano','siberianhusky':'huskysiberiano','golden':'goldenretriever',
  'labradorretriever':'labrador','salchicha':'dachshund','dpc':'domesticodepelocorto','carlino':'pug'}
 
 @lru_cache(maxsize=64)
 def recipe(root,role,label,shape):
-    data=dict(version=1,base=label,role=role,shape=list(shape),french=label in ('Bulldog francés','Pug'))
+    data=dict(version=1,base=label,role=role,shape=list(shape),french=label in ('Bulldog francés','Bulldog inglés','Pug'))
     if root:
         path=Path(root)/('v1-'+role+'-'+key(label)+'.json')
         path.parent.mkdir(parents=True,exist_ok=True)
@@ -72,7 +74,7 @@ def adapt(p):
     # Solo aplicar marcas presentes en la mayoría de referencias independientes.
     d['bib']=float(median([v.get('bib',0) for v in refs.values()])>.36)
     d['mask']=float(median([v.get('mask',0) for v in refs.values()])>.32)
-    if model['french']:
+    if model['french'] and model['base']!='Bulldog inglés':
         r,g,b=d['coat']
         if r>.28 and r>b*1.15:
             d['coat']=[round(min(1,c*k),2) for c,k in zip((r,g,b),(2.02,1.84,1.73))]

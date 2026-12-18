@@ -43,9 +43,14 @@ test('El agente puede aprobar un memorial privado sin atribuirlo a un empleado',
 test('Short y película con advertencias o posibles datos personales pasan a revisión',()=>{
   assert.equal(revision({...d,tipo:'SHORT'},sel,r),null)
   assert.equal(revision({...d,tipo:'SHORT'},{...sel,qualities:['Teléfono 1234567']},r),motivos.datos)
-  const cine={...d,tipo:'VIDEO'},job={service:'s',breed:null}
-  const movie={...r,privateOnly:false,warnings:[],seconds:60,quality:{samples:120,rmsDb:-20,maxDifference:3}}
+  const cine={...d,tipo:'VIDEO'},job={service:'s',breed:null,hashes:[1,2,3,4,5].map(n=>hash(String(n)))}
+  const presence=['title','quote','quote','end'].map((style,i)=>({style,scene:[1,4,8,9][i],area:250,match:.99}))
+  const movie={...r,privateOnly:false,warnings:[],seconds:60,character:'felino',model:'Siamés',
+    quality:{shots:9,presence,sources:hash(job.hashes.join('|')),video:digest,samples:120,rmsDb:-20,maxDifference:3}}
   assert.equal(revision(cine,sel,movie,job),null)
+  assert.ok(revision(cine,sel,{...movie,character:'paisaje'},job))
+  assert.ok(revision(cine,sel,{...movie,model:null},job))
+  assert.ok(revision(cine,sel,{...movie,quality:{...movie.quality,presence:[]}},job))
   for(const change of [{privateOnly:true},{seconds:45},{warnings:['persona']},{quality:null}])
     assert.ok(revision(cine,sel,{...movie,...change},job))
   assert.ok(revision(cine,sel,movie,{...job,upload:{}}))

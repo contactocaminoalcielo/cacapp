@@ -1,5 +1,5 @@
 """Consumidor sin red. No contiene acceso a la base de datos, YouTube ni mensajería."""
-import os,time,json,sys,shutil,fcntl
+import os,time,json,sys,shutil,fcntl,hashlib
 from pathlib import Path
 from motor import sha,inspect_image,ASSETS
 from direccion import prepare,render
@@ -34,6 +34,8 @@ def process(folder):
     progress(3)
     hits,misses=geometry.hits,geometry.misses
     video=render(folder,p,progress)
+    p['qualityReport']['sources']=hashlib.sha256('|'.join(p['hashes']).encode()).hexdigest()
+    p['qualityReport']['video']=video
     progress(99)
     write(folder,dict(state='revisar',progress=100,digest=video,seconds=p['seconds'],
           stageSeconds=p.get('stageSeconds'),geometryHits=geometry.hits-hits,geometryMisses=geometry.misses-misses,

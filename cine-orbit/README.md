@@ -2,9 +2,9 @@
 
 Entra en Digitales → Videos. La API consulta los pedidos de VIDEO en proceso cada cinco minutos y arma la cola privada. El pedido debe tener nombre, cinco fotos del mismo servicio, cinco cualidades y dos dedicatorias. Se omiten pedidos cancelados, entregados, enviados o ya publicados. Cada selección tiene una huella y cada corte un identificador. Si se corrigen los datos de origen, el corte anterior pierde acceso desde la bandeja. Para cambiar una foto usa una URL diferente.
 
-La edición de cine dura al menos un minuto y termina con el logo durante la carrera tras la mariposa. El motor sin red genera una ilustración aproximada de perro o gato con el color estimado. Si faltan referencias claras usa el paisaje. Va de un pedido en uno, con dos CPU como límite y Mesa sin GPU. El archivo se compone en 1280 × 720 y se escala a 1920 × 1080. En el servidor, la capa 3D se calcula en 768 × 432 y el cierre en 768 × 324. La ilustración no reproduce fielmente cada animal. La detección de personas es orientativa. Examina los originales y el sonido.
+La edición de cine dura al menos un minuto y termina con el logo durante la carrera tras la mariposa. El motor sin red genera una ilustración aproximada de perro o gato con el color estimado. Si faltan referencias claras vuelve a analizar las fotos. Sin un personaje comprobable detiene el corte. Va de un pedido en uno, con dos CPU como límite y Mesa sin GPU. El archivo se compone en 1280 × 720 y se escala a 1920 × 1080. En el servidor, la capa 3D se calcula en 768 × 432 y el cierre en 768 × 324. La ilustración no reproduce fielmente cada animal. La detección de personas es orientativa. Examina los originales y el sonido.
 
-Los roles Administrador, Coordinador y Productor pueden acceder si tienen Digitales. Las alternativas de montaje son automático, dedicatorias pausadas y paisaje. Crear un corte vuelve a tomar la selección de Orbit. Antes de aprobar revisa el MP4. Aprobar sin publicar deja un registro privado y bloquea cambios en ese corte. Un pedido con advertencia de privacidad no se puede subir mediante el módulo.
+Los roles Administrador, Coordinador y Productor pueden acceder si tienen Digitales. Las alternativas de montaje son automático y dedicatorias pausadas. Crear un corte vuelve a tomar la selección de Orbit. Antes de aprobar revisa el MP4. Aprobar sin publicar deja un registro privado y bloquea cambios en ese corte. Un pedido con advertencia de privacidad no se puede subir mediante el módulo.
 
 ## Conectar YouTube
 
@@ -21,9 +21,9 @@ Los datos de la cola, archivos privados y claves residen fuera del repositorio e
 
 ## Bases 3D y revisión
 
-El motor prepara 15 perfiles caninos y 4 felinos en /cola/modelos. Las proporciones proceden de morfologia.py. Los nombres equivalentes comparten la misma base. Las fotos, los colores y las señales de contraste se calculan por pedido y quedan fuera del catálogo. El caché de Mesa se conserva en el mismo volumen. Cada película se vuelve a renderizar.
+El motor prepara 17 perfiles caninos y 4 felinos en /cola/modelos. Las proporciones proceden de morfologia.py. Los nombres equivalentes comparten la misma base. Las fotos, los colores y las señales de contraste se calculan por pedido y quedan fuera del catálogo. El caché de Mesa se conserva en el mismo volumen. Cada película se vuelve a renderizar.
 
-Para usar un personaje se requiere una base compatible y dos archivos distintos con una sola mascota de la especie registrada, confianza suficiente y sin personas detectadas en esas referencias. Si faltan, se genera un paisaje y se restringe la revisión. El sistema no determina identidad ni aprende anatomía a partir de aprobaciones. Comparar siempre cara, orejas, color y marcas con las fotos. Si se corrige la raza en Orbit, solicitar otro corte antes de aprobar.
+Para usar un personaje se requiere una base compatible y dos archivos distintos con una sola mascota de la especie registrada, confianza suficiente y sin personas detectadas en esas referencias. Si falla la primera lectura, el segundo análisis compara las detecciones originales y reflejadas. Una foto con una persona puede corroborar la especie pero no aporta color ni medidas al segundo análisis. Las vistas con varios animales detectados se excluyen de la recuperación. Exige archivos distintos, rostro claro sin personas y base de raza compatible. La recuperación siempre queda en privado. Si la evidencia sigue siendo insuficiente se solicita corregir las referencias. El sistema no determina identidad ni aprende anatomía a partir de aprobaciones. Comparar siempre cara, orejas, color y marcas con las fotos. Si se corrige la raza en Orbit, solicitar otro corte antes de aprobar.
 
 ## Equipo de producción de video
 
@@ -39,7 +39,7 @@ El motor funciona sin red. Las etapas no invocan modelos generativos remotos, no
 
 ## Montaje del prado
 
-El personaje acompaña los cinco recuerdos. Corre en el segundo y cuarto, durante parte de las dedicatorias y detrás de la mariposa en el cierre. Las fotos se funden por la derecha, sin marco ni balanceo. El análisis visual del recuerdo usa solo la mitad derecha para evitar confundir el personaje con la mascota de la foto. Los textos se sitúan en la banda inferior sin sombra. El montaje habitual con textos breves dura 75 segundos. Las dedicatorias extensas pueden ampliar la duración. Se conserva la opción de paisaje y la revisión privada si no hay base compatible.
+El personaje aparece en la portada, las dedicatorias y la carrera detrás de la mariposa en el cierre. Las cinco páginas del álbum muestran las fotografías originales. La duración puede variar según las dedicatorias.
 
 ## Frase de cualidades
 
@@ -56,3 +56,11 @@ El motor recuerda hasta 320 MiB de mapas de distancia y material comprimidos sin
 Para comparar muestras, ejecutar `python validar_geometria.py` dentro de una instancia aislada de la imagen con `CAMINO_EGL=1`. La prueba compara las huellas de los píxeles con y sin la optimización, también cuando cambia el pelaje. Para desactivar el uso de mapas y el recorte, configurar `CINE_GEOMETRIA=0` y recrear solo el motor con la cola libre.
 
 En `resultado.json`, `renderSeconds` es el tiempo de proceso sin la espera en cola. `stageSeconds` acumula segundos por tipo de escena y control de calidad. La suma excluye preparación, audio y cierre del codificador. `geometryHits` y `geometryMisses` cuentan accesos a mapas ya calculados y cálculos nuevos. Al comparar tiempos se deben anotar la duración, el número de escenas 3D, el uso de mapas y la carga del host.
+
+## Presencia e identidad
+
+Cada corte nuevo se contrasta con el mismo montaje sin el personaje. Se verifica un fotograma de cada plano 3D de la película decodificada, incluida la carrera antes del logo. El informe enlaza la comprobación con las huellas del video y de las cinco fotos ordenadas. La API, la automatización y el reproductor rechazan verificaciones incompletas. Los cortes anteriores sin esta prueba necesitan una nueva generación para aprobarse. El control confirma que el personaje es visible en las muestras. El equipo sigue a cargo de revisar el parecido y los permisos.
+
+En Videos, **Correcciones privadas** permite comparar cortes de reemplazo sin cambiar los enlaces en Digitales. Se muestran durante siete días y solo admiten reproducción en la bandeja autenticada. No se usan como fuente de publicación ni entrenamiento. Si se confirmó la forma de las orejas en una toma de un perro criollo, esa anotación se aplica solo a la huella exacta de la foto de referencia de la copia privada.
+
+Ejecutar en el motor las pruebas de test_presencia, test_equipo, test_morfologia, test_prado, test_geometria y test_semblanza. Al actualizar, desplegar juntos el motor, la API de Cine y el control de calidad con la misma verificación de presencia.

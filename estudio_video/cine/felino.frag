@@ -3,6 +3,7 @@
 uniform vec2 size;
 uniform vec3 cam;
 uniform vec3 coat;
+uniform bool landscape;
 uniform vec4 shape;
 uniform float bib,faceMask;
 vec3 morph(vec3 q){
@@ -181,7 +182,7 @@ void scene(){
    }
  }else
 #endif
- if(z<end){
+ if(!landscape && z<end){
   for(int i=0;i<83;i++){
     vec2 x=animal(cam+rd*z);
     if(x.x<.0014+.00035*z){
@@ -213,6 +214,7 @@ void scene(){
 // Bigotes curvos en el plano local del hocico. El cuerpo ocluye el lado lejano.
 void main(){
  scene();
+ if(landscape)return;
  vec2 xy=(gl_FragCoord.xy/size-.5)*vec2(size.x/size.y,1.);
  vec3 rd=head*normalize(axes*vec3(xy,lens));
  vec3 eye=head*(cam-hp());

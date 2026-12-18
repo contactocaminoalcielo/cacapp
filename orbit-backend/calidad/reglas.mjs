@@ -1,5 +1,5 @@
 import {fotoUnica,fechaLarga} from '../memorial/datos.mjs'
-import {hash} from '../src/cine-cola.js'
+import {hash,visiblePet} from '../src/cine-cola.js'
 
 export const motivos={
   privado:'Sin permiso para YouTube. Conservar en revisión privada.',
@@ -19,6 +19,7 @@ export function revision(datos,seleccion,resultado,job) {
   }else{
     if(resultado.state!=='revisar'||seleccion?.item!==item||seleccion?.service!==servicio_id||seleccion.name.trim()!==mascota.trim())return motivos.fuente
     if(tipo==='VIDEO'){
+      if(!visiblePet(job,resultado,datos.especie))return 'Falta verificar la mascota en la película. Generar un nuevo corte.'
       const q=resultado.quality
       if(!job||job.actor||job.approval||job.upload||job.mediaReleased||job.service!==servicio_id||
         job.breed!==(seleccion.raza||null)||resultado.privateOnly!==false||!Array.isArray(resultado.warnings)||resultado.warnings.length||

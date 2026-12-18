@@ -93,9 +93,38 @@ test('API limitadora de roles, huella, aprobación única y publicación apagada
   assert.equal((await request(movie)).status,401)
   assert.equal((await request(movie,'VENTAS')).status,403)
   assert.equal((await request(movie,'PRODUCTOR')).status,200)
+  const copy=path.join(deps.root,'.correcciones',job.cut)
+  await fs.mkdir(copy,{recursive:true})
+  const original=await read(path.join(folder,'entrada.json'))
+  const source={id,cut:job.cut,created:Date.now()}
+  await write(copy+'/origen.json',source)
+  await write(copy+'/entrada.json',{...original,breed:job.breed,privateOnly:true})
+  assert.equal((await jobs.retakes())[0].state,'en cola')
+  assert.equal((await request('/correcciones/'+job.cut+'/'+digest,'VENTAS')).status,403)
   assert.equal((await request('/google','PRODUCTOR',{})).status,403)
   const approve=data=>request('/'+id+'/aprobar','PRODUCTOR',{cut:job.cut,digest,checked:true,...data})
   assert.equal((await approve({digest:'otro'})).status,409)
+  assert.equal((await approve({})).status,409)
+  assert.equal((await approve({publish:true})).status,409)
+  const presence=['title','quote','quote','end'].map((style,i)=>({style,scene:[1,4,8,9][i],area:203,match:.98}))
+  const quality={shots:9,presence,video:digest,sources:hash(job.hashes.join('|'))}
+  const checked={state:'revisar',quality,digest,privateOnly:false,model:'Siamés',character:'felino'}
+  for(const invalid of [{model:null},{character:'canino'},{character:'paisaje'},{quality:{...quality,video:hash('otro')}},
+    {quality:{...quality,sources:hash('otra selección')}},{quality:{...quality,presence:presence.slice(0,-1)}},
+    {quality:{...quality,presence:presence.map(s=>s.style==='quote'?{...s,area:0}:s)}}]){
+    await write(folder+'/resultado.json',{...checked,...invalid})
+    assert.equal((await approve({})).status,409)
+  }
+  await write(folder+'/resultado.json',checked)
+  await fs.writeFile(copy+'/video.mp4','video')
+  await write(copy+'/resultado.json',{...checked,privateOnly:true})
+  assert.equal((await request('/correcciones/'+job.cut+'/'+digest,'PRODUCTOR')).status,200)
+  await fs.writeFile(copy+'/video.mp4','distinto')
+  assert.equal((await request('/correcciones/'+job.cut+'/'+digest,'PRODUCTOR')).status,409)
+  await write(copy+'/origen.json',{...source,created:1})
+  assert.deepEqual(await jobs.retakes(true),[])
+  await assert.rejects(fs.access(copy+'/video.mp4'))
+  assert.equal(await fs.readFile(folder+'/video.mp4','utf8'),'video')
   assert.equal((await approve({publish:true})).status,403)
   assert.equal((await approve({})).status,200)
   assert.equal((await approve({})).status,409)

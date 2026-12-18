@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import {videoRows,labels} from './cineEstados.mjs'
 
 const base='/digitales/cine/'
-const styles={normal:'El vuelo · ritmo habitual',lectura:'Lectura más pausada',paisaje:'Paisaje sin personaje'}
+const styles={normal:'El vuelo · ritmo habitual',lectura:'Lectura más pausada'}
 const format=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
 
 function Corte({job,run,busy,account,enabled}){
@@ -20,12 +20,18 @@ function Corte({job,run,busy,account,enabled}){
     const controller=new AbortController()
     let closed=false,url
     // Posponer un turno evita iniciar dos descargas en StrictMode.
-    const timer=setTimeout(()=>orbitApiBlob(base+job.id+'/video/'+job.cut,{signal:controller.signal}).then(blob=>{
+    setSrc('');setError('');setChecked(false)
+    const route=job.retake?'correcciones/'+job.cut+'/'+job.digest:job.id+'/video/'+job.cut
+    const timer=setTimeout(()=>orbitApiBlob(base+route,{signal:controller.signal}).then(async blob=>{
+      if(closed)return
+      const hash=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
+      if(Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')!==job.digest)
+        throw new Error('La vista previa no corresponde al archivo de este corte. Vuelva a abrir el pedido.')
       if(!closed){url=URL.createObjectURL(blob);setSrc(url)}
     }).catch(e=>{if(!closed)setError(e.message)}),0)
     return ()=>{closed=true;clearTimeout(timer);controller.abort();if(url)URL.revokeObjectURL(url)}
-  },[job.id,job.cut,ready])
-  const mayPublish=account&&enabled&&job.eligible&&job.privateOnly===false
+  },[job.id,job.cut,job.digest,job.retake,ready])
+  const mayPublish=job.verifiedPet&&account&&enabled&&job.eligible&&job.privateOnly===false
   const save=publish=>run(job.id+'/aprobar',{cut:job.cut,digest:job.digest,checked,publish,
     channel:account?.id,kids:kids==='si',permission:consent,onlyPet,evidence},
     publish?'Carga iniciada. Orbit verificará la autorización y los demás productos antes del envío.':'Aprobación guardada en Orbit.')
@@ -44,7 +50,10 @@ function Corte({job,run,busy,account,enabled}){
         <progress className="mt-3 w-full accent-[#456138]" value={job.progress} max="100"/></>}
       </div>}
     {job.template==='album-nocturno'&&<p className="text-xs text-stone-600">Álbum oficial · Cierre nocturno de Mono{job.expires?' · Archivo temporal hasta '+new Date(job.expires).toLocaleString('es-CO'):''}</p>}
-    {job.quality&&<p className="flex items-center gap-2 text-sm text-green-800"><CheckCircle2 size={16}/>{format(job.seconds)} · {job.quality.shots} planos · Imagen y sonido verificados</p>}
+    {job.quality&&job.verifiedPet&&<p className="flex items-center gap-2 text-sm text-green-800"><CheckCircle2 size={16}/>{format(job.seconds)} · Mascota visible en {job.quality.presence.length} planos animados. Verifique el parecido con las fotos.</p>}
+    {ready&&!job.verifiedPet&&<p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+      Falta verificar la mascota en la portada, las dedicatorias y el cierre. Genere otro corte antes de aprobar o publicar.
+    </p>}
     {job.team?.length>0&&<details open className="rounded-lg border p-3 text-sm">
       <summary className="cursor-pointer font-semibold">Equipo de producción · {job.team.length} controles{job.policyVersion!=null && ` · Configuración ${job.policyVersion}`}</summary>
       <dl className="mt-3 space-y-2">{job.team.map(({role,decision})=><div key={role}>
@@ -59,17 +68,17 @@ function Corte({job,run,busy,account,enabled}){
     {enabled&&job.eligible===false&&<p className="text-sm text-gray-600">Pedido anterior a la activación. Sin publicación ni entrega automática.</p>}
     {job.model&&<p className="text-sm">Base 3D · {job.model}. Compara cara, orejas y pelaje con las fotos antes de aprobar.</p>}
     {job.warnings?.length>0&&<div className="bg-amber-50 text-amber-900 text-sm p-3 rounded-lg">{job.warnings.map((w,i)=><p key={i}>{w}</p>)}</div>}
-    <details className="text-sm"><summary className="cursor-pointer font-semibold">Selección de la familia</summary>
+    {!job.retake&&<details className="text-sm"><summary className="cursor-pointer font-semibold">Selección de la familia</summary>
       <p className="my-2">{Array.isArray(job.qualities)&&job.qualities.join(' · ')}</p>
       {Array.isArray(job.texts)&&job.texts.map((s,i)=><blockquote key={i} className="border-l-2 border-amber-500 pl-3 my-3 whitespace-pre-wrap break-words">{s}</blockquote>)}
-    </details>
-    {['revisar','error'].includes(job.state)&&<div className="flex gap-2 flex-wrap items-center">
+    </details>}
+    {!job.retake&&['revisar','error'].includes(job.state)&&<div className="flex gap-2 flex-wrap items-center">
       <select aria-label="Montaje" className="rounded-lg p-2 text-sm border border-gray-200 bg-white" value={choice} onChange={e=>setChoice(e.target.value)}>
         {Object.entries(styles).map(([v,label])=><option key={v} value={v}>{label}</option>)}
       </select>
       <Button variant="secondary" disabled={busy} onClick={()=>run(job.id+'/generar',{choice},'Nueva versión en cola.')}>{ready?'Crear otro corte':'Reintentar'}</Button>
     </div>}
-    {['revisar','aprobado'].includes(job.state)&&<div className="space-y-3 border-t border-gray-100 pt-4 text-sm">
+    {job.verifiedPet&&['revisar','aprobado'].includes(job.state)&&<div className="space-y-3 border-t border-gray-100 pt-4 text-sm">
       {job.state==='aprobado'&&<p className="text-green-800 font-semibold">Aprobado en Orbit</p>}
       {(job.state==='revisar'||mayPublish)&&<label className="flex items-start gap-2"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>Revisé el parecido del personaje con las fotos, el orden, los textos y el sonido.</label>}
       {job.state==='revisar'&&<Button disabled={!checked||!src||busy} onClick={()=>save(false)}>Aprobar sin publicar</Button>}
@@ -105,7 +114,8 @@ export default function CineOrbit({services,reload,openOrder,loading}){
     catch(e){if(v===version.current){setData(null);setError(e.message)}}
   },[])
   const update=useCallback(()=>{refresh();deliveries();reload()},[refresh,deliveries,reload])
-  const moving=data?.jobs.some(j=>['generando','en cola','subiendo','procesando'].includes(j.state))
+  const [versionPrivada,verPrivada]=useState('')
+  const moving=data&&[...data.jobs,...(data.retakes||[])].some(j=>['generando','en cola','subiendo','procesando'].includes(j.state))
   useEffect(()=>{
     refresh();deliveries()
     return()=>{version.current++;statusRequest.current++}
@@ -171,6 +181,16 @@ export default function CineOrbit({services,reload,openOrder,loading}){
         {data.last&&<span className="px-3 py-1 text-gray-500">Última lectura {new Date(data.last).toLocaleTimeString('es-CO')}</span>}
       </div>
       {data.problem&&<p className="text-amber-900 flex gap-2"><AlertTriangle/> Hay un problema de sincronización. Orbit volverá a intentarlo.</p>}
+      {!job&&data.retakes?.length>0&&<section aria-label="Correcciones privadas" className="rounded-xl border border-stone-200 bg-white p-4 space-y-2">
+        <h2 className="font-semibold text-[#263218]">Correcciones privadas</h2>
+        <p className="text-sm text-stone-600">Estas versiones permiten revisar el parecido. Los enlaces de YouTube se conservan.</p>
+        {data.retakes.map(c=><div key={c.cut} className="border-t border-stone-100 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>{c.name}</strong>
+          {c.digest?<Button size="sm" variant="secondary" onClick={()=>verPrivada(versionPrivada===c.cut?'':c.cut)}>{versionPrivada===c.cut?'Cerrar':'Ver corrección'}</Button>:
+            <span>{c.error||(c.state==='generando'?'Generando · '+c.progress+' %':'En cola')}</span>}</div>
+          {c.digest&&versionPrivada===c.cut&&<Corte job={c} busy={false}/>}
+        </div>)}
+      </section>}
       <details className="bg-white border border-gray-200 p-4 rounded-xl text-sm">
         <summary className="cursor-pointer"><Youtube className="inline text-red-600 mr-2" size={18}/>YouTube · {data.account?.title||'Sin conectar'}{!data.enabled?' · Publicación apagada':''}</summary>
         {data.admin?data.account?<Button variant="secondary" disabled={busy} onClick={()=>run('desconectar',{},'Canal desconectado de Orbit.')}>Desconectar de Orbit</Button>:
@@ -210,7 +230,7 @@ export default function CineOrbit({services,reload,openOrder,loading}){
               <p className="mt-1 text-xs text-stone-600 break-words">{row.note}</p></div>
             <div className="flex gap-3 flex-wrap items-center md:justify-end">
               {row.url&&<a href={row.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 font-semibold hover:underline"><Youtube size={17} className="text-red-600"/>Ver en YouTube</a>}
-              {row.job?.state==='caducado'&&<Button size="sm" disabled={busy} onClick={()=>run(row.job.id+'/generar',{choice:row.job.choice||'normal'},'Nuevo corte en cola. Requiere otra revisión.')}>Regenerar</Button>}
+              {row.job?.state==='caducado'&&<Button size="sm" disabled={busy} onClick={()=>run(row.job.id+'/generar',{choice:styles[row.job.choice]?row.job.choice:'normal'},'Nuevo corte en cola. Requiere otra revisión.')}>Regenerar</Button>}
               {row.job&&['revisar','aprobado','error'].includes(row.job.state)&&<Button size="sm" onClick={()=>{select(row.job.id+':'+row.job.cut);setMessage('')}}>{row.job.state==='error'?'Reintentar':'Editar'}</Button>}
               {row.order&&<Button size="sm" variant="secondary" onClick={()=>openOrder(row.id)}>Pedido</Button>}
             </div>

@@ -22,7 +22,7 @@ def put(pg,**params):
         else:pg[key].value=v
 
 class Prado:
-    def __init__(self,w=1280,h=540,felino=False,coat=None,landscape=False,french=False,shape=None,bib=0.,mask=0.):
+    def __init__(self,w=1280,h=540,felino=False,coat=None,landscape=False,french=False,shape=None,bib=0.,mask=0.,breed=None):
         self.felino=felino
         self.size=w,h
         headless=os.environ.get('CAMINO_EGL')=='1'
@@ -35,13 +35,14 @@ class Prado:
         self.covered = False
         surface = src('felino.frag' if felino else 'campa.frag')
         if self.memo:
-            self.model = (self.size, felino, french, tuple(shape or ()))
+            self.model = (self.size, felino, french, tuple(shape or ()),breed)
             surface = surface.replace('#version 330', '#version 330\n#define GEOMETRY')
             if not felino:
                 surface = surface.replace('uniform bool landscape,french;',
                     'uniform bool landscape; const bool french=' + ('true' if french else 'false') + ';')
         self.dog=program(FULL,surface)
         put(self.dog[0],coat=tuple(coat or (0.,0.,0.)),landscape=landscape,french=french,
+            beard=breed=='Schnauzer',english=breed=='Bulldog inglés',
             shape=tuple(float(x) for x in (shape or (1,1,1,1 if felino or french else -1))),bib=bib,faceMask=mask)
         self.grass=program(src('prado.vert'),"""#version 330
 in vec4 shade;in vec2 petal;flat in int flower;out vec4 frag;

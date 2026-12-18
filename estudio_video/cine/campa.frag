@@ -4,6 +4,7 @@ uniform vec2 size;
 uniform vec3 cam;
 uniform vec3 coat;
 uniform bool landscape,french;
+uniform bool beard,english;
 uniform vec4 shape;
 uniform float bib,faceMask;
 vec3 morph(vec3 q){
@@ -59,6 +60,12 @@ vec2 dog(vec3 p){
    d=soft(d,ell(q-vec3(0,-.065,.361),vec3(.174,.167,.207)),.065);
    d=soft(d,ell(a-vec3(.092,-.16,.431),vec3(.14,.116,.145)),.047);
    d=soft(d,ell(q-vec3(0,-.287,.342),vec3(.179,.092,.161)),.037);
+   if(beard){
+      vec3 whisk=a-vec3(.142,-.278,.394);
+      whisk.xy=rot(-.29)*whisk.xy;
+      d=soft(d,ell(whisk,vec3(.147,.218,.121)),.032);
+      d=soft(d,ell(a-vec3(.218,.134,.331),vec3(.137,.051,.064)),.027);
+   }
    }
  }
  vec2 hit=vec2(d,1.);
@@ -70,6 +77,7 @@ vec2 dog(vec3 p){
      float shell=ell(e,vec3(.169,.327,.097));
      shell=max(shell,-ell(e-vec3(.0,.026,.072),vec3(.133,.261,.086)));
      if(shape.w<0.)shell=ell(a-vec3(.389,.182,.042),vec3(.132,.175,.146));
+     if(english)shell=ell(a-vec3(.422,.17,.045),vec3(.15,.151,.168));
      hit=take(hit,shell,2.);
      vec3 eye=a-vec3(.236,.025,.298);
      eye.xz=rot(.31)*eye.xz;
@@ -188,6 +196,16 @@ vec3 shade(vec3 p,vec3 rd,float typ){
    fur=mix(vec3(.212,.072,.028),fur,smoothstep(.006,.011,lip));
  }
  float strands=sin(a.x*117.+a.z*74.+4.*sin(16.*a.y+7.*a.z))*sin(a.z*181.-a.x*74.+6.*a.y);
+ if(beard && typ==1. && a.z>.24){
+   float fringe=max(1.-smoothstep(-.24,-.11,a.y),smoothstep(.075,.13,a.y)*(1.-smoothstep(.15,.19,a.y)));
+   fur=mix(fur,min(vec3(1.),coat*1.22+.09),fringe*(.73+.19*sin(160.*a.x+8.*a.y)));
+ }
+ if(english && typ==1. && a.z>.17){
+   float stripe=1.-smoothstep(.046,.11,a.x);
+   float muzzle=1.-smoothstep(-.21,-.065,a.y);
+   float white=smoothstep(.46,.71,coat.r)*max(stripe,muzzle);
+   fur=mix(fur,coat*1.08,.88*white);
+ }
  fur*=.99+.064*strands+.066*(hash(floor(p.xz*520.+p.y*60.))-.5);
  vec3 spec=vec3(0);
  vec3 h=normalize(sun-rd);
