@@ -4,7 +4,7 @@
 // diseña a mano. La meta es que los agentes de IA los diseñen a partir de las
 // fotos que sube la familia y que el equipo solo imprima, arme y entregue.
 //
-// El altar se revisa en la cola sin cambiar el estado de Producción.
+// Los altares y photobooks se revisan en la cola sin cambiar el estado de Producción.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
@@ -58,6 +58,20 @@ export default function Studio() {
       .catch(e => setErrorConfig(e.message || 'No se pudo leer la configuración'))
     cargarDatos()
   }, [cargarDatos])
+
+  // Refrescar también cuando el portal agrega el primer trabajo automático.
+  useEffect(() => {
+    if (vista !== 'cola') return
+    const actualizar = () => {
+      if (!document.hidden) cargarDatos()
+    }
+    const timer = setInterval(actualizar, 30000)
+    document.addEventListener('visibilitychange', actualizar)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', actualizar)
+    }
+  }, [vista, cargarDatos])
 
   const piezas = useMemo(() => armarPiezas(catalogo, cola), [catalogo, cola])
 

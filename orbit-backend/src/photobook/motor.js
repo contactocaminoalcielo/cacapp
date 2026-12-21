@@ -62,6 +62,7 @@ export function encuadrar(f, hueco, o = {}) {
   return {
     css: `width:${r2(100 / vw)}%;height:${r2(100 / vh)}%;left:${r2(-izq / vw * 100)}%;top:${r2(-arr / vh * 100)}%`,
     perdida: 1 - (ix * iy) / (bw * bh) + (borde < 0.08 ? 1 : 0),
+    ventana: { izq, arr, vw, vh },
     dpi: (vw * f.w) / (hueco.w / 25.4),
     z,
   }

@@ -58,6 +58,12 @@ export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
 
   return (
     <div className="space-y-5 pb-16 xl:pb-0">
+      {pieza !== 'altar' && <aside className="studio-card p-5">
+        <h2 className="font-serif text-xl text-[#0B1D4F]">Photobooks oficiales</h2>
+        <p className="mt-1 text-sm text-gray-700">En Cola, Orbit genera Mi fotoaventura, Pasaporte de aventuras y Luz de bosque con las mismas 29 fotos.</p>
+        <p className="mt-1 text-xs text-gray-500">Los controles de boceto de esta pantalla solo modifican la vista de prueba. Las tres plantillas de impresión mantienen sus colores, medidas y guías.</p>
+        <button type="button" onClick={() => irA('cola', 'photobook')} className="mt-3 cursor-pointer text-sm font-bold text-[#1A5CD8]">Ver photobooks en la cola →</button>
+      </aside>}
       {/* Qué pieza se está diseñando */}
       <div className="flex flex-wrap items-center gap-2">
         {piezas.map(p => {

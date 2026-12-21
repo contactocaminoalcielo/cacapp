@@ -15,7 +15,7 @@ import sharp from 'sharp'
 const LADO_IMPRENTA = 2400     // px; el portal entrega ~1200, un reemplazo puede traer 4000+
 const LADO_MINI     = 520
 const LADO_VISION   = 560      // 20 × 20 teselas de 28 px: por debajo de cualquier límite de la API
-const STORAGE_BASE  = process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/'
+const STORAGE_BASE  = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/, '') + '/'
 const BUCKET        = STORAGE_BASE + 'object/public/fotos-clientes/'
 const MAX_BYTES     = 30 * 1024 * 1024
 
@@ -23,16 +23,36 @@ const aDataUri = buf => 'data:image/jpeg;base64,' + buf.toString('base64')
 
 /** Solo se descargan fotos del bucket del portal: nunca una URL cualquiera. */
 export function esUrlDeFotos(url) {
-  return typeof url === 'string' && url.startsWith(BUCKET) && !url.includes('..')
+  if (typeof url !== 'string' || !url.startsWith(BUCKET)) return false
+  try {
+    const normalizada = new URL(url)
+    return normalizada.href.startsWith(BUCKET) && normalizada.pathname.length > new URL(BUCKET).pathname.length &&
+      !decodeURIComponent(normalizada.pathname).split(/[\\/]/).includes('..')
+  } catch { return false }
+}
+
+// El portal guarda /servicio/recordatorio/archivo, o /servicio/oferta-ID/archivo
+// si la familia añadió el photobook al confirmar el formulario.
+export function esFotoDelPedido(url, item) {
+  if (!esUrlDeFotos(url)) return false
+  const resto = url.slice(BUCKET.length).split('/')
+  return resto.length === 3 && resto[0] === String(item.servicio_id) &&
+    (resto[1] === item.id || (!!item.oferta && resto[1] === 'oferta-' + item.oferta)) &&
+    /^[\w-]+\.(jpe?g|webp|png|heic|heif)$/i.test(resto[2])
 }
 
 export async function descargar(url) {
   if (!esUrlDeFotos(url)) throw new Error('La foto no está en el almacenamiento de Orbit')
-  const r = await fetch(url, { signal: AbortSignal.timeout(20000) })
+  const r = await fetch(url, { signal: AbortSignal.timeout(20000), redirect: 'error' })
   if (!r.ok) throw new Error(`No se pudo descargar (${r.status})`)
-  const buf = Buffer.from(await r.arrayBuffer())
-  if (buf.length > MAX_BYTES) throw new Error('La foto pesa demasiado')
-  return buf
+  let bytes = 0
+  const partes = []
+  for await (const chunk of r.body) {
+    bytes += chunk.length
+    if (bytes > MAX_BYTES) throw new Error('La foto pesa demasiado')
+    partes.push(chunk)
+  }
+  return Buffer.concat(partes)
 }
 
 /**

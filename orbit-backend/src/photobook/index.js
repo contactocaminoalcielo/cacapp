@@ -1,42 +1,23 @@
-// Photobook automático (Orbit Studio) — rutas y cola de generación.
-//
-// Pedido de David, 2026-12-21: «se reciben las imágenes seleccionadas por el
-// cliente y Orbit nos genera el PDF ya listo para imprimir, con las fotos
-// totalmente acomodadas, mejoradas de calidad, brillo y ajustes necesarios […]
-// Orbit generaría 2 versiones para elegir una».
-//
-// El recorrido de un trabajo:
-//   1. fotos.js     baja las fotos del portal y las mejora
-//   2. curador.js   la IA dice dónde está la mascota y de qué va cada foto
-//   3. motor.js     arma el libro en dos acomodos (A y B)
-//   4. pdf.js       imprime, por cada versión: el libro página a página, el
-//                   PLIEGO de imprenta (32 × 45, 2 caras) y una lámina de vista
-//
-// Va en una cola de UNO: un libro son ~30 fotos en memoria y seis renders de
-// Chromium; dos a la vez dejarían al backend sin aire para lo demás.
-//
-// Nadie imprime sin mirar: el trabajo termina en LISTO con las dos versiones y
-// una persona escoge (POST …/elegir). El estado del recordatorio en Producción
-// NO se toca desde aquí.
+// Orbit Studio. Cola de un pedido a la vez. Las tres propuestas comparten la
+// selección de la familia y la lectura del Curador. Producción decide aparte.
 import fs from 'fs'
+import { createHash } from 'node:crypto'
 import path from 'path'
 import { pool, log } from '../db.js'
-import { renderPdf, renderImagen } from '../pdf.js'
-import { FUENTES_CSS, LOGO } from '../pdf-recursos.js'
-import { componer, altoLamina, LAMINA, MIN_FOTOS, PLIEGO } from './motor.js'
-import { descargar, preparar, esUrlDeFotos } from './fotos.js'
+import { variantes, CANTIDAD, medidas } from './oficiales.js'
+import { generarOficiales } from './imprenta.js'
+import { descargar, preparar, esFotoDelPedido } from './fotos.js'
 import { curar } from './curador.js'
 
 const MOD = '[photobook]'
 const DIR = process.env.STUDIO_DATA_DIR || path.join(process.env.MEMORIAL_DATA_DIR || '/data/memoriales', '..', 'studio')
-const RENDER_MS = Number(process.env.STUDIO_RENDER_MS || 180000)
 const ES_PHOTOBOOK = /photo\s*book|fotolibro|foto aventura|álbum|album/i   // el mismo patrón de src/lib/studio.js
-const ARCHIVOS = {
-  'A-lamina.jpg': 'image/jpeg', 'A-libro.pdf': 'application/pdf', 'A-pliego.pdf': 'application/pdf',
-  'B-lamina.jpg': 'image/jpeg', 'B-libro.pdf': 'application/pdf', 'B-pliego.pdf': 'application/pdf',
-}
+// Los trabajos antiguos A/B se pueden consultar y elegir mientras sigan disponibles.
+const formatos = { 'lamina.jpg': 'image/jpeg', 'libro.pdf': 'application/pdf', 'pliego.pdf': 'application/pdf' }
+const disponibles = ['A', ...variantes]
+const ARCHIVOS = new Map(disponibles.flatMap(v =>
+  Object.entries(formatos).map(([tipo, mime]) => [v + '-' + tipo, mime])))
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const VARIANTES = ['A', 'B']
 
 const carpeta = id => path.join(DIR, id)
 
@@ -61,8 +42,11 @@ async function configCurador() {
 
 async function datosDelItem(srId) {
   const { rows } = await pool.query(
-    `SELECT sr.id, sr.imagenes_cliente_urls, r.nombre AS recordatorio,
-            m.nombre AS mascota, e.nombre AS especie
+    `SELECT sr.id, sr.servicio_id, sr.imagenes_cliente_urls, concat_ws(' ', r.nombre, r.nombre_cliente) AS recordatorio,
+            (SELECT o.oferta_id FROM public.oferta_respuestas o
+              WHERE o.servicio_recordatorio_id = sr.id AND o.servicio_id = s.id LIMIT 1) AS oferta,
+            m.nombre AS mascota, e.nombre AS especie, sr.estado, sr.origen,
+            s.fecha_imagenes_recibidas, s.estado AS estado_servicio
        FROM public.servicio_recordatorios sr
        JOIN public.recordatorios r ON r.id = sr.recordatorio_id
        JOIN public.servicios s     ON s.id = sr.servicio_id
@@ -74,28 +58,44 @@ async function datosDelItem(srId) {
   return rows[0] || null
 }
 
+// Cada sustitución del portal tiene una URL nueva. El identificador evita
+// registrar direcciones de la familia en el informe accesible desde Studio.
+function fuente(item) {
+  return createHash('sha256').update(JSON.stringify([item.id, item.mascota, item.imagenes_cliente_urls])).digest('hex')
+}
+
 // ─── El trabajo ──────────────────────────────────────────────────────────────
-async function generar(id) {
+async function generar({ id, seleccion, automatico = false }) {
   const { rows } = await pool.query(`SELECT servicio_recordatorio_id FROM public.studio_trabajos WHERE id = $1`, [id])
   if (!rows[0]) return
   const item = await datosDelItem(rows[0].servicio_recordatorio_id)
   if (!item) throw new Error('El recordatorio ya no existe')
-  const urls = (item.imagenes_cliente_urls || []).filter(esUrlDeFotos)
   const avisos = []
+  const actuales = item.imagenes_cliente_urls || []
+  if (automatico) {
+    if (!item.fecha_imagenes_recibidas || !['PENDIENTE', 'EN_PROCESO'].includes(item.estado) ||
+        ['CANCELADO', 'ENTREGADO'].includes(item.estado_servicio) || item.origen === 'REMOVIDO' ||
+        !ES_PHOTOBOOK.test(item.recordatorio || '') || /memorial|short|video|youtube/i.test(item.recordatorio))
+      throw new Error('Este pedido ya no está pendiente de diseño.')
+    if (actuales.length !== CANTIDAD || !actuales.every(url => esFotoDelPedido(url, item)))
+      throw new Error('Revisa que las 29 fotos del pedido estén disponibles en el portal.')
+    if (!item.mascota?.trim()) throw new Error('Completa el nombre de la mascota para la portada.')
+    seleccion = actuales.map((url, indice) => ({ indice, url }))
+  }
+  if (seleccion.some(({ indice, url }) => actuales[indice] !== url))
+    throw new Error('Las fotos cambiaron desde la selección. Vuelve a generar con la lista actualizada.')
 
-  // 1) Bajar y mejorar. Una foto que no se puede leer no detiene el libro.
+  // No entregar una versión incompleta si falla una descarga o el revelado.
   const fotos = []
-  for (let i = 0; i < urls.length; i++) {
-    await marcar(id, { estado: 'GENERANDO', progreso: `Mejorando las fotos (${i + 1} de ${urls.length})` })
+  for (const { indice, url } of seleccion) {
+    await marcar(id, { estado: 'GENERANDO', progreso: 'Mejorando las fotos (' + (fotos.length + 1) + ' de ' + seleccion.length + ')' })
     try {
-      fotos.push({ id: i + 1, ...(await preparar(await descargar(urls[i]))) })
+      fotos.push({ id: indice + 1, ...(await preparar(await descargar(url))) })
     } catch (e) {
-      avisos.push(`La foto ${i + 1} no se pudo usar: ${e.message}`)
-      log(MOD, id, `foto ${i + 1} descartada:`, e.message)
+      log(MOD, id, 'No se pudo preparar la foto', indice + 1, e.message)
+      throw new Error('No se pudo abrir la foto ' + (indice + 1) + '. Revísala y vuelve a generar el álbum completo.')
     }
   }
-  if (fotos.length < MIN_FOTOS)
-    throw new Error(`Solo ${fotos.length} foto${fotos.length === 1 ? '' : 's'} se pudo usar y el photobook necesita al menos ${MIN_FOTOS}`)
 
   // 2) Curador.
   const cfg = await configCurador()
@@ -106,42 +106,27 @@ async function generar(id) {
   })
   fotos.forEach((f, i) => Object.assign(f, lecturas[i]))
   const sinIa = lecturas.filter(l => l.origen !== 'ia').length
-  if (!cfg.activo) avisos.push('El Curador está apagado: las fotos van con encuadre centrado y sin capítulos.')
+  if (!cfg.activo) avisos.push('El Curador está apagado. Revisa los encuadres centrados antes de imprimir.')
   else if (sinIa) avisos.push(`${sinIa} foto${sinIa === 1 ? '' : 's'} sin lectura de la IA: va${sinIa === 1 ? '' : 'n'} con encuadre centrado. Revísala${sinIa === 1 ? '' : 's'}.`)
 
-  // 3) y 4) Dos acomodos, tres archivos cada uno.
-  fs.mkdirSync(carpeta(id), { recursive: true })
-  const recursos = { fuentesCss: FUENTES_CSS, logo: LOGO }
-  const versiones = {}
-  for (const v of VARIANTES) {
-    await marcar(id, { progreso: `Armando la versión ${v}` })
-    const libro = componer({ fotos, variante: v, datos: { nombre: item.mascota }, recursos })
-    const guardar = (nombre, buf) => fs.promises.writeFile(path.join(carpeta(id), `${v}-${nombre}`), buf)
-    await guardar('lamina.jpg', await renderImagen({ html: libro.lamina, ancho: LAMINA.ancho, alto: altoLamina(libro.paginas.length), timeoutMs: RENDER_MS }))
-    await marcar(id, { progreso: `Imprimiendo la versión ${v}` })
-    await guardar('libro.pdf', await renderPdf({ html: libro.html, timeoutMs: RENDER_MS }))
-    await guardar('pliego.pdf', await renderPdf({ html: libro.pliego, timeoutMs: RENDER_MS }))
-    const cortes = libro.informe.filter(x => x.perdida > 0.15)
-    const flojas = libro.informe.filter(x => x.dpi < 150)
-    versiones[v] = {
-      paginas: libro.paginas.length,
-      plan: libro.paginas.map(p => ({ n: p.n, tipo: p.layout || p.tipo, cap: p.cap || null, fotos: p.fotos.map(f => f.id) })),
-      sobrantes: libro.sobrantes.map(f => f.id),
-      cortes: cortes.map(x => ({ pag: x.pag, foto: x.foto })),
-      baja_resolucion: flojas.map(x => ({ pag: x.pag, foto: x.foto, dpi: x.dpi })),
-    }
-  }
-  if (versiones.A.sobrantes.length)
-    avisos.push(`Llegaron ${fotos.length} fotos y caben ${fotos.length - versiones.A.sobrantes.length}: quedaron por fuera las de menor nota.`)
+  await fs.promises.mkdir(carpeta(id), { recursive: true })
+  const versiones = await generarOficiales({
+    fotos, nombre: item.mascota, carpeta: carpeta(id),
+    progreso: texto => marcar(id, { progreso: texto }),
+  })
 
+  const final = await datosDelItem(item.id)
+  if (!final || fuente(item) !== fuente(final))
+    throw new Error('Cambiaron las fotos o el nombre durante la generación. Actualiza el pedido y vuelve a generar.')
   await marcar(id, {
     estado: 'LISTO', progreso: null, error: null,
     resultado: {
-      mascota: item.mascota, fotos: fotos.length, recibidas: urls.length, avisos, versiones,
-      pliego_mm: [PLIEGO.w, PLIEGO.h], curador: { activo: cfg.activo, nivel: cfg.nivel, sin_lectura: sinIa },
+      automatico, fuente: fuente(item), mascota: item.mascota, fotos: fotos.length, recibidas: actuales.length, avisos, versiones,
+      seleccion: fotos.map(f => f.id), ajustes: fotos.map(f => f.ajuste),
+      pliego_mm: medidas, guias_corte: 3, curador: { activo: cfg.activo, nivel: cfg.nivel, sin_lectura: sinIa },
     },
   })
-  log(MOD, id, `listo: ${fotos.length} fotos, ${versiones.A.paginas} páginas`)
+  log(MOD, id, `listo: ${fotos.length} fotos, ${variantes.length} diseños`)
   await borrarAnteriores(rows[0].servicio_recordatorio_id, id)
 }
 
@@ -149,7 +134,8 @@ async function generar(id) {
 async function borrarAnteriores(srId, actual) {
   try {
     const { rows } = await pool.query(
-      `SELECT id FROM public.studio_trabajos WHERE servicio_recordatorio_id = $1 AND id <> $2`, [srId, actual])
+      `SELECT id FROM public.studio_trabajos WHERE servicio_recordatorio_id = $1 AND pieza = 'photobook'
+          AND estado IN ('LISTO','ERROR') AND created_at < (SELECT created_at FROM public.studio_trabajos WHERE id = $2)`, [srId, actual])
     for (const r of rows) await fs.promises.rm(carpeta(r.id), { recursive: true, force: true })
   } catch (e) { log(MOD, 'limpieza:', e.message) }
 }
@@ -161,28 +147,61 @@ async function atender() {
   if (ocupado) return
   ocupado = true
   try {
-    for (let id; (id = cola.shift());) {
-      try { await generar(id) }
+    while (cola.length) {
+      const pedido = cola.shift()
+      const { id } = pedido
+      try { await generar(pedido) }
       catch (e) {
         log(MOD, id, 'falló:', e.message)
+        await fs.promises.rm(carpeta(id), { recursive: true, force: true }).catch(() => {})
         await marcar(id, { estado: 'ERROR', progreso: null, error: String(e.message || e).slice(0, 500) }).catch(() => {})
       }
     }
   } finally { ocupado = false }
 }
 
-/** Al arrancar: lo que quedó a medias por un reinicio se marca, no se deja colgado. */
+// El disparador 259 deja el pedido en la BD sin esperar al render ni a la IA.
+// Se reclama solo una fila libre y comparte el turno con los pedidos manuales.
+let consultando = false
+let reloj
+export async function revisarAutomaticos() {
+  if (ocupado || consultando || cola.length) return
+  consultando = true
+  try {
+    const { rows } = await pool.query(
+      `UPDATE public.studio_trabajos SET estado = 'GENERANDO', progreso = 'Revisando las fotos', updated_at = now()
+        WHERE id = (
+          SELECT id FROM public.studio_trabajos
+           WHERE estado = 'EN_COLA' AND pieza = 'photobook' AND resultado->>'automatico' = 'true'
+           ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+        ) RETURNING id`)
+    if (rows[0]) {
+      cola.push({ id: rows[0].id, automatico: true })
+      await atender()
+    }
+  } catch (e) {
+    if (e.code !== '42P01') log(MOD, 'cola automática:', e.message)
+  } finally { consultando = false }
+}
+
+/** Se conservan los pedidos automáticos pendientes al reiniciar el servidor. */
 export async function recuperarPhotobooks() {
   try {
     const { rowCount } = await pool.query(
       `UPDATE public.studio_trabajos
           SET estado = 'ERROR', progreso = NULL, updated_at = now(),
               error = 'El servidor se reinició mientras se generaba. Vuelve a generar.'
-        WHERE estado IN ('EN_COLA', 'GENERANDO')`)
+        WHERE pieza = 'photobook' AND (estado = 'GENERANDO' OR
+              (estado = 'EN_COLA' AND resultado->>'automatico' IS DISTINCT FROM 'true'))`)
     if (rowCount) log(MOD, `${rowCount} trabajo(s) a medias marcados como error`)
   } catch (e) {
     // Sin la migración 257 la tabla no existe: el resto del backend sigue igual.
     log(MOD, 'recuperación omitida:', e.message)
+  }
+  if (!reloj) {
+    reloj = setInterval(revisarAutomaticos, 15000)
+    reloj.unref()
+    void revisarAutomaticos()
   }
 }
 
@@ -196,9 +215,15 @@ export async function generarPhotobook(req, res) {
     if (!item) return res.status(404).json({ error: 'Ese recordatorio no existe' })
     if (!ES_PHOTOBOOK.test(item.recordatorio || ''))
       return res.status(422).json({ error: 'Por ahora Orbit Studio solo genera el photobook' })
-    const n = (item.imagenes_cliente_urls || []).filter(esUrlDeFotos).length
-    if (n < MIN_FOTOS)
-      return res.status(422).json({ error: `Hay ${n} foto${n === 1 ? '' : 's'} y el photobook necesita al menos ${MIN_FOTOS}` })
+    const urls = item.imagenes_cliente_urls || []
+    const indices = req.body?.indices ?? urls.map((_, i) => i)
+    if (!Array.isArray(indices) || indices.length !== CANTIDAD || new Set(indices).size !== CANTIDAD ||
+        indices.some(i => !Number.isInteger(i) || i < 0 || i >= urls.length))
+      return res.status(422).json({ error: 'Selecciona exactamente 29 fotos del pedido.' })
+    const seleccion = indices.map(indice => ({ indice, url: urls[indice] }))
+    const invalida = seleccion.find(f => !esFotoDelPedido(f.url, item))
+    if (invalida) return res.status(422).json({ error: 'Revisa la foto ' + (invalida.indice + 1) + '. Debe pertenecer a este pedido del portal.' })
+    if (!item.mascota?.trim()) return res.status(422).json({ error: 'Completa el nombre de la mascota para la portada.' })
     const { rows } = await pool.query(
       `INSERT INTO public.studio_trabajos (servicio_recordatorio_id, pieza, estado, progreso, creado_por)
        VALUES ($1, 'photobook', 'EN_COLA', 'En cola', $2)
@@ -207,7 +232,7 @@ export async function generarPhotobook(req, res) {
       [srId, req.personal.id]
     )
     if (!rows[0]) return res.status(409).json({ error: 'Ese photobook ya se está generando' })
-    cola.push(rows[0].id)
+    cola.push({ id: rows[0].id, seleccion })
     atender()
     res.json({ ok: true, id: rows[0].id })
   } catch (e) {
@@ -216,31 +241,44 @@ export async function generarPhotobook(req, res) {
   }
 }
 
-/** GET /studio/photobook/:id/archivo/:nombre  → A-lamina.jpg · A-libro.pdf · A-pliego.pdf (y B-…) */
+/** GET /studio/photobook/:id/archivo/:nombre  → lámina, libro o pliego elegido */
 export async function archivoPhotobook(req, res) {
   const { id, nombre } = req.params
-  if (!UUID.test(id) || !ARCHIVOS[nombre]) return res.status(404).json({ error: 'No existe' })
+  if (!UUID.test(id) || !ARCHIVOS.has(nombre)) return res.status(404).json({ error: 'No existe' })
   const ruta = path.join(carpeta(id), nombre)
+  if (nombre.endsWith('-pliego.pdf')) {
+    try {
+      const { rows } = await pool.query(
+        "SELECT servicio_recordatorio_id, resultado->>'fuente' AS fuente FROM public.studio_trabajos WHERE id = $1 AND estado = 'LISTO' AND elegida = $2",
+        [id, nombre.split('-')[0]])
+      if (!rows[0]) return res.status(409).json({ error: 'Elige este diseño antes de descargar su pliego.' })
+      if (rows[0].fuente) {
+        const item = await datosDelItem(rows[0].servicio_recordatorio_id)
+        if (!item || fuente(item) !== rows[0].fuente)
+          return res.status(409).json({ error: 'El pedido cambió. Vuelve a generar y revisar el photobook antes de imprimir.' })
+      }
+    } catch { return res.status(500).json({ error: 'No se pudo verificar el diseño elegido.' }) }
+  }
   if (!fs.existsSync(ruta)) return res.status(404).json({ error: 'Ese archivo ya no está. Vuelve a generar.' })
-  res.setHeader('Content-Type', ARCHIVOS[nombre])
-  res.setHeader('Cache-Control', 'private, max-age=3600')
+  res.setHeader('Content-Type', ARCHIVOS.get(nombre))
+  res.setHeader('Cache-Control', 'private, no-store')
   if (req.query.descargar) res.setHeader('Content-Disposition', `attachment; filename="photobook-${nombre}"`)
-  fs.createReadStream(ruta).pipe(res)
+  fs.createReadStream(ruta).on('error', () => res.destroy()).pipe(res)
 }
 
-/** POST /studio/photobook/:id/elegir  { variante: 'A' | 'B' } */
+/** POST /studio/photobook/:id/elegir  { variante } */
 export async function elegirPhotobook(req, res) {
   const { id } = req.params
   const variante = String(req.body?.variante || '')
-  if (!UUID.test(id) || !VARIANTES.includes(variante)) return res.status(400).json({ error: 'Elige la versión A o la B' })
+  if (!UUID.test(id) || !disponibles.includes(variante)) return res.status(400).json({ error: 'Elige uno de los diseños del pedido' })
   try {
     const { rowCount } = await pool.query(
       `UPDATE public.studio_trabajos
           SET elegida = $2, elegida_por = $3, elegida_at = now(), updated_at = now()
-        WHERE id = $1 AND estado = 'LISTO'`,
+        WHERE id = $1 AND estado = 'LISTO' AND (resultado->'versiones') ? $2::text`,
       [id, variante, req.personal.id]
     )
-    if (!rowCount) return res.status(409).json({ error: 'Ese photobook todavía no está listo' })
+    if (!rowCount) return res.status(409).json({ error: 'Ese diseño no está disponible en este pedido' })
     res.json({ ok: true })
   } catch (e) {
     log(MOD, 'elegir:', e.message)

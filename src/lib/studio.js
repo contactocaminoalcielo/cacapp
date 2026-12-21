@@ -5,7 +5,7 @@
 // ajustar de cada diseño, y de dónde se lee/guarda. Las vistas están en
 // src/pages/studio/.
 //
-// El motor del altar lee la configuración guardada en el servidor (256 y 258).
+// El altar y el photobook leen los ajustes de Studio guardados en el servidor.
 import {
   Images, Palette, LayoutTemplate, Feather, ShieldCheck, Printer,
 } from 'lucide-react'
@@ -19,9 +19,9 @@ import { FECHA_CORTE } from '@/lib/constants'
 // porque "creatividad" no significa nada para quien revisa sangrados.
 export const AGENTES = [
   {
-    clave: 'curador', nombre: 'Curador', rol: 'Elige las fotos', icono: Images,
+    clave: 'curador', nombre: 'Curador', rol: 'Analiza las fotos', icono: Images,
     color: '#0EA5E9', suave: '#E0F2FE',
-    descripcion: 'Mira todas las fotos que subió la familia, descarta las borrosas o repetidas y arma el orden de la historia.',
+    descripcion: 'Identifica el rostro, la zona que debe conservarse y la nitidez de cada foto. El álbum conserva las 29 seleccionadas.',
     dial: { etiqueta: 'Exigencia', bajo: 'Usa casi todas', alto: 'Solo las mejores', inicial: 60 },
   },
   {
@@ -67,7 +67,7 @@ export const NIVELES = [
 // cuántas fotos pide cada una y cuántas hay por hacer. `patron` cubre el nombre
 // interno Y el que ve la familia (migr. 212: Portarretrato → «Cristal con…»).
 export const PIEZAS = [
-  { clave: 'photobook',     nombre: 'Photobook',     lema: 'Mi foto aventura',           patron: /photo\s*book|fotolibro|foto aventura|álbum|album/i, etapa: 'construccion' },
+  { clave: 'photobook',     nombre: 'Photobook',     lema: 'Tres diseños oficiales',           patron: /photo\s*book|fotolibro|foto aventura|álbum|album/i, etapa: 'disponible' },
   { clave: 'altar',         nombre: 'Altar de vida', lema: 'Retrato para imprimir',     patron: /\baltar\b/i,             etapa: 'disponible' },
   { clave: 'postales',      nombre: 'Postales',      lema: 'Para regalar y guardar',     patron: /postal/i,                etapa: 'proxima' },
   { clave: 'portarretrato', nombre: 'Portarretrato', lema: 'Su mejor foto, con dedicatoria', patron: /portarretrato|cristal/i, etapa: 'proxima' },
@@ -77,8 +77,7 @@ export const PIEZAS = [
 const ES_DIGITAL = /memorial|short|video|youtube/i
 
 // ─── Diseño del photobook ────────────────────────────────────────────────────
-// 🟡 Medidas y páginas son un punto de partida: hay que confirmarlas contra el
-// photobook que hoy se imprime antes de generar el primero.
+// Ajustes para el simulador. Las plantillas de impresión tienen medidas fijas.
 export const FORMATOS = [
   { clave: 'cuadrado_20',   nombre: 'Cuadrado 20 × 20',   ancho: 200, alto: 200 },
   { clave: 'cuadrado_15',   nombre: 'Cuadrado 15 × 15',   ancho: 150, alto: 150 },
@@ -285,10 +284,10 @@ export const piezaDeFila = fila => {
 
 export const tieneFotos = f => !!(f.imagen_cliente_url || f.imagenes_cliente_urls?.some(Boolean))
 
-// ─── Photobook automático (migración 257 · orbit-backend/src/photobook) ──────
-// El backend baja las fotos del cliente, las mejora, las acomoda y entrega DOS
+// ─── Photobook automático (migraciones 257 y 259 · orbit-backend/src/photobook) ──────
+// El backend baja las fotos del cliente, las mejora, las acomoda y entrega tres
 // versiones del libro. Aquí solo se pide, se mira cómo va y se escoge.
-export const MIN_FOTOS_PHOTOBOOK = 8
+export const FOTOS_PHOTOBOOK = 29
 export const TRABAJO_VIVO = ['EN_COLA', 'GENERANDO']
 
 /**
@@ -312,12 +311,12 @@ export async function cargarTrabajos() {
   return { disponible: true, porItem }
 }
 
-export const generarPhotobook = srId =>
-  orbitApi('/studio/photobook/generar', { method: 'POST', body: { sr_id: srId } })
+export const generarPhotobook = (srId, indices) =>
+  orbitApi('/studio/photobook/generar', { method: 'POST', body: { sr_id: srId, indices } })
 
 export const elegirVersion = (trabajoId, variante) =>
   orbitApi(`/studio/photobook/${trabajoId}/elegir`, { method: 'POST', body: { variante } })
 
-/** 'A-lamina.jpg' · 'A-pliego.pdf' · 'A-libro.pdf' (y B-…). Devuelve un Blob. */
+/** Archivos por diseño. El pliego se solicita después de elegir. */
 export const archivoPhotobook = (trabajoId, nombre, signal) =>
   orbitApiBlob(`/studio/photobook/${trabajoId}/archivo/${nombre}`, { signal })

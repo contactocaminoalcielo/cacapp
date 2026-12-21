@@ -67,8 +67,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
                 Hola{nombre ? <>, <em className="not-italic" style={{ color: '#F5C842' }}>{nombre}</em></> : ''}
               </h1>
               <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-white/80">
-                Aquí los agentes diseñan los recordatorios de cada familia.
-                Tu equipo solo imprime, arma y entrega.
+                Orbit prepara el altar y tres versiones del photobook. Tu equipo revisa los diseños y elige cuál imprimir.
               </p>
               <div className="mt-5 grid max-w-md grid-cols-3 gap-2.5">
                 <Dato valor={n(cola.length)} texto="Piezas por diseñar" />
@@ -117,7 +116,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
 
           <p className="mt-4 flex gap-2 rounded-xl bg-[#F4F7FF] px-3 py-2.5 text-[12px] leading-relaxed text-[#2A4A8C]">
             <Info size={15} className="mt-0.5 shrink-0" />
-            <span>{config.agentes.general.autopiloto ? 'Al recibir la foto del altar, Orbit prepara el PDF.' : 'Piloto en pausa. Puedes generar cada altar desde la cola.'} Allí verás la prueba y el informe de los agentes.</span>
+            <span>{config.agentes.general.autopiloto ? 'Orbit prepara el altar con su foto y los tres photobooks cuando la familia confirma el envío de 29 fotos.' : 'Piloto en pausa. Genera los pedidos desde la cola.'} Allí verás la prueba y el informe de los agentes.</span>
           </p>
         </section>
 
@@ -126,7 +125,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
           <div className="mb-3 flex items-end justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-bold text-[#0B1D4F]">Piezas del estudio</h2>
-              <p className="text-[12px] text-gray-500">Elige el frente del altar o configura el photobook.</p>
+              <p className="text-[12px] text-gray-500">Elige el frente del altar o compara los photobooks de la cola.</p>
             </div>
           </div>
           <motion.div variants={staggerContainer} initial="initial" animate="animate"
@@ -137,7 +136,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
               const Caja = primera ? 'button' : 'div'
               return (
                 <motion.div key={p.clave} variants={cardVariants} transition={CARD_TRANSITION}>
-                  <Caja {...(primera ? { type: 'button', onClick: () => irA('disenos', p.clave) } : {})}
+                  <Caja {...(primera ? { type: 'button', onClick: () => irA(p.clave === 'photobook' ? 'cola' : 'disenos', p.clave) } : {})}
                     className={`studio-card group block w-full overflow-hidden text-left ${primera ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lg' : ''}`}
                     style={primera ? { outline: `2px solid ${c}22`, transition: 'transform .18s ease, box-shadow .18s ease' } : undefined}>
                     <div className="h-[104px] p-2" style={{ background: fondo }}>
@@ -184,8 +183,8 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-gray-100 bg-gray-50 px-3 py-2.5">
             {humana ? <Lock size={15} className="mt-0.5 shrink-0 text-emerald-600" /> : <LockOpen size={15} className="mt-0.5 shrink-0 text-amber-600" />}
             <p className="text-[11.5px] leading-snug text-gray-600">
-              <strong className="text-gray-800">{humana ? 'Aprobación humana activa.' : 'Sin aprobación humana.'}</strong>{' '}
-              {humana ? 'Revisa la prueba antes de descargar el PDF.' : 'Solo se liberan automáticamente las pruebas sin alertas.'}
+              <strong className="text-gray-800">{humana ? 'Aprobación humana activa.' : 'Aprobación automática de altares.'}</strong>{' '}
+              {humana ? 'Revisa la prueba antes de descargar el PDF.' : 'El equipo siempre elige el photobook antes de descargar el pliego.'}
             </p>
           </div>
         </section>

@@ -2,9 +2,10 @@
 // con foto, pendientes o en proceso. El estado físico sigue en Producción.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Camera, CameraOff, Eye, Loader2, RefreshCw, RotateCcw, Wand2 } from 'lucide-react'
-import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, generarPhotobook, MIN_FOTOS_PHOTOBOOK, TRABAJO_VIVO } from '@/lib/studio'
+import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, generarPhotobook, FOTOS_PHOTOBOOK, TRABAJO_VIVO } from '@/lib/studio'
 import { orbitApi } from '@/lib/orbitApi'
 import { RevisarAltar, TITULOS } from './Altar'
+import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Etiqueta } from './ui'
 import Comparador from './Comparador'
@@ -19,7 +20,7 @@ const fecha = v => {
 
 const ESTADO = { PENDIENTE: 'Pendiente', EN_PROCESO: 'En proceso' }
 
-/** La celda «Diseño» de un photobook: generar → cómo va → ver las dos versiones. */
+/** La celda «Diseño» de un photobook: generar → cómo va → comparar los diseños. */
 function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
   const nFotos = (fila.imagenes_cliente_urls || []).length
   if (!disponible) return <Etiqueta>Sin generar</Etiqueta>
@@ -40,20 +41,53 @@ function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
         </button>
       </div>
     )
-  if (nFotos < MIN_FOTOS_PHOTOBOOK)
-    return <span className="text-[12px] text-gray-400">{nFotos ? `${nFotos} de ${MIN_FOTOS_PHOTOBOOK} fotos mínimas` : 'Faltan las fotos'}</span>
+  if (nFotos < FOTOS_PHOTOBOOK)
+    return <span className="text-[12px] text-gray-400">{nFotos} de {FOTOS_PHOTOBOOK} fotos · {FOTOS_PHOTOBOOK - nFotos === 1 ? 'Falta 1' : `Faltan ${FOTOS_PHOTOBOOK - nFotos}`}</span>
   return (
     <div className="flex flex-col items-end gap-1">
       <Button size="sm" onClick={alGenerar} disabled={pidiendo}>
-        {pidiendo ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />} {trabajo?.estado === 'ERROR' ? 'Reintentar' : 'Generar'}
+        {pidiendo ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />} {nFotos > FOTOS_PHOTOBOOK ? 'Seleccionar 29' : trabajo?.estado === 'ERROR' ? 'Reintentar' : 'Generar 3 diseños'}
       </Button>
       {trabajo?.estado === 'ERROR' && <span className="max-w-[230px] text-right text-[11.5px] leading-snug text-red-600">{trabajo.error}</span>}
     </div>
   )
 }
 
+function Seleccion({ fila, onClose, alGenerar }) {
+  const urls = fila.imagenes_cliente_urls
+  const [elegidas, setElegidas] = useState(() => urls.slice(0, FOTOS_PHOTOBOOK).map((_, i) => i))
+  const llena = elegidas.length === FOTOS_PHOTOBOOK
+  return (
+    <Modal open onClose={onClose} maxWidth="max-w-4xl" title="Fotos para el photobook">
+      <p className="mb-3 text-sm text-gray-600">El pedido trae {urls.length} fotos. Marca las 29 que deben aparecer en los tres diseños.</p>
+      <div className="grid max-h-[52vh] grid-cols-3 gap-2 overflow-y-auto p-1 sm:grid-cols-5 lg:grid-cols-6">
+        {urls.map((url, i) => {
+          const activa = elegidas.includes(i)
+          return (
+            <button key={i} type="button" aria-label={'Foto ' + (i + 1)} aria-pressed={activa}
+              disabled={llena && !activa}
+              onClick={() => setElegidas(activa ? elegidas.filter(j => j !== i) : [...elegidas, i])}
+              className={'relative cursor-pointer overflow-hidden rounded-lg border-2 bg-gray-50 disabled:cursor-default ' +
+                (activa ? 'border-blue-600' : 'border-transparent opacity-60')}>
+              <img src={url} loading="lazy" referrerPolicy="no-referrer" alt="" className="aspect-square w-full object-contain" />
+              <span className={'absolute bottom-1 left-1 rounded px-1.5 text-xs text-white ' + (activa ? 'bg-blue-700' : 'bg-slate-800')}>
+                {activa && '✓ '}{i + 1}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <span role="status" className="text-sm">{elegidas.length} de 29 marcadas</span>
+        <Button variant="secondary" onClick={() => setElegidas([])}>Desmarcar todas</Button>
+        <Button disabled={!llena} onClick={() => alGenerar([...elegidas].sort((a, b) => a - b))}>Generar 3 diseños</Button>
+      </div>
+    </Modal>
+  )
+}
+
 export default function Cola({ cola, inicial, cargando, error, recargar }) {
-  const [filtro, setFiltro] = useState(inicial==='altar' ? 'altar' : 'todas')
+  const [filtro, setFiltro] = useState(['altar', 'photobook'].includes(inicial) ? inicial : 'todas')
   const [altares, setAltares] = useState({})
   const [errorMotor, setErrorMotor] = useState('')
   const [id, setId] = useState(null)
@@ -79,6 +113,7 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
   const [trabajos, setTrabajos] = useState({ disponible: false, porItem: {} })
   const [pidiendo, setPidiendo] = useState('')
   const [aviso, setAviso] = useState('')
+  const [seleccion, setSeleccion] = useState(null)
   const [viendo, setViendo] = useState(null)      // { trabajo, mascota }
 
   const leerTrabajos = useCallback(async () => {
@@ -95,9 +130,13 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
     return () => clearInterval(t)
   }, [hayVivos, leerTrabajos])
 
-  const generar = async fila => {
+  const generar = async (fila, indices) => {
+    const cantidad = fila.imagenes_cliente_urls?.length || 0
+    if (!indices && cantidad > FOTOS_PHOTOBOOK) return setSeleccion(fila)
+    if (cantidad < FOTOS_PHOTOBOOK) return setAviso('Completa las 29 fotos del pedido antes de volver a generar.')
+    setSeleccion(null)
     setPidiendo(fila.id); setAviso('')
-    try { await generarPhotobook(fila.id) }
+    try { await generarPhotobook(fila.id, indices) }
     catch (e) { if (e.status !== 409) setAviso(e.message) }     // 409 = ya se está generando
     await leerTrabajos()
     setPidiendo('')
@@ -107,7 +146,7 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
     const cuenta = { todas: cola.length }
     for (const f of cola) { const k = piezaDeFila(f); cuenta[k] = (cuenta[k] || 0) + 1 }
     return [['todas', 'Todas'], ...PIEZAS.map(p => [p.clave, p.nombre]), ['otra', 'Otras']]
-      .filter(([k]) => k === 'todas' || k === 'altar' || cuenta[k])
+      .filter(([k]) => k === 'todas' || k === 'altar' || k === 'photobook' || cuenta[k])
       .map(([k, t]) => [k, t, cuenta[k] || 0])
   }, [cola])
 
@@ -129,7 +168,7 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
         <div>
           <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">Por diseñar</h2>
           <p className="mt-1 max-w-xl text-[13px] text-gray-600">
-            Compara las dos versiones del photobook o revisa el altar que Orbit genera al recibir la foto. Aprueba el PDF del altar para que Producción pueda descargarlo.
+            Elige uno de los tres photobooks de 29 fotos para descargar el pliego con guías de corte. Aquí también puedes revisar y aprobar el altar de vida.
           </p>
         </div>
         <Button variant="secondary" onClick={recargar} disabled={cargando}>
@@ -226,6 +265,9 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
         )}
       </section>
 
+      {seleccion && (
+        <Seleccion fila={seleccion} onClose={() => setSeleccion(null)} alGenerar={indices => generar(seleccion, indices)} />
+      )}
       {viendo && (
         <Comparador trabajo={viendo.trabajo} mascota={viendo.mascota}
           onClose={() => setViendo(null)} alCambiar={leerTrabajos} />

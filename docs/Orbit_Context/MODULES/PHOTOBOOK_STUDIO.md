@@ -1,0 +1,29 @@
+# Photobooks oficiales en Orbit Studio
+
+## Operación
+
+En **Studio → Agentes**, el piloto automático es compartido con el altar. Respeta el valor guardado y viene activo si no hay una preferencia. Cuando la familia confirma el formulario con 29 fotos de un photobook, el pedido queda en la cola una sola vez. El disparador actúa al pasar la fecha de recepción de vacía a informada. Activarlo no procesa pedidos antiguos.
+
+En **Studio → Cola → Photobook** se pueden generar manualmente los pedidos anteriores y reintentar una generación fallida. Con menos de 29 fotos, completa el pedido en Producción. Si hay más de 29, revisa la selección antes de generar. Cada posición elegida se usa una vez, incluso si la familia seleccionó dos veces la misma toma.
+
+1. Abre **Ver versiones** para comparar B · Mi fotoaventura, C · Pasaporte de aventuras y H3 · Luz de bosque.
+2. Amplía las láminas o abre el libro de 16 páginas. Revisa el nombre, los rostros, las fotos con margen y las alertas de baja resolución.
+3. Pulsa **Elegir esta versión** y descarga **Pliego de imprenta**. Si cambian el nombre o las fotos del pedido, regenera el libro y vuelve a elegir.
+4. En una prueba física, confirma el tamaño original de 319,88 × 450,06 mm, escala del 100 %, dúplex por el borde largo y registro entre las caras. Las tres guías horizontales de la primera cara dividen la hoja en cuatro tiras iguales. Dobla y encarta con la portada por fuera. Comprueba la secuencia de las 16 páginas antes del tiraje.
+
+Orbit no imprime ni envía archivos. Las plantillas de producción conservan medidas, ilustraciones, logo y guías. Los controles de boceto de Diseños solo modifican la vista de prueba.
+
+## Instalación
+
+- Verifica que estén instaladas las migraciones 256 y 257 de Studio. La 258 corresponde a los altares. Para el photobook, aplica `migrations/259_studio_photobooks_oficiales.sql` junto al despliegue del backend actualizado y de la aplicación. La restricción de elección conserva los valores históricos A y B.
+- Reconstruye la imagen de `orbit-backend` con su Dockerfile. Incluye las fuentes, el motor PDF, Sharp y Poppler. El volumen `studio_data` persiste los archivos de cada trabajo en `STUDIO_DATA_DIR`. Confirma el espacio disponible para seis PDF y tres láminas por pedido. Al completar una nueva generación se limpian los archivos anteriores de ese mismo ítem.
+- En desarrollo se necesita `pdftoppm` en PATH o en `STUDIO_PDFTOPPM`. El límite de cada render se ajusta con `STUDIO_RENDER_MS` y su valor inicial es 180000 ms.
+- El almacenamiento del portal se configura en `STORAGE_PUBLIC_BASE`. Solo se aceptan objetos de `fotos-clientes` del servicio y recordatorio, o de su oferta aceptada.
+- Si se activa el Curador, el backend usa la integración existente con Claude y `CLAUDE_KEY`. Envía miniaturas, nombre y especie a la API y registra el consumo de Studio. Se pueden configurar `STUDIO_MODELO_RAPIDO`, `STUDIO_MODELO_EQUILIBRADO` y `STUDIO_MODELO_MAXIMO`. Con el Curador apagado o una lectura fallida, Orbit usa un encuadre centrado y avisa al personal.
+- La cola procesa un pedido por vez en la instancia del backend. Consulta los nuevos envíos cada 15 segundos. La tabla conserva los pedidos automáticos pendientes al reiniciar. Un trabajo interrumpido aparece con error para reintentarlo desde la cola.
+
+## Comprobaciones
+
+Desde `orbit-backend`, ejecuta `node --test test/photobook.test.mjs`. Las pruebas generan material sintético y comprueban la procedencia de las fotos, las posiciones, los recortes, el orden de lectura y las guías. Desde la raíz, ejecuta `npm run build` y `node --test tests/studio-altar.test.mjs`.
+
+Prueba en un entorno de ensayo que una recepción de 29 fotos genere un trabajo, que 28 y 30 no lo inicien automáticamente y que la descarga del pliego solo se habilite para la opción elegida. Para pausar nuevas solicitudes automáticas usa el interruptor compartido en Agentes. Los pedidos ya encolados pueden terminar.
