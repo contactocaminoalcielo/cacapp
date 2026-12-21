@@ -4,7 +4,7 @@ El portal existente guarda la foto en la línea del recordatorio. Tras confirmar
 
 ## Uso
 
-1. En Studio → Diseños → Altar de vida, comparar el frente y el reverso. Herbario es la opción inicial. Jardín de luz rodea el retrato con un arco y Horizonte aprovecha fotos horizontales. El estilo se aplica a los pedidos pendientes y en proceso del taller.
+1. En Studio → Diseños → Altar de vida, comparar el frente y el reverso. Jardín de azahar es el frente predeterminado, con acuarela verde, flores blancas y huella dorada. Si el taller ya guardó otro diseño, se respeta su selección. El estilo se aplica a los pedidos pendientes y en proceso del taller.
 2. En Agentes, comprobar el piloto automático y la aprobación humana. La configuración ya guardada se respeta. Si no hay ajustes guardados, el piloto y la revisión humana están activos. Pausar el piloto permite generar desde la cola.
 3. En Cola → Altar de vida, revisar la prueba de cada mascota. La aprobación de coordinación o administración libera el PDF. Si hay una foto incorrecta, reemplazarla en Producción. El nombre y la fecha de fallecimiento se corrigen en la ficha. El sistema nunca sustituye la fecha desconocida por la del pedido.
 4. En Producción, abrir el ítem y descargar su PDF aprobado. La generación no imprime, no cambia el estado del recordatorio, no genera consumo de inventario y no envía nada a la familia.

@@ -4,12 +4,14 @@ import { AGENTES } from '@/lib/studio'
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import azahar from '@/assets/altar/azahar.jpg'
 import herbario from '@/assets/altar/herbario.jpg'
 import jardin from '@/assets/altar/jardin.jpg'
 import horizonte from '@/assets/altar/horizonte.jpg'
 import reverso from '@/assets/altar/Reverso.jpg'
 
 const estilos = [
+  ['azahar', 'Jardín de azahar', 'Acuarela verde, flores blancas y una huella dorada sobre el nombre.', azahar],
   ['herbario', 'Herbario', 'Retrato amplio, tipografía clásica y una rama dorada. Recomendado para fotos verticales.', herbario],
   ['jardin', 'Jardín de luz', 'Un arco enmarca el retrato sobre la acuarela del reverso. Para fotos con espacio sobre las orejas.', jardin],
   ['horizonte', 'Horizonte', 'Foto panorámica y nombre en cursiva sobre marfil. Ideal para imágenes horizontales.', horizonte],

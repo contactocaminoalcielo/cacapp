@@ -33,6 +33,7 @@ test('Datos incompletos, imposibles o ambiguos no se imprimen', async () => {
 test('Configuración compartida, aprobación humana y seis controles', async () => {
   const normal = await elaborarAltar(r,reglasAltar(),deps)
   assert.equal(normal.estado,'REVISION')
+  assert.match(normal.informe.find(i => i.clave === 'director').texto, /^Jardín de azahar/)
   assert.deepEqual(normal.informe.map(i=>i.clave),['curador','director','maquetador','redactor','revisor','preprensa'])
   assert.equal((await elaborarAltar(r,libre,deps)).estado,'APROBADO')
   assert.equal(reglasAltar({general:{autopiloto:false}}).automatico,false)
@@ -60,8 +61,19 @@ test('Versiones ligadas a datos, estilo y reglas, no al interruptor de la cola',
   assert.equal(fuenteAltar(r,{...libre,automatico:false}),hash)
 })
 
+test('Jardín de azahar por defecto, con flores solo en el frente y respetando el estilo guardado', () => {
+  assert.equal(reglasAltar().estilo,'azahar')
+  assert.equal(reglasAltar(null,{estilo:'desconocido'}).estilo,'azahar')
+  assert.equal(reglasAltar(null,{estilo:'herbario'}).estilo,'herbario')
+  const html = htmlAltar({...r,cantidad:2,foto:''})
+  assert.ok(html.includes('<body class="azahar">'))
+  const [,frente,reverso] = html.split('<section>')
+  assert.equal(frente.match(/class="flor /g).length,4)
+  assert.ok(!reverso.includes('class="flor '))
+})
+
 test('A4, orden invertido para una copia, varias hojas y texto escapado', () => {
-  for (const estilo of ['herbario','jardin','horizonte']) {
+  for (const estilo of ['azahar','herbario','jardin','horizonte']) {
     const html = htmlAltar({...r,estilo,foto:'data:image/png;base64,AA',nombre:'Ámbar <sol>'})
     assert.equal(html.match(/<section>/g).length,2)
     assert.match(html,/Ámbar &lt;sol&gt;/)

@@ -4,6 +4,8 @@ import { renderPdf } from '../pdf.js'
 import { esc, fechaLarga, FUENTES_CSS } from '../pdf-recursos.js'
 import { puestoReverso } from '../cedula-arte.js'
 
+export const ESTILO_INICIAL = 'azahar'
+
 // Rectángulos de recorte de Altar.ai, en puntos desde la esquina superior izquierda.
 export const PUESTOS = [[88.060,24.597,337.211,188.094], [86.726,198.261,335.516,359.927]]
 const fondos = new Map()
@@ -43,6 +45,32 @@ const adorno = `<svg viewBox="0 0 880 576" class="ornamento" xmlns="http://www.w
   <circle cx="72" cy="469" r="4"/><circle cx="799" cy="489" r="6"/><circle cx="787" cy="475" r="4"/></g>
 </svg>`
 
+const estrella = `<path d="M0 -14 Q1.2 -2.2 11 0Q1.4 1.8 0 14 Q-1.5 2 -11 0 Q-1.6 -1.6 0 -14Z"/>`
+const azahar = `<svg class="ornamento" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 576"
+    fill="#b18940" stroke-linecap="round">
+  <path class="filete" d="M70 126 Q135 29 245 30 Q355 29 420 126" fill="none" stroke="#b18940" stroke-width="1.35"/>
+  <g transform="translate(640 157) scale(1.04)">
+    <g transform="scale(1.03)">
+      <ellipse cx="-10" cy="-13" rx="7.6" ry="11.3" transform="rotate(-13 -10 -13)"/>
+      <ellipse cx="10" cy="-13" rx="7.6" ry="11.3" transform="rotate(13 10 -13)"/>
+      <ellipse cx="-26" cy="0" rx="7" ry="10" transform="rotate(-25 -26 0)"/>
+      <ellipse cx="26" cy="0" rx="7" ry="10" transform="rotate(25 26 0)"/>
+      <path d="M-20 13 C-14 5 -10 -5 0 -5 C10 -5 14 5 20 13 C28 24 18 32 7 28 Q0 25 -7 28 C-18 32 -28 24 -20 13Z"/>
+    </g>
+    ${Array.from({length:21},(_,i) => `<g transform="rotate(${9*i-90})">${i%2
+      ? '<circle cy="-47" r="1.85"/>'
+      : `<path d="M0 -44v-${i%4 ? 9.9 : 18}" stroke="#b18940" stroke-width="1.9"/>`}</g>`).join('')}
+    <g transform="translate(-65 -16) scale(.5)">${estrella}</g>
+    <g transform="translate(65 -16) scale(.5)">${estrella}</g>
+  </g>
+  <g transform="translate(640 323)">
+    <path d="M-26 0H-106 M26 0H106" stroke="#b18940" stroke-width="1.6"/>
+    <g transform="scale(.75)">${estrella}</g>
+    <circle cx="-15" r="1.8"/><circle cx="15" r="1.8"/>
+  </g>
+</svg>
+<div class="flor izquierda"></div><div class="flor derecha"></div>`
+
 const herbario = `<svg viewBox="0 0 880 576" class="ornamento" xmlns="http://www.w3.org/2000/svg">
   <g fill="none" stroke="#a58851" stroke-width="1.7">
     <path d="M469 30V546 M509 306H570"/>
@@ -66,7 +94,7 @@ const horizonte = `<svg viewBox="0 0 880 576" class="ornamento" xmlns="http://ww
 
 function frente({ foto, nombre, fecha, estilo }) {
   const detalles = estilo === 'herbario' ? herbario + '<div class="leyenda">En memoria de</div>'
-    : estilo === 'horizonte' ? horizonte : adorno
+    : estilo === 'horizonte' ? horizonte : estilo === 'azahar' ? azahar : adorno
   return `<img class="base papel" src="${fondo('papel')}">
     <div class="arco"><img class="foto" ${foto ? `src="${foto}"` : ''}></div>
     ${detalles}
@@ -81,8 +109,9 @@ function tarjeta(i, contenido) {
 }
 
 export function htmlAltar(datos) {
-  const arte = frente(datos)
-  const copia = datos.cantidad > 1 ? frente({...datos,foto:null}) : null
+  const estilo = datos.estilo || ESTILO_INICIAL
+  const arte = frente({...datos, estilo})
+  const copia = datos.cantidad > 1 ? frente({...datos, estilo, foto:null}) : null
   let hojas = ''
   for (let n = 0; n < datos.cantidad; n += 2) {
     const indices = n + 1 < datos.cantidad ? [0,1] : [0]
@@ -107,6 +136,18 @@ export function htmlAltar(datos) {
     .nombre{top:194px;height:108px;line-height:1;display:flex;align-items:center;justify-content:center;
       font:italic 600 82px/1 'Playfair Display',serif}
     .fecha{top:359px;font:650 26px/1.3 Nunito,sans-serif;letter-spacing:.6px}
+    .azahar section:nth-of-type(odd) .arte{background:#f4f6e9;overflow:hidden}
+    .azahar .papel{opacity:.82}
+    .azahar .arco{left:58px;top:52px;width:374px;height:474px;border-radius:190px 190px 14px 14px;outline-offset:6px}
+    .azahar .nombre{font-size:90px}
+    .azahar .fecha{font-size:25px;letter-spacing:.3px}
+    /* El azahar ocupa el cuadrante superior izquierdo de la lámina botánica. */
+    .flor{position:absolute;aspect-ratio:1;background:no-repeat 0 0/200% 200%;
+      background-image:${estilo === 'azahar' ? `url('${fondo('flores')}')` : 'none'}}
+    .flor.izquierda{width:293px;left:-9px;bottom:-7px}
+    .flor.derecha{width:230px;right:-8px;bottom:-8px;transform:scaleX(-1)}
+    .completa .filete{display:none}
+    .azahar.completa .arco{z-index:1}
     .herbario .arte,.horizonte .arte{background:#fbf8ef}
     .herbario .papel{opacity:.24}
     .herbario .arco{left:30px;top:30px;width:420px;height:516px;outline:0;border-radius:0}
@@ -119,7 +160,7 @@ export function htmlAltar(datos) {
     .horizonte .nombre,.horizonte .fecha{left:205px;width:470px}
     .horizonte .nombre{top:402px;font:italic 500 71px/1 'Playfair Display',serif}
     .horizonte .fecha{top:508px;font:650 23px/1.3 Nunito;letter-spacing:2px}
-  </style><body class="${esc(datos.estilo || 'jardin')}">${hojas}</body></html>`
+  </style><body class="${esc(estilo)}">${hojas}</body></html>`
 }
 
 // Se ejecuta dentro de Chromium, después de cargar fuentes e imágenes.
@@ -147,7 +188,7 @@ async function ajustar({ sujeto, completa, nombre, fecha, cantidad }) {
     y = dentro(sujeto.y0 - (paisaje ? .05 : .12)*alto,1-alto)
     const dx = Math.max(x-sujeto.x0+ancho/2,sujeto.x1-x-ancho/2)/(ancho/2)
     const dy = Math.max(0,1-(sujeto.y0-y)/(.4*alto))
-    const arco = document.body.classList.contains('jardin')
+    const arco = document.body.matches('.jardin,.azahar')
     completa ||= dx>1 || (arco && dx*dx+dy*dy > 1) ||
       (paisaje ? sujeto.y0 + (sujeto.y1-sujeto.y0)*.55 : sujeto.y1) > y+alto+.02
   }
@@ -157,6 +198,7 @@ async function ajustar({ sujeto, completa, nombre, fecha, cantidad }) {
   while (primera.offsetWidth > espacio && px > 32) primera.style.fontSize = (--px)+'px'
   if (primera.offsetWidth > espacio) throw Error('NOMBRE_LARGO')
   for (const el of document.querySelectorAll('.nombre span')) el.style.fontSize = px+'px'
+  if (completa) document.body.classList.add('completa')
   for (const img of document.querySelectorAll('.foto')) {
     if (completa) {
       img.parentElement.style.borderRadius = '0'

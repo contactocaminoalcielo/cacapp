@@ -107,7 +107,7 @@ export const TIPOGRAFIAS = [
 ]
 
 export const DISENO_INICIAL = {
-  altar: { estilo: 'herbario' },
+  altar: { estilo: 'azahar' },
   photobook: {
     formato: 'cuadrado_20',
     paginas: 24,

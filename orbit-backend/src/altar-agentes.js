@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
-import { imprimirAltar } from './pdf-plantillas/altar.js'
+import { ESTILO_INICIAL, imprimirAltar } from './pdf-plantillas/altar.js'
 
 const STORAGE = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/, '')
 const RECORTE = process.env.RECORTE_URL || 'http://orbit-recorte:8789'
 const ROLES = ['curador','director','maquetador','redactor','revisor','preprensa']
 const MAX_BYTES = 25 * 1024 * 1024
-const ESTILOS = {herbario:'Herbario', jardin:'Jardín de luz', horizonte:'Horizonte'}
+const ESTILOS = {azahar:'Jardín de azahar', herbario:'Herbario', jardin:'Jardín de luz', horizonte:'Horizonte'}
 
 // No se permite que instrucciones libres reescriban los datos de la familia.
 // Se incorporan al dictamen como indicaciones que coordinación debe comprobar.
@@ -20,7 +20,7 @@ export function reglasAltar(config, diseno) {
       instrucciones: String(a.instrucciones || '').trim().slice(0,1200),
     }
   }
-  const estilo = typeof diseno?.estilo === 'string' && Object.hasOwn(ESTILOS,diseno.estilo) ? diseno.estilo : 'herbario'
+  const estilo = typeof diseno?.estilo === 'string' && Object.hasOwn(ESTILOS,diseno.estilo) ? diseno.estilo : ESTILO_INICIAL
   return { equipo, estilo, humana: config?.general?.aprobacion_humana !== false,
     automatico: config?.general?.autopiloto !== false }
 }
