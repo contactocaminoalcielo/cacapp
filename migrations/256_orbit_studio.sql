@@ -44,3 +44,7 @@ DROP POLICY IF EXISTS "auth_full" ON public.studio_config;
 CREATE POLICY "auth_full" ON public.studio_config FOR ALL TO authenticated USING (true) WITH CHECK (true);
 
 COMMIT;
+
+-- PostgREST guarda en caché el esquema: sin esto la tabla nueva sigue
+-- respondiendo "no existe" y la pantalla continuaría guardando en el navegador.
+NOTIFY pgrst, 'reload schema';

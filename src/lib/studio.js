@@ -5,11 +5,12 @@
 // ajustar de cada diseño, y de dónde se lee/guarda. Las vistas están en
 // src/pages/studio/.
 //
-// El motor del altar lee la configuración guardada en el servidor (256 y 257).
+// El motor del altar lee la configuración guardada en el servidor (256 y 258).
 import {
   Images, Palette, LayoutTemplate, Feather, ShieldCheck, Printer,
 } from 'lucide-react'
 import { db } from '@/lib/supabase'
+import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { FECHA_CORTE } from '@/lib/constants'
 
 // ─── El equipo ───────────────────────────────────────────────────────────────
@@ -132,6 +133,7 @@ export const GENERAL_INICIAL = {
 }
 
 export function agentesIniciales() {
+  // El altar utiliza los seis controles y el photobook comparte el Curador.
   return Object.fromEntries(AGENTES.map(a => [a.clave, {
     activo: true,
     nivel: 'equilibrado',
@@ -174,7 +176,7 @@ const CLAVES = ['agentes', 'disenos']
 
 // PGRST205 = PostgREST no conoce la tabla; 42P01 = Postgres tampoco. Es el
 // único caso en que se cae al navegador: la migr. 256 aún no se ha aplicado.
-const faltaTabla = e => e?.code === 'PGRST205' || e?.code === '42P01' || /studio_config/.test(e?.message || '') && /find|exist/i.test(e?.message || '')
+const faltaTabla = e => e?.code === 'PGRST205' || e?.code === '42P01' || /studio_(config|trabajos)/.test(e?.message || '') && /find|exist/i.test(e?.message || '')
 
 function leerLocal() {
   const out = {}
@@ -282,3 +284,40 @@ export const piezaDeFila = fila => {
 }
 
 export const tieneFotos = f => !!(f.imagen_cliente_url || f.imagenes_cliente_urls?.some(Boolean))
+
+// ─── Photobook automático (migración 257 · orbit-backend/src/photobook) ──────
+// El backend baja las fotos del cliente, las mejora, las acomoda y entrega DOS
+// versiones del libro. Aquí solo se pide, se mira cómo va y se escoge.
+export const MIN_FOTOS_PHOTOBOOK = 8
+export const TRABAJO_VIVO = ['EN_COLA', 'GENERANDO']
+
+/**
+ * El último trabajo de cada recordatorio.
+ * @returns {{ disponible: boolean, porItem: Record<string, object> }}
+ *   `disponible: false` = la tabla no existe todavía (falta la migración 257):
+ *   la pantalla lo dice y no ofrece generar.
+ */
+export async function cargarTrabajos() {
+  const { data, error } = await db
+    .from('studio_trabajos')
+    .select('id, servicio_recordatorio_id, estado, progreso, error, resultado, elegida, created_at')
+    .order('created_at', { ascending: false })
+    .limit(500)
+  if (error) {
+    if (faltaTabla(error)) return { disponible: false, porItem: {} }
+    throw error
+  }
+  const porItem = {}
+  for (const t of data || []) if (!porItem[t.servicio_recordatorio_id]) porItem[t.servicio_recordatorio_id] = t
+  return { disponible: true, porItem }
+}
+
+export const generarPhotobook = srId =>
+  orbitApi('/studio/photobook/generar', { method: 'POST', body: { sr_id: srId } })
+
+export const elegirVersion = (trabajoId, variante) =>
+  orbitApi(`/studio/photobook/${trabajoId}/elegir`, { method: 'POST', body: { variante } })
+
+/** 'A-lamina.jpg' · 'A-pliego.pdf' · 'A-libro.pdf' (y B-…). Devuelve un Blob. */
+export const archivoPhotobook = (trabajoId, nombre, signal) =>
+  orbitApiBlob(`/studio/photobook/${trabajoId}/archivo/${nombre}`, { signal })

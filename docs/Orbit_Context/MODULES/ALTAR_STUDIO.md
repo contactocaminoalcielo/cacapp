@@ -1,6 +1,6 @@
 # Altar de vida en Orbit Studio
 
-El portal existente guarda la foto en la línea del recordatorio. Tras confirmar la transacción, el backend despierta el generador sin demorar la respuesta a la familia. El proceso también se ejecuta al arrancar y cada minuto. No requiere tener Studio abierto.
+El portal guarda la foto en la línea del recordatorio. Tras confirmar la transacción, el backend avisa por PostgreSQL al servicio independiente `orbit-altar`. La familia no espera al generador. El servicio revisa la cola al arrancar y cada minuto aunque se pierda el aviso, también para reemplazos hechos desde Producción. No requiere tener Studio abierto.
 
 ## Uso
 
@@ -24,12 +24,26 @@ La IA local interviene en el análisis visual. El resto son operaciones de compo
 
 ## Preparar el entorno
 
-- Aplicar las migraciones 256 y 257 en orden. La 257 usa la función de coordinación de la 188. Limita los ajustes de Studio a coordinación y administración. Las pruebas y los PDF permanecen en una tabla privada con historial por ítem. Prever espacio en base de datos y copias de seguridad.
-- Reconstruir primero el servicio interno `orbit-recorte` con Pillow HEIF y el modelo de cédulas, luego `orbit-backend` con la carpeta `pdf/altar`, y publicar el frontend. Se reutilizan `RECORTE_URL`, `STORAGE_PUBLIC_BASE` y Chromium de los PDF. No se necesitan claves de IA de terceros.
-- Revisar el piloto antes de poner en marcha el backend. Incluye los altares pendientes y en proceso desde el corte operativo del 9 de junio de 2026. Procesa hasta cuatro ítems por pasada. Si hay un fallo transitorio reintenta hasta tres veces, con al menos dos minutos entre intentos. Recupera reservas de más de cinco minutos.
+- Aplicar las migraciones 256, 257 (photobook) y 258 en orden. La 258 usa la función de coordinación de la 188. Limita los ajustes de Studio a coordinación y administración. Las pruebas y los PDF permanecen en una tabla privada con historial por ítem. Prever espacio en base de datos y copias de seguridad.
+- Reconstruir primero el servicio interno `orbit-recorte` con Pillow HEIF y el modelo de cédulas. En `orbit-backend`, reconstruir ambos servicios con `docker compose up -d --build orbit-backend orbit-altar` y publicar el frontend. Se reutilizan `RECORTE_URL`, `STORAGE_PUBLIC_BASE` y Chromium de los PDF. No se necesitan claves de IA de terceros.
+- El piloto incluye los altares pendientes y en proceso desde el corte operativo del 9 de junio de 2026. El generador procesa un ítem por vez y espera 15 segundos entre trabajos. Si hay un fallo transitorio hace hasta tres intentos con al menos dos minutos de espera. Detecta las reservas interrumpidas al cabo de cinco minutos.
 - Los cambios de foto, ficha, cantidad, diseño o reglas invalidan el PDF anterior. Los archivos solo se sirven con sesión, rol y versión vigente. Ningún acceso público al PDF. Las URLs de las fotos deben ser únicas por subida, como en el portal.
 - Validar una hoja física antes de imprimir en serie. Usar la configuración de las cédulas, A4, 100 % sin ajustar, con inversión de los dos puestos al voltear. Comprobar registro y color. No es una imposición para dúplex convencional. El dorado es tinta simulada. No se agregan marcas ni sangrados externos.
 - Los reversos se exportan a 600 ppp con `python scripts/altar/extraer-reverso.py RUTA_AL_AI`. Solo se incluyen los objetos visibles del reverso y el papel sin logo. El original de Illustrator contiene otros datos y queda fuera del repositorio.
+
+## Carga y seguimiento
+
+El contenedor `orbit-altar` tiene un máximo de un núcleo y 1536 MiB. El modelo de encuadre vive en el contenedor compartido `orbit-recorte` y atiende de uno en uno. Revisar ambos con `docker stats orbit-altar orbit-recorte orbit-backend supabase-db`. Para pausar únicamente los altares, usar `docker compose stop orbit-altar` en el directorio del backend. Reanudar con `docker compose start orbit-altar`. Las fotos pendientes permanecen en la cola.
+
+La duración cubre la descarga, el encuadre y la composición hasta guardar. Esta consulta resume las últimas 24 horas y no devuelve imágenes ni datos de las familias.
+
+```sql
+SELECT estado, count(*) AS versiones, round(avg(duracion_ms)/1000,1) AS segundos,
+       round(sum(octet_length(pdf)+octet_length(prueba))/1048576.0,1) AS mib
+FROM public.studio_altares
+WHERE actualizado >= now() - interval '24 hours'
+GROUP BY estado;
+```
 
 ## Verificación local
 

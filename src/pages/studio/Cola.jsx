@@ -1,12 +1,13 @@
 // Studio › Cola. Lo que hay por diseñar HOY, leído de producción: recordatorios
 // con foto, pendientes o en proceso. El estado físico sigue en Producción.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Camera, CameraOff, RefreshCw } from 'lucide-react'
-import { piezaDeFila, PIEZAS, tieneFotos } from '@/lib/studio'
+import { AlertTriangle, Camera, CameraOff, Eye, Loader2, RefreshCw, RotateCcw, Wand2 } from 'lucide-react'
+import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, generarPhotobook, MIN_FOTOS_PHOTOBOOK, TRABAJO_VIVO } from '@/lib/studio'
 import { orbitApi } from '@/lib/orbitApi'
 import { RevisarAltar, TITULOS } from './Altar'
 import { Button } from '@/components/ui/button'
 import { Etiqueta } from './ui'
+import Comparador from './Comparador'
 
 // Una fecha sola ('2026-12-24') se interpreta en UTC y en Bogotá cae el día
 // anterior: se ancla al mediodía para que diga el día correcto.
@@ -17,6 +18,39 @@ const fecha = v => {
 }
 
 const ESTADO = { PENDIENTE: 'Pendiente', EN_PROCESO: 'En proceso' }
+
+/** La celda «Diseño» de un photobook: generar → cómo va → ver las dos versiones. */
+function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
+  const nFotos = (fila.imagenes_cliente_urls || []).length
+  if (!disponible) return <Etiqueta>Sin generar</Etiqueta>
+  if (trabajo && TRABAJO_VIVO.includes(trabajo.estado))
+    return (
+      <span className="inline-flex items-center justify-end gap-1.5 text-[12px] font-semibold text-[#1A5CD8]" role="status">
+        <Loader2 size={13} className="shrink-0 animate-spin" /> {trabajo.progreso || 'Generando'}
+      </span>
+    )
+  if (trabajo?.estado === 'LISTO')
+    return (
+      <div className="flex items-center justify-end gap-2">
+        {trabajo.elegida ? <Etiqueta tono="verde">Elegida la {trabajo.elegida}</Etiqueta> : <Etiqueta tono="oro">Por escoger</Etiqueta>}
+        <Button size="sm" variant={trabajo.elegida ? 'secondary' : 'primary'} onClick={alVer}><Eye size={13} /> Ver versiones</Button>
+        <button type="button" onClick={alGenerar} disabled={pidiendo} title="Volver a generar" aria-label="Volver a generar el photobook"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50">
+          <RotateCcw size={13} />
+        </button>
+      </div>
+    )
+  if (nFotos < MIN_FOTOS_PHOTOBOOK)
+    return <span className="text-[12px] text-gray-400">{nFotos ? `${nFotos} de ${MIN_FOTOS_PHOTOBOOK} fotos mínimas` : 'Faltan las fotos'}</span>
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button size="sm" onClick={alGenerar} disabled={pidiendo}>
+        {pidiendo ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />} {trabajo?.estado === 'ERROR' ? 'Reintentar' : 'Generar'}
+      </Button>
+      {trabajo?.estado === 'ERROR' && <span className="max-w-[230px] text-right text-[11.5px] leading-snug text-red-600">{trabajo.error}</span>}
+    </div>
+  )
+}
 
 export default function Cola({ cola, inicial, cargando, error, recargar }) {
   const [filtro, setFiltro] = useState(inicial==='altar' ? 'altar' : 'todas')
@@ -41,6 +75,33 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
     const timer = setInterval(actualizar,id ? 5000 : 30000)
     return () => { clearInterval(timer); secuencia.current++ }
   },[cargando,id,actualizar])
+
+  const [trabajos, setTrabajos] = useState({ disponible: false, porItem: {} })
+  const [pidiendo, setPidiendo] = useState('')
+  const [aviso, setAviso] = useState('')
+  const [viendo, setViendo] = useState(null)      // { trabajo, mascota }
+
+  const leerTrabajos = useCallback(async () => {
+    try { setTrabajos(await cargarTrabajos()) }
+    catch (e) { setAviso('No se pudo leer el estado de los diseños: ' + e.message) }
+  }, [])
+  useEffect(() => { leerTrabajos() }, [leerTrabajos, cola])
+
+  // Mientras haya algo generándose se vuelve a mirar cada 4 s; si no, nada.
+  const hayVivos = Object.values(trabajos.porItem).some(t => TRABAJO_VIVO.includes(t.estado))
+  useEffect(() => {
+    if (!hayVivos) return
+    const t = setInterval(leerTrabajos, 4000)
+    return () => clearInterval(t)
+  }, [hayVivos, leerTrabajos])
+
+  const generar = async fila => {
+    setPidiendo(fila.id); setAviso('')
+    try { await generarPhotobook(fila.id) }
+    catch (e) { if (e.status !== 409) setAviso(e.message) }     // 409 = ya se está generando
+    await leerTrabajos()
+    setPidiendo('')
+  }
 
   const grupos = useMemo(() => {
     const cuenta = { todas: cola.length }
@@ -68,7 +129,7 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
         <div>
           <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">Por diseñar</h2>
           <p className="mt-1 max-w-xl text-[13px] text-gray-600">
-            Revisa las pruebas del altar y aprueba el PDF para que Producción pueda descargarlo.
+            Compara las dos versiones del photobook o revisa el altar que Orbit genera al recibir la foto. Aprueba el PDF del altar para que Producción pueda descargarlo.
           </p>
         </div>
         <Button variant="secondary" onClick={recargar} disabled={cargando}>
@@ -82,6 +143,12 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
       {error && (
         <div role="alert" className="flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" /><span>No se pudo leer la cola: {error}</span>
+        </div>
+      )}
+
+      {aviso && (
+        <div role="alert" className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" /><span>{aviso}</span>
         </div>
       )}
 
@@ -106,7 +173,7 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-[13px]">
+            <table className="w-full min-w-[820px] text-left text-[13px]">
               <thead>
                 <tr className="border-b border-gray-100 text-[10.5px] font-bold uppercase tracking-[0.08em] text-gray-400">
                   <th className="px-5 py-3 font-bold">Mascota</th>
@@ -144,7 +211,11 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
                       <td className="px-5 py-3 text-right">
                         {altar ? <button type="button" onClick={() => setId(f.id)} disabled={altar.estado==='SIN_FOTO'}
                           className="min-h-11 cursor-pointer rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:cursor-default disabled:bg-gray-100 disabled:text-gray-600">
-                          {TITULOS[altar.estado]}</button> : <Etiqueta>{piezaDeFila(f)==='altar' ? 'Sin estado' : 'Sin generar'}</Etiqueta>}
+                          {TITULOS[altar.estado]}</button> : piezaDeFila(f) === 'photobook'
+                          ? <Diseno fila={f} trabajo={trabajos.porItem[f.id]} disponible={trabajos.disponible} pidiendo={pidiendo === f.id}
+                              alGenerar={() => generar(f)}
+                              alVer={() => setViendo({ trabajo: trabajos.porItem[f.id], mascota: s.mascotas?.nombre || 'la mascota' })} />
+                          : <Etiqueta>{piezaDeFila(f)==='altar' ? 'Sin estado' : 'Próximamente'}</Etiqueta>}
                       </td>
                     </tr>
                   )
@@ -154,6 +225,11 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
           </div>
         )}
       </section>
+
+      {viendo && (
+        <Comparador trabajo={viendo.trabajo} mascota={viendo.mascota}
+          onClose={() => setViendo(null)} alCambiar={leerTrabajos} />
+      )}
     </div>
   )
 }

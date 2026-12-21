@@ -119,6 +119,7 @@ import { verCatalogo, abrirBorrador, crearCompraPublica } from './catalogo-publi
 import { verFormularioCedulas, abrirBorradorCedulas, crearPedidoCedulas, recortarFotoCedula, recortarInterno } from './cedulas-portal.js'
 // 🪤 `guardarAjustes` a secas ya es de evidencias (arriba): este entra con otro nombre.
 import { listarCedulas, datosCedula, guardarAjustes as guardarAjustesCedula, guardarFotos as guardarFotosCedula, imprimirTanda as imprimirTandaCedulas } from './cedulas-orbit.js'
+import { generarPhotobook, archivoPhotobook, elegirPhotobook, recuperarPhotobooks } from './photobook/index.js'
 
 const app = express()
 
@@ -262,7 +263,7 @@ app.post('/compras-recordatorios/:id/entrega',       requireAuth, rolCompras,  p
 app.post('/compras-recordatorios/entregas/:entregaId/completar', requireAuth,
   requireRol('COORDINADOR', 'ADMIN', 'TECNICO', 'MENSAJERO'), completarEntregaCompra)
 
-// Orbit Studio (migr. 257). Aprobación en Studio, descarga en Producción.
+// Orbit Studio (migr. 258). Aprobación en Studio, descarga en Producción.
 rutasAltares(app, requireAuth, requireRol)
 
 // ── Cédulas dentro de Orbit (migr. 229): tablero propio y ajustes de una cédula ──
@@ -273,6 +274,13 @@ app.get('/cedulas/:compraId/items/:itemId',           requireAuth, rolComprasL, 
 app.post('/cedulas/:compraId/items/:itemId/ajustes',  requireAuth, rolComprasL, guardarAjustesCedula)
 // Varias cédulas en un PDF (hojas llenas); las Pendiente pasan a En proceso.
 app.post('/cedulas/tanda', requireAuth, requireRol('COORDINADOR', 'ADMIN', 'PRODUCTOR'), imprimirTandaCedulas)
+
+// Orbit Studio — photobook automático (migración 257). Mismos roles que ven la
+// pestaña /studio en el frontend (src/lib/roles.js).
+const rolStudio = requireRol('COORDINADOR', 'ADMIN')
+app.post('/studio/photobook/generar',              requireAuth, rolStudio, generarPhotobook)
+app.get('/studio/photobook/:id/archivo/:nombre',   requireAuth, rolStudio, archivoPhotobook)
+app.post('/studio/photobook/:id/elegir',           requireAuth, rolStudio, elegirPhotobook)
 // Fotos de la cédula desde Ajustar (migr. 230): cambiar una ranura y «recortar de
 // nuevo». El recorte recibe la foto en crudo y devuelve el PNG; lo sube el navegador.
 app.post('/cedulas/:compraId/items/:itemId/fotos',    requireAuth, rolComprasL, guardarFotosCedula)
@@ -2510,7 +2518,7 @@ app.listen(PORT, () => {
   // La cola de renders del memorial vive en memoria: lo que estuviera
   // "Generando…" cuando murió el proceso anterior no lo va a terminar nadie.
   recuperarRendersHuerfanos()
+  // Igual con la cola del photobook (Orbit Studio): lo que quedó a medias se marca.
+  recuperarPhotobooks()
   setInterval(publicarRevisados,30000).unref()
-  void despertarAltares()
-  setInterval(despertarAltares, 60000).unref()
 })

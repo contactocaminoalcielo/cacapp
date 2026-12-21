@@ -1,0 +1,152 @@
+// Studio › Cola › comparar las dos versiones del photobook.
+//
+// El motor entrega el mismo libro acomodado de dos maneras (A y B). Aquí se ven
+// lado a lado, abiertas pliego a pliego, y una persona escoge la que mejor
+// quedó. Solo entonces aparece el PDF para imprenta: nadie imprime sin mirar.
+import { useEffect, useState } from 'react'
+import { AlertTriangle, Check, Download, Loader2, Maximize2, Minimize2, Printer } from 'lucide-react'
+import { archivoPhotobook, elegirVersion } from '@/lib/studio'
+import { Modal } from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Etiqueta } from './ui'
+
+/** La lámina se sirve con sesión: se baja y se pinta desde un object URL. */
+function useLamina(trabajoId, variante) {
+  const [estado, setEstado] = useState({ url: '', error: '' })
+  useEffect(() => {
+    const ctl = new AbortController()
+    let url = ''
+    setEstado({ url: '', error: '' })
+    archivoPhotobook(trabajoId, `${variante}-lamina.jpg`, ctl.signal)
+      .then(blob => { url = URL.createObjectURL(blob); setEstado({ url, error: '' }) })
+      .catch(e => { if (e.name !== 'AbortError') setEstado({ url: '', error: e.message }) })
+    return () => { ctl.abort(); if (url) URL.revokeObjectURL(url) }
+  }, [trabajoId, variante])
+  return estado
+}
+
+function descargar(blob, nombre) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url; a.download = nombre
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
+
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`
+
+function Version({ trabajo, variante, mascota, elegida, ocupado, alElegir, ampliada, alAmpliar }) {
+  const lamina = useLamina(trabajo.id, variante)
+  const [bajando, setBajando] = useState('')
+  const [error, setError] = useState('')
+  const v = trabajo.resultado?.versiones?.[variante] || {}
+  const esElegida = elegida === variante
+
+  const bajar = async (tipo, etiqueta) => {
+    setBajando(tipo); setError('')
+    try {
+      descargar(await archivoPhotobook(trabajo.id, `${variante}-${tipo}.pdf`), `Photobook ${mascota} - version ${variante} - ${etiqueta}.pdf`)
+    } catch (e) { setError(e.message) }
+    setBajando('')
+  }
+
+  return (
+    <section className={`flex flex-col rounded-2xl border bg-white ${esElegida ? 'border-[#1A5CD8] ring-2 ring-[#1A5CD8]/15' : 'border-gray-200'}`}>
+      <header className="flex items-center gap-2 px-4 pt-3.5">
+        <h3 className="font-serif text-[18px] text-[#0B1D4F]">Versión {variante}</h3>
+        {esElegida && <Etiqueta tono="azul"><Check size={11} /> Elegida</Etiqueta>}
+        <button type="button" onClick={alAmpliar} title={ampliada ? 'Ver las dos' : 'Ver en grande'}
+          aria-label={ampliada ? 'Ver las dos versiones' : `Ver la versión ${variante} en grande`}
+          className="ml-auto flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700">
+          {ampliada ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
+      </header>
+
+      <div className="px-3 pt-2">
+        {lamina.url ? (
+          <button type="button" onClick={alAmpliar} className="block w-full cursor-zoom-in overflow-hidden rounded-xl border border-gray-100">
+            <img src={lamina.url} alt={`Photobook de ${mascota}, versión ${variante}, abierto pliego a pliego`} className="block w-full" />
+          </button>
+        ) : lamina.error ? (
+          <p role="alert" className="rounded-xl bg-red-50 p-4 text-[12.5px] text-red-700">No se pudo cargar la vista: {lamina.error}</p>
+        ) : (
+          <div className="skeleton aspect-[1600/1168] w-full rounded-xl" />
+        )}
+      </div>
+
+      <div className="flex flex-1 flex-col gap-3 p-4">
+        <ul className="space-y-1 text-[12.5px] text-gray-600">
+          <li>{plural(v.paginas || 0, 'página', 'páginas')} · {plural((v.plan || []).reduce((s, p) => s + p.fotos.length, 0), 'foto', 'fotos')}</li>
+          {v.cortes?.length > 0 && (
+            <li className="text-amber-800">
+              Recorte fuerte en {plural(v.cortes.length, 'foto', 'fotos')} (pág. {[...new Set(v.cortes.map(c => c.pag))].join(', ')}): revísala{v.cortes.length > 1 ? 's' : ''} antes de imprimir.
+            </li>
+          )}
+          {v.baja_resolucion?.length > 0 && (
+            <li className="text-amber-800">
+              {plural(v.baja_resolucion.length, 'foto puede salir', 'fotos pueden salir')} poco nítida{v.baja_resolucion.length > 1 ? 's' : ''} (pág. {[...new Set(v.baja_resolucion.map(c => c.pag))].join(', ')}).
+            </li>
+          )}
+        </ul>
+
+        {error && <p role="alert" className="text-[12.5px] text-red-700">{error}</p>}
+
+        <div className="mt-auto flex flex-wrap gap-2">
+          {esElegida ? (
+            <Button onClick={() => bajar('pliego', 'PLIEGO IMPRENTA')} disabled={!!bajando}>
+              {bajando === 'pliego' ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />} Descargar pliego de imprenta
+            </Button>
+          ) : (
+            <Button onClick={alElegir} disabled={ocupado}>
+              {ocupado ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Elegir esta versión
+            </Button>
+          )}
+          <Button variant="secondary" onClick={() => bajar('libro', 'libro')} disabled={!!bajando}>
+            {bajando === 'libro' ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Página a página
+          </Button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+export default function Comparador({ trabajo, mascota, onClose, alCambiar }) {
+  const [elegida, setElegida] = useState(trabajo.elegida || '')
+  const [ocupado, setOcupado] = useState('')
+  const [error, setError] = useState('')
+  const [ampliada, setAmpliada] = useState('')
+  const r = trabajo.resultado || {}
+
+  const elegir = async v => {
+    setOcupado(v); setError('')
+    try { await elegirVersion(trabajo.id, v); setElegida(v); alCambiar?.() }
+    catch (e) { setError(e.message) }
+    setOcupado('')
+  }
+
+  return (
+    <Modal open onClose={onClose} maxWidth="max-w-[1500px]" title={`Photobook de ${mascota} — escoge la versión`}>
+      <div className="space-y-4">
+        <p className="text-[13px] text-gray-600">
+          El mismo libro, acomodado de dos maneras con {plural(r.fotos || 0, 'foto', 'fotos')}. Mira cuál quedó mejor y escógela: al elegir aparece el PDF de imprenta (pliego de {r.pliego_mm ? `${r.pliego_mm[0] / 10} × ${r.pliego_mm[1] / 10} cm` : '32 × 45 cm'}, dos caras).
+        </p>
+
+        {r.avisos?.length > 0 && (
+          <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[12.5px] text-amber-900">
+            <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+            <ul className="space-y-0.5">{r.avisos.map((a, i) => <li key={i}>{a}</li>)}</ul>
+          </div>
+        )}
+        {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-[13px] text-red-700">{error}</p>}
+
+        <div className={`grid gap-4 ${ampliada ? '' : 'lg:grid-cols-2'}`}>
+          {['A', 'B'].filter(v => !ampliada || ampliada === v).map(v => (
+            <Version key={v} trabajo={trabajo} variante={v} mascota={mascota} elegida={elegida}
+              ocupado={ocupado === v} alElegir={() => elegir(v)}
+              ampliada={ampliada === v} alAmpliar={() => setAmpliada(ampliada === v ? '' : v)} />
+          ))}
+        </div>
+      </div>
+    </Modal>
+  )
+}

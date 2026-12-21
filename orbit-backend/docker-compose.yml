@@ -1,6 +1,31 @@
 # orbit-backend — se une a la red de Supabase para hablar directo con Postgres.
 # El puerto solo se expone en localhost; nginx hace el proxy público (api.orbitacac.com).
 services:
+  # Mismo código, proceso sin puerto ni acceso a los volúmenes del taller.
+  # Solo las credenciales de PostgreSQL y las rutas para el procesamiento local.
+  orbit-altar:
+    build: .
+    container_name: orbit-altar
+    command: ["node", "src/altar-worker.js"]
+    restart: unless-stopped
+    init: true
+    cpus: "1.0"
+    cpu_shares: 256
+    mem_limit: 1536m
+    shm_size: 128m
+    stop_grace_period: 90s
+    environment:
+      TZ: America/Bogota
+      PGHOST: ${PGHOST:-supabase-db}
+      PGPORT: ${PGPORT:-5432}
+      PGUSER: ${PGUSER:-orbit_backend}
+      PGDATABASE: ${PGDATABASE:-postgres}
+      PGPASSWORD: ${PGPASSWORD}
+      RECORTE_URL: ${RECORTE_URL:-http://orbit-recorte:8789}
+      STORAGE_PUBLIC_BASE: ${STORAGE_PUBLIC_BASE:-https://db.orbitacac.com/storage/v1/}
+    networks:
+      - supabase_default
+
   orbit-backend:
     build: .
     container_name: orbit-backend
@@ -14,6 +39,7 @@ services:
     environment:
       - TZ=America/Bogota
       - MEMORIAL_DATA_DIR=/data/memoriales
+      - STUDIO_DATA_DIR=/data/studio
     ports:
       - "127.0.0.1:8787:8787"
       # Audio de las llamadas de WhatsApp (WebRTC). A diferencia del 8787, estos
@@ -24,6 +50,8 @@ services:
     volumes:
       # Videos de memoriales — persisten entre reinicios/rebuilds del contenedor.
       - memorial_data:/data/memoriales
+      # Orbit Studio: los PDF de los photobooks generados.
+      - studio_data:/data/studio
       - /opt/orbit-noche/turnos:/turnos
       - /opt/orbit-cine/cola/.turnos:/avisos/VIDEO:ro
       - /opt/orbit-shorts/cola/.turnos:/avisos/SHORT:ro
@@ -43,3 +71,4 @@ networks:
 
 volumes:
   memorial_data:
+  studio_data:

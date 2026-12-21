@@ -61,7 +61,7 @@ export function DisenoAltar({ estilo, cambiar, abrirCola, sucio }) {
 }
 
 export const TITULOS = {
-  SIN_FOTO:'Esperando foto', PENDIENTE:'En cola', PAUSADO:'Generar', GENERANDO:'Generando…',
+  SIN_FOTO:'Esperando foto', PENDIENTE:'En cola', EN_COLA:'En cola', PAUSADO:'Generar', GENERANDO:'Generando…',
   REVISION:'Revisar prueba', APROBADO:'PDF aprobado', ERROR:'Reintentar', BLOQUEADO:'Revisar datos',
 }
 
@@ -138,6 +138,7 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar }) {
   return <Modal open title={`Altar de ${nombre} · ${TITULOS[estado]}`} onClose={cerrar} maxWidth="max-w-4xl">
     <div className="space-y-4">
       {motivo && <p className="text-sm font-semibold text-amber-900">{motivo}</p>}
+      {['PENDIENTE','EN_COLA'].includes(estado) && <p role="status">Orbit generará la prueba en cuanto llegue su turno.</p>}
       {estado==='GENERANDO' && <p role="status">Preparando la prueba y el PDF…</p>}
       {hayPrueba && <div className="grid items-start gap-5 md:grid-cols-[1.3fr_1fr]">
         <div className="space-y-3">
@@ -157,7 +158,7 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar }) {
       <div className="flex flex-wrap gap-2">
         {estado==='REVISION' && <Button disabled={!visible || ocupado} onClick={() => accion('aprobar')}><CheckCircle2 size={16}/> Aprobar para imprimir</Button>}
         {estado==='APROBADO' && <Descargar id={id} version={version}/>}
-        {!['SIN_FOTO','APROBADO','GENERANDO'].includes(estado) &&
+        {!['SIN_FOTO','APROBADO','GENERANDO','EN_COLA','PENDIENTE'].includes(estado) &&
           <Button variant="secondary" disabled={ocupado} onClick={() => accion('generar')}><RefreshCw size={14}/>{version ? 'Volver a generar' : 'Generar PDF'}</Button>}
       </div>
     </div>

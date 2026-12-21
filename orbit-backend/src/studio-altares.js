@@ -5,7 +5,7 @@ import { elaborarAltar, fuenteAltar, reglasAltar } from './altar-agentes.js'
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
 
 // La propia fila del portal es la cola durable. Nunca usar una foto de otro ítem.
-async function pedidos(db, id = null, archivo = null) {
+async function pedidos(db, id = null, archivo = null, soloConFoto = false) {
   const binario = archivo === 'pdf' ? ', a.pdf AS binario' : archivo === 'prueba' ? ', a.prueba AS binario' : ''
   const {rows} = await db.query(`
     SELECT sr.id, sr.servicio_id AS servicio, m.id_mascota AS mascota, m.nombre,
@@ -27,15 +27,21 @@ async function pedidos(db, id = null, archivo = null) {
       JOIN public.mascotas m ON m.id_mascota=s.mascota_id
       LEFT JOIN LATERAL (SELECT * FROM public.studio_altares WHERE item=sr.id ORDER BY numero DESC LIMIT 1) a ON true
      WHERE ($1::uuid IS NULL OR sr.id=$1)
+       ${soloConFoto ? 'AND (sr.imagen_cliente_url IS NOT NULL OR cardinality(sr.imagenes_cliente_urls)>0)' : ''}
        AND sr.estado IN ('PENDIENTE','EN_PROCESO') AND sr.origen IS DISTINCT FROM 'REMOVIDO'
        AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND s.fecha_ingreso >= DATE '2026-06-09'
        AND r.requiere_imagen IS TRUE AND r.solo_nombre IS NOT TRUE AND r.max_fotos>0
        AND (r.nombre ~* '\\maltar\\M' OR r.nombre_cliente ~* '\\maltar\\M')
-     ORDER BY s.fecha_limite_entrega NULLS LAST, sr.id`,[id])
+     ORDER BY (a.estado='EN_COLA') DESC NULLS LAST, s.fecha_limite_entrega NULLS LAST, sr.id`,[id])
   return rows.map(r => {
     const reglas = reglasAltar(r.config,r.diseno)
     const fuente = fuenteAltar(r,reglas)
-    const vigente = r.fuente === fuente && !(r.estado === 'GENERANDO' && r.reintentar)
+    const vigente = r.fuente === fuente
+    if (vigente && r.estado === 'GENERANDO' && r.reintentar) {
+      r.estado = 'ERROR'
+      r.motivo = 'La generación anterior se interrumpió.'
+      r.reintentar = r.intentos < 3
+    }
     const estado = !r.fotos.length ? 'SIN_FOTO' : vigente ? r.estado : reglas.automatico ? 'PENDIENTE' : 'PAUSADO'
     return {r, reglas, fuente, vigente, estado}
   })
@@ -48,16 +54,24 @@ function resumen({r, vigente, estado}) {
 
 // Cada generación tiene su propia prueba y aprobación. El índice único impide
 // que dos motores reserven la misma versión y conserva el historial privado.
-async function reservar(db, p) {
+async function reservar(db, p, manual = false) {
+  if (!manual && p.vigente && p.estado === 'EN_COLA') {
+    const {rowCount} = await db.query(`UPDATE public.studio_altares SET estado='GENERANDO', actualizado=now()
+      WHERE item=$1 AND version=$2 AND estado='EN_COLA'
+        AND numero=(SELECT max(numero) FROM public.studio_altares WHERE item=$1)`,[p.r.id,p.r.version])
+    return rowCount ? p.r.version : null
+  }
   const version = randomUUID()
   const {rowCount} = await db.query(`
     INSERT INTO public.studio_altares (item,numero,fuente,version,intentos,estado)
-    VALUES ($1,$2,$3,$4,$5,'GENERANDO') ON CONFLICT(item,numero) DO NOTHING`,
-    [p.r.id,(p.r.numero || 0)+1,p.fuente,version,p.vigente ? p.r.intentos+1 : 1])
+    VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(item,numero) DO NOTHING`,
+    [p.r.id,(p.r.numero || 0)+1,p.fuente,version,p.vigente && !manual ? p.r.intentos+1 : 1,
+      manual ? 'EN_COLA' : 'GENERANDO'])
   return rowCount ? version : null
 }
 
 async function terminar(db, p, version, elaborar) {
+  const inicio = Date.now()
   let resultado
   try {
     resultado = await elaborar(p.r,p.reglas)
@@ -70,34 +84,32 @@ async function terminar(db, p, version, elaborar) {
   }
   const {estado, informe, motivo, prueba, pdf} = resultado
   await db.query(`UPDATE public.studio_altares SET estado=$3, informe=$4::jsonb, motivo=$5,
-    prueba=$6, pdf=$7, actualizado=now(), aprobado_en=CASE WHEN $3='APROBADO' THEN now() END
+    prueba=$6, pdf=$7, duracion_ms=$8, actualizado=now(), aprobado_en=CASE WHEN $3='APROBADO' THEN now() END
     WHERE item=$1 AND version=$2 AND estado='GENERANDO'`,
-  [p.r.id,version,estado,JSON.stringify(informe || []),motivo,prueba,pdf])
+  [p.r.id,version,estado,JSON.stringify(informe || []),motivo,prueba,pdf,Date.now()-inicio])
+  log('[studio/altar]',estado, 'ms', Date.now()-inicio, 'pdf_bytes', pdf?.length || 0)
 }
 
 export async function procesarAltares(db = pool, elaborar = elaborarAltar) {
-  let hechos = 0
-  for (const p of await pedidos(db)) {
-    if (!p.reglas.automatico || !p.r.fotos.length || (p.vigente && !p.r.reintentar)) continue
+  for (const p of await pedidos(db,null,null,true)) {
+    if (!p.r.fotos.length) continue
+    if (p.estado !== 'EN_COLA' && (!p.reglas.automatico || (p.vigente && !p.r.reintentar))) continue
     const version = await reservar(db,p)
     if (version) {
       await terminar(db,p,version,elaborar)
-      if (++hechos === 4) break
+      return 1
     }
   }
-  return hechos
+  return 0
 }
 
-let ocupado = false
-export async function despertarAltares() {
-  if (ocupado) return
-  ocupado = true
-  try { await procesarAltares() }
-  catch (error) { log('[studio/altar] cola',error.code || error.name) }
-  finally { ocupado = false }
+// La foto ya está guardada. El aviso solo reduce la espera hasta el próximo sondeo.
+export async function despertarAltares(db = pool) {
+  try { await db.query('NOTIFY orbit_altar') }
+  catch (error) { log('[studio/altar] aviso',error.code || error.name) }
 }
 
-export function rutasAltares(app, auth, rol, db = pool, elaborar = elaborarAltar) {
+export function rutasAltares(app, auth, rol, db = pool) {
   const base = '/studio/altares'
   const coord = rol('ADMIN','COORDINADOR')
   const produccion = rol('ADMIN','COORDINADOR','PRODUCTOR')
@@ -120,13 +132,13 @@ export function rutasAltares(app, auth, rol, db = pool, elaborar = elaborarAltar
   app.get(base, auth, coord, ruta('lista'))
   app.get(base+'/:id', auth, produccion, ruta('detalle',(p,req,res) => res.json(resumen(p))))
   app.post(base+'/:id/generar',auth,coord,ruta('generar',async (p,req,res) => {
-    if (!p.r.fotos.length || p.estado==='APROBADO' || (p.estado==='GENERANDO' && !p.r.reintentar) ||
+    if (!p.r.fotos.length || ['APROBADO','GENERANDO','EN_COLA'].includes(p.estado) ||
         (req.body?.version || null) !== resumen(p).version)
       return res.status(409).json({error:'Actualiza la pieza antes de volver a generar.'})
-    const version = await reservar(db,p)
+    const version = await reservar(db,p,true)
     if (!version) return res.status(409).json({error:'Otro proceso ya tomó esta versión.'})
-    terminar(db,p,version,elaborar).catch(e => log('[studio/altar] manual',e.code || e.name))
-    return res.status(202).json({estado:'GENERANDO',version})
+    void despertarAltares(db)
+    return res.status(202).json({estado:'EN_COLA',version})
   }))
   app.post(base+'/:id/aprobar',auth,coord,ruta('aprobar',async (p,req,res) => {
     const {rowCount} = await db.query(`UPDATE public.studio_altares SET estado='APROBADO',

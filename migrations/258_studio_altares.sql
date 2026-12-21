@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS public.studio_altares (
   PRIMARY KEY (item,numero),
   fuente text NOT NULL,
   version uuid NOT NULL,
-  estado text NOT NULL CHECK (estado IN ('GENERANDO','REVISION','APROBADO','ERROR','BLOQUEADO')),
+  estado text NOT NULL CHECK (estado IN ('EN_COLA','GENERANDO','REVISION','APROBADO','ERROR','BLOQUEADO')),
+  duracion_ms integer,
   informe jsonb NOT NULL DEFAULT '[]'::jsonb,
   motivo text,
   prueba bytea,
@@ -35,5 +36,11 @@ CREATE POLICY studio_coordinacion ON public.studio_config FOR ALL TO authenticat
 GRANT SELECT ON public.studio_config, public.oferta_respuestas TO orbit_backend;
 DROP POLICY IF EXISTS studio_motor ON public.studio_config;
 CREATE POLICY studio_motor ON public.studio_config FOR SELECT TO orbit_backend USING (true);
+
+-- Solo se fija el diseño del altar. Los ajustes del photobook no cambian.
+INSERT INTO public.studio_config (clave, valor) VALUES ('disenos','{"altar":{"estilo":"azahar"}}')
+ON CONFLICT (clave) DO UPDATE SET valor = jsonb_set(studio_config.valor,'{altar}',
+  coalesce(studio_config.valor->'altar','{}') || '{"estilo":"azahar"}'), updated_at = now()
+WHERE studio_config.valor #>> '{altar,estilo}' IS NULL;
 NOTIFY pgrst, 'reload schema';
 COMMIT;

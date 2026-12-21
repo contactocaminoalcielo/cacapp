@@ -89,8 +89,10 @@ function soltar() {
  * @param apaisado  true para horizontal
  * @param margen    { top, right, bottom, left } en CSS (p. ej. '18mm'); 0 si el
  *                  diseño maneja sus propios márgenes con fondo a sangre
+ * @param timeoutMs tope de tiempo de ESTE render; por defecto el general. El
+ *                  photobook (decenas de fotos incrustadas) pide más.
  */
-export async function renderPdf({ html, formato = 'Letter', apaisado = false, margen = null, preparar = null }) {
+export async function renderPdf({ html, formato = 'Letter', apaisado = false, margen = null, timeoutMs = TIMEOUT_MS, preparar = null }) {
   await turno()
   const t0 = Date.now()
   let page = null
@@ -104,7 +106,7 @@ export async function renderPdf({ html, formato = 'Letter', apaisado = false, ma
       if (u.startsWith('data:') || u.startsWith('about:')) req.continue()
       else { log(MOD, 'bloqueada petición de red desde el PDF:', u.slice(0, 120)); req.abort() }
     })
-    await page.setContent(html, { waitUntil: 'load', timeout: TIMEOUT_MS })
+    await page.setContent(html, { waitUntil: 'load', timeout: timeoutMs })
     await page.evaluateHandle('document.fonts.ready')
     // Medir la composición final y obtener la prueba desde la misma pestaña.
     if (preparar) await preparar(page)
@@ -112,7 +114,7 @@ export async function renderPdf({ html, formato = 'Letter', apaisado = false, ma
       format: formato, landscape: apaisado,
       printBackground: true, preferCSSPageSize: true,
       margin: margen || { top: 0, right: 0, bottom: 0, left: 0 },
-      timeout: TIMEOUT_MS,
+      timeout: timeoutMs,
     })
     log(MOD, `render ${formato}${apaisado ? ' apaisado' : ''} en ${Date.now() - t0} ms, ${(pdf.length / 1024).toFixed(0)} KB`)
     return Buffer.from(pdf)
@@ -127,7 +129,7 @@ export async function renderPdf({ html, formato = 'Letter', apaisado = false, ma
  * pedido. La usan los marcos de las evidencias (migración 178): mismo
  * navegador, mismo semáforo, misma pestaña sin red.
  */
-export async function renderImagen({ html, ancho, alto, calidad = 88 }) {
+export async function renderImagen({ html, ancho, alto, calidad = 88, timeoutMs = TIMEOUT_MS }) {
   await turno()
   const t0 = Date.now()
   let page = null
@@ -141,7 +143,7 @@ export async function renderImagen({ html, ancho, alto, calidad = 88 }) {
       else { log(MOD, 'bloqueada petición de red desde la imagen:', u.slice(0, 120)); req.abort() }
     })
     await page.setViewport({ width: ancho, height: alto, deviceScaleFactor: 1 })
-    await page.setContent(html, { waitUntil: 'load', timeout: TIMEOUT_MS })
+    await page.setContent(html, { waitUntil: 'load', timeout: timeoutMs })
     await page.evaluateHandle('document.fonts.ready')
     const img = await page.screenshot({
       type: 'jpeg', quality: calidad,
