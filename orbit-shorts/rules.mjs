@@ -22,6 +22,20 @@ WHERE c.modulo='DIGITALES' AND c.clave='recordatorios_tipo'
  AND NOT EXISTS(SELECT 1 FROM public.digitales_envios e WHERE e.servicio_id=s.id
    AND coalesce(e.estado,'ENVIADO')='ENVIADO')
 ORDER BY received,sr.id`
+// El historial incluye entregados que ya no aparecen en la lista de trabajo.
+// Nunca devolver rutas de archivos, fotos ni datos de contacto aquí.
+export const publicadosSQL=`
+SELECT p.servicio_id AS service, coalesce(nullif(trim(p.mascota_nombre),''),m.nombre) AS name,
+       trim(p.url_publica) AS url, p.publicado_en AS published,
+       to_char(s.fecha_imagenes_recibidas,'YYYY-MM-DD') AS received,
+       EXISTS (SELECT 1 FROM public.digitales_envios e WHERE e.servicio_id=p.servicio_id
+               AND coalesce(e.estado,'ENVIADO')='ENVIADO') AS sent
+FROM public.piezas_digitales p
+JOIN public.servicios s ON s.id=p.servicio_id
+JOIN public.mascotas m ON m.id_mascota=s.mascota_id
+WHERE p.tipo='SHORT' AND p.estado='PUBLICADO' AND s.estado<>'CANCELADO'
+  AND nullif(trim(p.url_publica),'') IS NOT NULL
+ORDER BY p.publicado_en DESC NULLS LAST, s.fecha_imagenes_recibidas DESC NULLS LAST, p.id`
 export function valid(p){
  const prefix='https://db.orbitacac.com/storage/v1/object/public/fotos-clientes/'+p.service+'/'+p.item+'/'
  return !!p.name && p.name.length<=100 && +p.copies===1 && p.expected===3 &&

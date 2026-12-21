@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import CineOrbit from './CineOrbit'
+import ShortsOrbit from './ShortsOrbit'
 import { MARCO, normalizarAjuste, recorte } from '../../orbit-backend/memorial/encuadre.mjs'
 import Topbar from '@/components/layout/Topbar'
 import { Button } from '@/components/ui/button'
@@ -178,7 +180,17 @@ function progresoServicio(s) {
 }
 
 export default function Digitales() {
-  const [tab, setTab] = useState(() => window.location.hash.includes('?videos=1') ? 'cine' : 'pipeline')
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('shorts') === '1' ? 'shorts' : params.get('videos') === '1' ? 'cine'
+    : ['enviar', 'enviados', 'candidatos'].includes(params.get('tab')) ? params.get('tab') : 'pipeline'
+  const setTab = next => {
+    const query = new URLSearchParams(params)
+    for (const key of ['videos', 'shorts', 'tab']) query.delete(key)
+    if (next === 'cine') query.set('videos', '1')
+    else if (next === 'shorts') query.set('shorts', '1')
+    else if (next !== 'pipeline') query.set('tab', next)
+    setParams(query, { replace: true })
+  }
   const [formato, setFormato] = useState('1080x1350')
   const [candidatos, setCandidatos] = useState([])
   const [data, setData] = useState({ servicios: [], ig_configurado: false, plantillas: {}, zolutium: {} })
@@ -424,6 +436,7 @@ export default function Digitales() {
   // habían perdido servicios. Lo filtrado lo dicen los chips.
   const tabs = [
     ['cine', 'Videos'],
+    ['shorts', 'Shorts'],
     ['pipeline', `Pipeline (${buscados.length})`],
     ['enviar', `Para enviar (${listos.length})`],
     ['enviados', `Enviados (${enviados.length})`],
@@ -446,20 +459,15 @@ export default function Digitales() {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div className="flex gap-1 bg-gray-100 p-1 rounded-xl w-fit flex-wrap">
             {tabs.map(([k, label]) => (
-              <button key={k} onClick={() => setTab(k)}
-                className={`px-3.5 py-1.5 rounded-lg text-sm font-semibold transition ${
+              <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}
+                className={`min-h-11 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition ${
                   tab === k ? 'bg-white text-[#263218] shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
                 {label}
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-2">
-            <a href="/api/digitales/shorts/" target="_blank" rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded-lg border border-[#d6dfce] bg-white px-3 py-2 text-sm font-semibold text-[#263218] hover:bg-[#f0f5eb]">
-              <Film size={15} /> Shorts
-            </a>
-            {['pipeline', 'candidatos'].includes(tab) && (
-              <>
+          {['pipeline', 'candidatos'].includes(tab) && (
+            <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[12px] text-gray-400 font-medium">Formato al generar:</span>
                 <div className="flex gap-1 bg-gray-100 p-1 rounded-xl">
                   {[['1080x1350', 'Feed 4:5'], ['1080x1920', 'Reels 9:16']].map(([k, label]) => (
@@ -470,17 +478,17 @@ export default function Digitales() {
                     </button>
                   ))}
                 </div>
-              </>
-            )}
-            {tab === 'pipeline' && (
-              <Button variant="secondary" size="sm" onClick={copiarEnlaces}>
-                <Link2 size={14} /> Copiar enlaces
-              </Button>
-            )}
-          </div>
+                {tab === 'pipeline' && (
+                  <Button variant="secondary" size="sm" onClick={copiarEnlaces}>
+                    <Link2 size={14} /> Copiar enlaces
+                  </Button>
+                )}
+            </div>
+          )}
         </div>
 
-        {tab === 'cine' ? <CineOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>
+        {tab === 'shorts' ? <ShortsOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} />
+          : tab === 'cine' ? <CineOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>
         {/* Buscador + filtros */}
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <div className="relative flex-1 min-w-[220px] max-w-sm">

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {pool} from '../src/db.js'
 import {requireAuth,requireRol} from '../src/auth.js'
-import {sha,sql,identify,auto,version} from './rules.mjs'
+import {sha,sql,publicadosSQL,identify,auto,version} from './rules.mjs'
 process.umask(0o077)
 const start=process.env.SHORTS_DESDE
 const root='/cola/'
@@ -91,9 +91,13 @@ app.get('/bandeja',route(async(req,res)=>{
  const jobs=[]
  for(const p of await rows()){
   const {state,progress,renderSeconds,digest,at,copy}=await status(p)
-  jobs.push({id:p.id,name:p.name,received:p.received,state,progress,renderSeconds,digest,at,copy})
+  jobs.push({id:p.id,service:p.service,name:p.name,received:p.received,state,progress,renderSeconds,digest,at,copy})
  }
  res.json({jobs,version,last})
+}))
+app.get('/publicados',route(async(_req,res)=>{
+ const {rows:items}=await pool.query(publicadosSQL)
+ res.json({items})
 }))
 async function active(req){
  const p=(await rows()).find(p=>p.id===req.params.id&&p.ok)
