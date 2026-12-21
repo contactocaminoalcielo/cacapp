@@ -12,6 +12,7 @@ import {
   Images, Palette, LayoutTemplate, Feather, ShieldCheck, Printer,
 } from 'lucide-react'
 import { db } from '@/lib/supabase'
+import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { FECHA_CORTE } from '@/lib/constants'
 
 // ─── El equipo ───────────────────────────────────────────────────────────────
@@ -174,7 +175,7 @@ const CLAVES = ['agentes', 'disenos']
 
 // PGRST205 = PostgREST no conoce la tabla; 42P01 = Postgres tampoco. Es el
 // único caso en que se cae al navegador: la migr. 256 aún no se ha aplicado.
-const faltaTabla = e => e?.code === 'PGRST205' || e?.code === '42P01' || /studio_config/.test(e?.message || '') && /find|exist/i.test(e?.message || '')
+const faltaTabla = e => e?.code === 'PGRST205' || e?.code === '42P01' || /studio_(config|trabajos)/.test(e?.message || '') && /find|exist/i.test(e?.message || '')
 
 function leerLocal() {
   const out = {}
@@ -224,7 +225,7 @@ export async function cargarCola() {
   const { data, error } = await db
     .from('servicio_recordatorios')
     .select(`
-      id, estado, created_at,
+      id, estado, created_at, imagenes_cliente_urls,
       recordatorios!inner ( id, nombre, categoria, requiere_imagen, solo_nombre, max_fotos ),
       servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, estado,
                         mascotas ( nombre, especies ( nombre ) ) )
@@ -280,3 +281,40 @@ export const piezaDeFila = fila => {
   const n = fila.recordatorios?.nombre || ''
   return PIEZAS.find(p => p.patron.test(n))?.clave || 'otra'
 }
+
+// ─── Photobook automático (migración 257 · orbit-backend/src/photobook) ──────
+// El backend baja las fotos del cliente, las mejora, las acomoda y entrega DOS
+// versiones del libro. Aquí solo se pide, se mira cómo va y se escoge.
+export const MIN_FOTOS_PHOTOBOOK = 8
+export const TRABAJO_VIVO = ['EN_COLA', 'GENERANDO']
+
+/**
+ * El último trabajo de cada recordatorio.
+ * @returns {{ disponible: boolean, porItem: Record<string, object> }}
+ *   `disponible: false` = la tabla no existe todavía (falta la migración 257):
+ *   la pantalla lo dice y no ofrece generar.
+ */
+export async function cargarTrabajos() {
+  const { data, error } = await db
+    .from('studio_trabajos')
+    .select('id, servicio_recordatorio_id, estado, progreso, error, resultado, elegida, created_at')
+    .order('created_at', { ascending: false })
+    .limit(500)
+  if (error) {
+    if (faltaTabla(error)) return { disponible: false, porItem: {} }
+    throw error
+  }
+  const porItem = {}
+  for (const t of data || []) if (!porItem[t.servicio_recordatorio_id]) porItem[t.servicio_recordatorio_id] = t
+  return { disponible: true, porItem }
+}
+
+export const generarPhotobook = srId =>
+  orbitApi('/studio/photobook/generar', { method: 'POST', body: { sr_id: srId } })
+
+export const elegirVersion = (trabajoId, variante) =>
+  orbitApi(`/studio/photobook/${trabajoId}/elegir`, { method: 'POST', body: { variante } })
+
+/** 'A-lamina.jpg' · 'A-pliego.pdf' · 'A-libro.pdf' (y B-…). Devuelve un Blob. */
+export const archivoPhotobook = (trabajoId, nombre, signal) =>
+  orbitApiBlob(`/studio/photobook/${trabajoId}/archivo/${nombre}`, { signal })

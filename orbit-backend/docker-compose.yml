@@ -14,6 +14,7 @@ services:
     environment:
       - TZ=America/Bogota
       - MEMORIAL_DATA_DIR=/data/memoriales
+      - STUDIO_DATA_DIR=/data/studio
     ports:
       - "127.0.0.1:8787:8787"
       # Audio de las llamadas de WhatsApp (WebRTC). A diferencia del 8787, estos
@@ -24,6 +25,8 @@ services:
     volumes:
       # Videos de memoriales — persisten entre reinicios/rebuilds del contenedor.
       - memorial_data:/data/memoriales
+      # Orbit Studio: los PDF de los photobooks generados.
+      - studio_data:/data/studio
       - /opt/orbit-noche/turnos:/turnos
       - /opt/orbit-cine/cola/.turnos:/avisos/VIDEO:ro
       - /opt/orbit-shorts/cola/.turnos:/avisos/SHORT:ro
@@ -43,3 +46,4 @@ networks:
 
 volumes:
   memorial_data:
+  studio_data:
