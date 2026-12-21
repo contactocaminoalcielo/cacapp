@@ -518,10 +518,14 @@ export async function registrarCertificado({ servicioId, tipo, loteId = null, ge
 }
 
 // ─── Marcar como enviado por WhatsApp ─────────────────────────────────────────
+// Devuelve si de verdad quedó marcado: sin la marca, el botón sigue en «Enviar».
 export async function marcarEnviadoWA(certId) {
-  await db.from('certificados_emitidos')
+  const { data, error } = await db.from('certificados_emitidos')
     .update({ enviado_whatsapp: true, fecha_envio_wa: new Date().toISOString() })
     .eq('id', certId)
+    .select('id')
+  if (error) console.error('Error marcando certificado enviado:', error)
+  return !error && !!data?.length
 }
 
 // ─── Abrir WhatsApp con mensaje prellenado ────────────────────────────────────

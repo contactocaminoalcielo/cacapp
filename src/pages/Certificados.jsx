@@ -5,7 +5,7 @@ import Topbar from '@/components/layout/Topbar'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
-import { db } from '@/lib/supabase'
+import { db, dbIn } from '@/lib/supabase'
 import { FECHA_CORTE } from '@/lib/constants'
 import { petEmoji, fmtDateTime, parseDate, hoyLocalISO } from '@/lib/utils'
 import {
@@ -350,7 +350,7 @@ function FilaIndividual({ item, saving, onGenerar, onEnviarWA }) {
         {item.whatsapp && (
           <Button size="sm" onClick={() => onEnviarWA(item)} disabled={saving}
             style={yaEnviado ? { background: '#16A34A', color: 'white' } : { background: '#25D366', color: 'white' }}>
-            <MessageCircle size={12} /> {yaEnviado ? 'Reenviar' : 'WA'}
+            <MessageCircle size={12} /> {yaEnviado ? 'Reenviar' : 'Enviar'}
           </Button>
         )}
       </div>
@@ -485,8 +485,14 @@ export default function Certificados() {
       const indIds = indItems.map(i => i.servicio_id).filter(Boolean)
       let certMap = {}
       if (indIds.length) {
-        const { data: certs } = await db.from('certificados_emitidos').select('*').in('servicio_id', indIds).order('created_at', { ascending: false })
-        ;(certs || []).forEach(c => { if (!certMap[c.servicio_id]) certMap[c.servicio_id] = c })
+        // Por lotes (dbIn): con 269 servicios la URL daba 414, el error se ignoraba y
+        // todo salía como «no enviado» aunque el envío sí quedaba guardado.
+        const certs = await dbIn('certificados_emitidos', '*', 'servicio_id', indIds, q => q.order('created_at', { ascending: false }))
+        // El más reciente, pero uno ya enviado manda sobre otro que solo se generó.
+        certs.forEach(c => {
+          const previo = certMap[c.servicio_id]
+          if (!previo || (c.enviado_whatsapp && !previo.enviado_whatsapp)) certMap[c.servicio_id] = c
+        })
       }
       setIndividuales(indItems.map(i => ({ ...i, cert: certMap[i.servicio_id] || null })))
 
@@ -494,6 +500,7 @@ export default function Certificados() {
       await cargarHistorial(soloAlcaldiaRef.current)
     } catch (e) {
       console.error('Error cargando certificados:', e)
+      await showAlert(`No se pudo cargar la lista completa: ${e.message}\n\nRecarga la página antes de enviar, para no repetir envíos.`, { title: 'Error al cargar certificados' })
     } finally {
       setLoading(false)
     }
@@ -620,7 +627,8 @@ export default function Certificados() {
     })
     let certId = item.cert?.id
     if (!certId) certId = await registrarCertificado({ servicioId: item.servicio_id, tipo: item.tipo, generadoPor: personalData?.id || null })
-    if (certId) await marcarEnviadoWA(certId)
+    const marcado = certId ? await marcarEnviadoWA(certId) : false
+    if (!marcado) throw new Error('El WhatsApp sí salió, pero no quedó marcado como enviado. No lo envíes otra vez.')
   }
 
   async function handleEnviarWAIndividual(item) {
