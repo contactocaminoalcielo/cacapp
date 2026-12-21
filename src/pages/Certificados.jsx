@@ -378,13 +378,14 @@ function EncabezadoMes({ label, abierto, onToggle, lotes, individuales, pendient
 }
 
 // ─── Encabezado de un día dentro del mes ─────────────────────────────────────
-function EncabezadoDia({ label, cantidad, unidad, pendientes }) {
+function EncabezadoDia({ label, cantidad, unidad, pendientes, children }) {
   return (
     <div className="flex items-center gap-2 pt-1">
       <span className="text-[12px] font-semibold text-gray-700">{label}</span>
       <span className="text-[11px] text-gray-400">{cantidad} {unidad}{cantidad !== 1 ? (unidad === 'lote' ? 's' : 'es') : ''}</span>
       {pendientes > 0 && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700">{pendientes} por enviar</span>}
       <span className="flex-1 h-px bg-gray-200" />
+      {children}
     </div>
   )
 }
@@ -394,7 +395,7 @@ const selectCls = 'px-3 py-2 rounded-xl border bg-white text-[12px] text-gray-70
 // ─── Componente principal ─────────────────────────────────────────────────────
 export default function Certificados() {
   const { personalData } = useAuth()
-  const { alert: showAlert } = useConfirm()
+  const { alert: showAlert, confirm } = useConfirm()
 
   const [tab, setTab]           = useState('pendientes')
   const [loading, setLoading]   = useState(true)
@@ -423,6 +424,8 @@ export default function Certificados() {
   const [fEstado, setFEstado]         = useState('TODOS')
   const [fMes, setFMes]               = useState('')          // 'AAAA-MM' o '' (todos)
   const [mesesAbiertos, setMesesAbiertos] = useState({})  // { 'vista:AAAA-MM': bool }
+  // «Enviar a todos» de los individuales de un día, mientras corre: { dia, hecho, total }
+  const [envioInd, setEnvioInd]       = useState(null)
 
   const cargarHistorial = useCallback(async (solo) => {
     const r = await obtenerHistorial({ soloAlcaldia: solo })
@@ -599,29 +602,59 @@ export default function Certificados() {
     finally { setSaving(false) }
   }
 
+  // Un certificado individual por WhatsApp. Sin `saving` ni recarga: lo usan el
+  // botón de la fila y «Enviar a todos».
+  async function enviarIndividual(item) {
+    const html = generarHTMLIndividual({ traslado: item.traslado })
+    const cfg = TIPO_CFG[item.tipo] || {}
+    const pdfUrl = await generarYSubirPDF(html, `cert_individual_${item.mascota}`)
+    const mensaje = `Hola ${item.cliente.split(' ')[0]}, le compartimos el certificado de ${cfg.label?.toLowerCase() || 'proceso individual'} de *${item.mascota}*. — Camino al Cielo 🕊️`
+    await enviarWhatsApp({
+      telefono: item.whatsapp,
+      nombre: item.cliente,
+      mensaje,
+      pdfUrl,
+      pdfFilename: `Certificado ${item.mascota}.pdf`,
+      tipoDocumento: 'CERTIFICADO',
+      mascota: item.mascota,
+    })
+    let certId = item.cert?.id
+    if (!certId) certId = await registrarCertificado({ servicioId: item.servicio_id, tipo: item.tipo, generadoPor: personalData?.id || null })
+    if (certId) await marcarEnviadoWA(certId)
+  }
+
   async function handleEnviarWAIndividual(item) {
     if (!item.whatsapp) return
     setSaving(true)
     try {
-      const html = generarHTMLIndividual({ traslado: item.traslado })
-      const cfg = TIPO_CFG[item.tipo] || {}
-      const pdfUrl = await generarYSubirPDF(html, `cert_individual_${item.mascota}`)
-      const mensaje = `Hola ${item.cliente.split(' ')[0]}, le compartimos el certificado de ${cfg.label?.toLowerCase() || 'proceso individual'} de *${item.mascota}*. — Camino al Cielo 🕊️`
-      await enviarWhatsApp({
-        telefono: item.whatsapp,
-        nombre: item.cliente,
-        mensaje,
-        pdfUrl,
-        pdfFilename: `Certificado ${item.mascota}.pdf`,
-        tipoDocumento: 'CERTIFICADO',
-        mascota: item.mascota,
-      })
-      let certId = item.cert?.id
-      if (!certId) certId = await registrarCertificado({ servicioId: item.servicio_id, tipo: item.tipo, generadoPor: personalData?.id || null })
-      if (certId) await marcarEnviadoWA(certId)
+      await enviarIndividual(item)
       await cargar()
     } catch (e) { await showAlert(e.message, { title: 'Error al enviar' }) }
     finally { setSaving(false) }
+  }
+
+  // Como «Enviar a todos» de un lote grupal, para los individuales de un día de
+  // proceso. Van uno por uno (cada PDF se arma en el navegador) y cada uno queda
+  // marcado en cuanto sale: un fallo no frena a los demás ni hace repetir lo enviado.
+  async function handleEnviarTodosIndividuales(dia, items) {
+    if (!items.length) return
+    const cuantos = items.length === 1 ? '1 certificado individual' : `${items.length} certificados individuales`
+    const ok = await confirm(`Se enviará${items.length === 1 ? '' : 'n'} ${cuantos} por WhatsApp (${dia.label}), cada uno a su propietario.`,
+      { title: 'Enviar a todos', confirmLabel: 'Enviar', variant: 'warning' })
+    if (!ok) return
+    setSaving(true)
+    const errores = []
+    try {
+      for (let n = 0; n < items.length; n++) {
+        setEnvioInd({ dia: dia.key, hecho: n, total: items.length })
+        try { await enviarIndividual(items[n]) }
+        catch (e) { errores.push(`${items[n].mascota}: ${e.message}`) }
+      }
+      await cargar()
+      if (errores.length) {
+        await showAlert(`${items.length - errores.length} enviados.\n\nErrores:\n${errores.join('\n')}`, { title: 'Envío parcial', variant: 'warning' })
+      }
+    } finally { setEnvioInd(null); setSaving(false) }
   }
 
   // ── Contadores ───────────────────────────────────────────────────────────────
@@ -834,10 +867,22 @@ export default function Certificados() {
                     pendientes={g.entradas.reduce((a, e) => a + e.pend, 0)} />
                   {abierto && (
                     <div className="space-y-4 pl-2 md:pl-4">
-                      {agruparPorDia(g.entradas).map(d => (
+                      {agruparPorDia(g.entradas).map(d => {
+                        // Lo que «Enviar a todos» manda: lo que se ve de ese día, con WhatsApp y sin enviar
+                        const indEnviables = esGrupal ? [] : d.entradas.map(e => e.item).filter(i => i.whatsapp && !i.cert?.enviado_whatsapp)
+                        const enviandoInd = !esGrupal && envioInd?.dia === d.key ? envioInd : null
+                        return (
                         <div key={d.key} className="space-y-2">
                           <EncabezadoDia label={d.label} cantidad={d.entradas.length} unidad={esGrupal ? 'lote' : 'individual'}
-                            pendientes={d.entradas.reduce((a, e) => a + e.pend, 0)} />
+                            pendientes={d.entradas.reduce((a, e) => a + e.pend, 0)}>
+                            {(indEnviables.length > 0 || enviandoInd) && (
+                              <Button size="sm" onClick={() => handleEnviarTodosIndividuales(d, indEnviables)} disabled={saving} style={{ background: '#25D366', color: 'white' }}>
+                                <Send size={12} /> {enviandoInd
+                                  ? `Enviando ${enviandoInd.hecho + 1} de ${enviandoInd.total}…`
+                                  : `${q ? 'Enviar a los encontrados' : 'Enviar a todos'} (${indEnviables.length})`}
+                              </Button>
+                            )}
+                          </EncabezadoDia>
                           {esGrupal
                             ? d.entradas.map(e => (
                                 <TarjetaReporte key={e.key} reporte={e.reporte} saving={saving} soloAlcaldia={soloAlcaldia}
@@ -851,7 +896,8 @@ export default function Certificados() {
                                   onGenerar={handleGenerarIndividual} onEnviarWA={handleEnviarWAIndividual} />
                               ))}
                         </div>
-                      ))}
+                        )
+                      })}
                     </div>
                   )}
                 </div>
