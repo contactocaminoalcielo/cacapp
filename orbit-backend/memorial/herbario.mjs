@@ -9,7 +9,8 @@ import { promisify } from 'node:util'
 import { fechaLarga, fotoValida } from './datos.mjs'
 const run = promisify(execFile)
 const root = path.dirname(fileURLToPath(import.meta.url))
-import { filtroFoto } from './encuadre.mjs'
+import { filtroFoto, MARCO } from './encuadre.mjs'
+import { revelarFoto } from './revelado.mjs'
 const maxBytes = 24*1024*1024
 
 async function descargar({photo, servicioId, itemId}) {
@@ -83,7 +84,12 @@ export async function render(payload, prueba=null) {
     await titulo(dir,'nombre',nombre,'Playfair',85,796,[254,250,239])
     await titulo(dir,'fecha',fecha,'Nunito',29,510,[255,207,126])
     const prep=filtroFoto(payload)
-    await ff(dir,[...opts,'-i','imagen','-filter_complex',prep,'-map','[pic]','-frames:v','1','-threads','1','foto.png'])
+    const {stdout:rgb}=await ff(dir,[...opts,'-i','imagen','-filter_complex',prep,'-map','[pic]',
+      '-frames:v','1','-threads','1','-pix_fmt','rgb24','-f','rawvideo','pipe:1'])
+    const {salida,informe}=revelarFoto(rgb)
+    await fs.writeFile(path.join(dir,'retrato.rgb'),salida)
+    await ff(dir,['-f','rawvideo','-pixel_format','rgb24','-video_size',MARCO.ancho+'x'+MARCO.alto,
+      '-i','retrato.rgb','-frames:v','1','-threads','1','foto.png'])
     const ny=vertical?1284:1000,dy=vertical?1392:1103
     const graph=[
       '[1:v]scale=in_range=tv:out_range=full,format=gray,crop=590:562:245:'+(vertical?499:242)+'[matte]',
@@ -102,7 +108,7 @@ export async function render(payload, prueba=null) {
     const [v,a]=JSON.parse(stdout).streams
     if(v?.width!==1080||v.height!==H||v.nb_frames!=='360'||a?.codec_name!=='aac'||Math.abs(+a.duration-12)>.06)throw Error('El memorial no pasó el control de formato o duración.')
     await fs.rename(tmp,dest)
-    return {fuente:createHash('sha256').update(data).digest('hex'),digest:createHash('sha256').update(await fs.readFile(dest)).digest('hex')}
+    return {fuente:createHash('sha256').update(data).digest('hex'),digest:createHash('sha256').update(await fs.readFile(dest)).digest('hex'),foto:informe}
   } finally {
     await fs.rm(dir,{recursive:true,force:true})
     await fs.rm(tmp,{force:true})

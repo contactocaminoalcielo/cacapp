@@ -75,6 +75,10 @@ const simular=(t,revocar=false)=>{
     llamadas.push(url)
     assert.equal(url.includes('fake'),false)
     assert.equal(opts.headers.Authorization,'Bearer fake')
+    if(url.endsWith('/media')){
+      assert.equal(opts.body.get('thumb_offset'),'6000')
+      assert.equal(opts.body.has('cover_url'),false)
+    }
     if(url.includes('status_code')&&revocar) permiso=false
     const body=url.includes('username')?{id:CUENTA,username:USUARIO}:
       url.includes('status_code')?{status_code:'FINISHED'}:{id:'12345'}

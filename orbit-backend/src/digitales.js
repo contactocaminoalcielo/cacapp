@@ -353,6 +353,10 @@ export async function listarServicios() {
       }
       delete p.aprobado_por
       p.aprobado_agente=p.control_auto?.aprobado===true
+      if(p.tipo==='MEMORIAL' && p.control_auto?.foto?.version===1){
+        const {aplicado,sombras,luces,nitidez}=p.control_auto.foto
+        p.mejora_foto={aplicado,sombras,luces,nitidez}
+      }
       delete p.control_auto
       delete p.archivo_path
       // Un intento fallido de un digital que el cliente declinó después no es un
@@ -600,7 +604,7 @@ async function runRender(piezaId, payload) {
           await pool.query(
             `UPDATE public.piezas_digitales SET estado='GENERADO', archivo_path=$2, generado_en=now(),
              control_auto=$3::jsonb,error=NULL,updated_at=now() WHERE id=$1 AND estado='GENERANDO'`,
-            [piezaId, `${piezaId}.mp4`, control ? JSON.stringify({fuente:control.fuente,digest:control.digest,item:payload.itemId,
+            [piezaId, `${piezaId}.mp4`, control ? JSON.stringify({fuente:control.fuente,digest:control.digest,item:payload.itemId,foto:control.foto,
               renderSeconds:Math.max(1,Math.round((Date.now()-inicioRender)/1000))}) : null]
           )
           log('[digitales] memorial generado', piezaId)
