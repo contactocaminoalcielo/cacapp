@@ -548,6 +548,7 @@ async function limpiarTemporalesViejos() {
 }
 
 async function runRender(piezaId, payload) {
+  const inicioRender = Date.now()
   await fs.promises.mkdir(DATA_DIR, { recursive: true })
   const outPath = path.join(DATA_DIR, `${piezaId}.mp4`)
   // `detached` NO es para desatender al hijo (seguimos leyendo su stdout y
@@ -599,7 +600,8 @@ async function runRender(piezaId, payload) {
           await pool.query(
             `UPDATE public.piezas_digitales SET estado='GENERADO', archivo_path=$2, generado_en=now(),
              control_auto=$3::jsonb,error=NULL,updated_at=now() WHERE id=$1 AND estado='GENERANDO'`,
-            [piezaId, `${piezaId}.mp4`, control ? JSON.stringify({fuente:control.fuente,digest:control.digest,item:payload.itemId}) : null]
+            [piezaId, `${piezaId}.mp4`, control ? JSON.stringify({fuente:control.fuente,digest:control.digest,item:payload.itemId,
+              renderSeconds:Math.max(1,Math.round((Date.now()-inicioRender)/1000))}) : null]
           )
           log('[digitales] memorial generado', piezaId)
         } else {

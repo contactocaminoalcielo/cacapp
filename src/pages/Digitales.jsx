@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import CineOrbit from './CineOrbit'
 import ShortsOrbit from './ShortsOrbit'
+import ControlDigitales from './ControlDigitales'
 import { MARCO, normalizarAjuste, recorte } from '../../orbit-backend/memorial/encuadre.mjs'
 import Topbar from '@/components/layout/Topbar'
 import { Button } from '@/components/ui/button'
@@ -182,7 +183,7 @@ function progresoServicio(s) {
 export default function Digitales() {
   const [params, setParams] = useSearchParams()
   const tab = params.get('shorts') === '1' ? 'shorts' : params.get('videos') === '1' ? 'cine'
-    : ['enviar', 'enviados', 'candidatos'].includes(params.get('tab')) ? params.get('tab') : 'pipeline'
+    : ['control', 'enviar', 'enviados', 'candidatos'].includes(params.get('tab')) ? params.get('tab') : 'pipeline'
   const setTab = next => {
     const query = new URLSearchParams(params)
     for (const key of ['videos', 'shorts', 'tab']) query.delete(key)
@@ -435,6 +436,7 @@ export default function Digitales() {
   // puesto: antes "Pipeline (N)" cambiaba al tocar un chip y parecía que se
   // habían perdido servicios. Lo filtrado lo dicen los chips.
   const tabs = [
+    ['control', 'Control'],
     ['cine', 'Videos'],
     ['shorts', 'Shorts'],
     ['pipeline', `Pipeline (${buscados.length})`],
@@ -487,7 +489,8 @@ export default function Digitales() {
           )}
         </div>
 
-        {tab === 'shorts' ? <ShortsOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} />
+        {tab === 'control' ? <ControlDigitales services={data.servicios} openOrder={setDetalleId} />
+          : tab === 'shorts' ? <ShortsOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} />
           : tab === 'cine' ? <CineOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>
         {/* Buscador + filtros */}
         <div className="flex flex-wrap items-center gap-2 mb-4">
