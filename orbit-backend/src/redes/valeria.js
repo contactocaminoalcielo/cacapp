@@ -35,6 +35,9 @@ export function clasificar(m) {
   if ((esGoogle && m.estrellas <= 3) || queja.test(t)) {
     return decision('QUEJA', false, 'Queja o valoración de 1 a 3 estrellas')
   }
+  if (m.canal==='YOUTUBE' && m.adjunto) {
+    return decision('OTRO', false, 'Revise el hilo y si admite respuestas en YouTube Studio')
+  }
   if (m.adjunto || riesgo.test(raw) || riesgo.test(t) || raw.length > 240 || /\d/.test(t) ||
       (t && /[\p{Extended_Pictographic}]/u.test(raw.replace(/[❤️💙🤍💚💜🫶🙏👏🌹🕊️🥰😍✨]/gu,'')))) {
     return decision(perdida.test(t) ? 'URGENCIA' : 'OTRO', false, 'Adjunto, datos o contenido delicado')
@@ -93,7 +96,7 @@ function limpiarPublico(s) {
 
 export async function proponer(m, historial = [], modelo = process.env.REDES_MODELO || 'claude-haiku-4-5') {
   const d = clasificar(m)
-  if (d.categoria !== 'OTRO' || m.adjunto || !m.texto.trim() || m.canal === 'GOOGLE' ||
+  if (d.categoria !== 'OTRO' || m.adjunto || !m.texto.trim() || ['GOOGLE','YOUTUBE'].includes(m.canal) ||
       !process.env.CLAUDE_KEY || riesgo.test(m.texto) || m.texto.length > 1200) return d
   try {
     const r = await pensar({

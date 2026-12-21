@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Instagram, Facebook, MapPin, Inbox, Send, RefreshCw, ShieldCheck, Clock, MessageCircle, ExternalLink } from 'lucide-react'
+import { Instagram, Facebook, Youtube, MapPin, Inbox, Send, RefreshCw, ShieldCheck, Clock, MessageCircle, ExternalLink } from 'lucide-react'
 import Topbar from '@/components/layout/Topbar'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/contexts/AuthContext'
@@ -9,14 +9,15 @@ const categorias = { SALUDO:'Saludos', GRACIAS:'Agradecimientos', POSITIVA:'Rese
   INFORMACION:'Servicios y cobertura', PRECIO:'Cotizaciones', URGENCIA:'Fallecimiento reciente',
   SEGUIMIENTO:'Seguimiento', QUEJA:'Quejas y reseñas de 1 a 3 estrellas', OTRO:'Consultas por aclarar' }
 const tipos = { DM:'Mensaje privado', COMENTARIO:'Comentario público', RESENA:'Reseña de Google' }
-const canales = {INSTAGRAM:['Instagram',Instagram], FACEBOOK:['Facebook',Facebook], GOOGLE:['Google',MapPin]}
+const canales = {INSTAGRAM:['Instagram',Instagram], FACEBOOK:['Facebook',Facebook], GOOGLE:['Google',MapPin], YOUTUBE:['YouTube',Youtube]}
 const estados = {REVISION:'Por revisar', ENVIADO:'Enviado', FALLIDO:'Falló el envío', VERIFICAR:'Comprobar entrega',
   PENDIENTE:'En cola', PROCESANDO:'Preparando', LISTO:'Listo para enviar', ENVIANDO:'Enviando', DESCARTADO:'Cerrado sin envío'}
 const campo = 'min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm focus:outline-2 focus:outline-blue-600'
 const tarjeta = 'rounded-xl bg-white border border-slate-200 p-4 md:p-5'
 const hora = d=>new Date(d).toLocaleString('es-CO',{dateStyle:'short',timeStyle:'short',timeZone:'America/Bogota'})
 const post = (path,body)=>orbitApi('/redes/'+path,{method:'POST',body})
-const enlace = canal=>canal==='GOOGLE'?'https://business.google.com/reviews':'https://business.facebook.com/latest/inbox?business_id=745476895792948'
+const enlace = canal=>canal==='YOUTUBE'?'https://studio.youtube.com/channel/UC8p1lP83a1Z9VAUs2Bc4u2w/comments':
+  canal==='GOOGLE'?'https://business.google.com/reviews':'https://business.facebook.com/latest/inbox?business_id=745476895792948'
 function Canal({cuenta}) {
   const [red,Icono]=canales[cuenta.canal]
   return <div className="flex items-center gap-2 text-sm font-semibold break-words">
@@ -68,7 +69,7 @@ function Mensaje({m,cuenta,recargar}) {
           <Button disabled={!disponible || ocupado || !texto.trim()} onClick={()=>accion('enviar')}>
             <Send size={16}/>{m.tipo==='DM'?'Enviar mensaje':'Publicar respuesta'}</Button>
           <Button variant="secondary" disabled={ocupado} onClick={()=>setCerrar(true)}>Cerrar sin enviar</Button>
-          <a className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-blue-800 underline" href={enlace(m.canal)} target="_blank" rel="noreferrer">Abrir {m.canal==='GOOGLE'?'Google':'Meta'}<ExternalLink size={14}/></a>
+          <a className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-blue-800 underline" href={enlace(m.canal)} target="_blank" rel="noreferrer">Abrir {m.canal==='YOUTUBE'?'YouTube Studio':m.canal==='GOOGLE'?'Google':'Meta'}<ExternalLink size={14}/></a>
         </>}
       </div>
     </> : m.respuesta && <p className="text-sm leading-relaxed whitespace-pre-wrap">{m.publicado ? (m.manual?'Equipo':'Valeria')+' · '+hora(m.publicado) : 'Propuesta'} · {m.respuesta}</p>}
@@ -178,8 +179,9 @@ export default function Redes(){
           <Canal cuenta={c}/>
           <p className={'text-sm font-semibold '+(c.enviar&&!c.error?'text-teal-800':'text-amber-900')}>{c.error?'Revisar conexión':c.enviar?'Envío habilitado':c.activa?'Solo borradores':'Pendiente de conexión'}</p>
           <p className="text-sm text-slate-600">{c.error || (c.faltan.length?'Falta configurar '+c.faltan.join(', ')+'.':c.ultimo_evento?'Último mensaje · '+hora(c.ultimo_evento):'Aún no se han recibido mensajes.')}</p>
+          {c.canal==='YOUTUBE' && <p className="text-sm text-slate-600">Comentarios nuevos de videos y Shorts. Los hilos con conversación requieren revisión.</p>}
           {c.consulta && <p className="text-sm">Consulta más reciente · {hora(c.consulta)}</p>}
-          <a href={enlace(c.canal)} target="_blank" rel="noreferrer" className="inline-flex gap-2 items-center min-h-11 text-blue-800 text-sm underline">Abrir {c.canal==='GOOGLE'?'reseñas de Google':'Meta Business Suite'}<ExternalLink size={14}/></a>
+          <a href={enlace(c.canal)} target="_blank" rel="noreferrer" className="inline-flex gap-2 items-center min-h-11 text-blue-800 text-sm underline">Abrir {c.canal==='YOUTUBE'?'YouTube Studio':c.canal==='GOOGLE'?'reseñas de Google':'Meta Business Suite'}<ExternalLink size={14}/></a>
         </article>)}
       </div>}
       {datos && vista==='reglas' && <section className={tarjeta}>

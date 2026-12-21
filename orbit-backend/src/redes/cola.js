@@ -1,3 +1,4 @@
+import { consultarYoutube } from './youtube.js'
 import { log } from '../db.js'
 import { cuentas, enviar, consultarGoogle, vencido, FalloCanal } from './canales.js'
 import { proponer, textoValido } from './valeria.js'
@@ -6,10 +7,10 @@ export const pendientes = "('REVISION','FALLIDO','VERIFICAR')"
 
 export async function guardar(db,m) {
   const r = await db.query(`INSERT INTO public.redes_mensajes
-    (cuenta,canal,tipo,externo,autor,texto,fecha,estrellas,adjunto)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    (cuenta,canal,tipo,externo,autor,texto,fecha,estrellas,adjunto,hilo_youtube)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
     ON CONFLICT (cuenta,tipo,externo) DO NOTHING RETURNING id`,
-    [m.cuenta,m.canal,m.tipo,m.externo,m.autor,m.texto,m.fecha,m.estrellas,!!m.adjunto])
+    [m.cuenta,m.canal,m.tipo,m.externo,m.autor,m.texto,m.fecha,m.estrellas,!!m.adjunto,m.hilo_youtube])
   if (!r.rowCount) return false
   await db.query(`INSERT INTO public.redes_control(cuenta,ultimo_evento) VALUES ($1,now())
     ON CONFLICT(cuenta) DO UPDATE SET ultimo_evento=now()`,[m.cuenta])
@@ -71,7 +72,12 @@ async function publicar(db,m,c,publicador) {
     if (!textoValido(m.tipo,m.respuesta)) throw new FalloCanal('Revise los datos del texto.')
     if (!m.revisado_por) {
       const {rows:[regla]} = await db.query('SELECT automatica FROM public.redes_categorias WHERE clave=$1',[m.categoria])
-      const {rowCount} = m.tipo==='DM' ? await db.query(`SELECT 1 FROM public.redes_mensajes
+      // Evitar respuestas públicas repetitivas y sucesivas al mismo autor en YouTube.
+      const {rowCount} = m.canal==='YOUTUBE' ? await db.query(`SELECT 1 FROM public.redes_mensajes
+        WHERE cuenta=$1 AND id<>$2 AND estado IN ('ENVIADO','VERIFICAR','ENVIANDO')
+          AND ((autor=$3 AND actualizado>now()-interval '24 hours')
+            OR (respuesta=$4 AND actualizado>now()-interval '30 minutes')) LIMIT 1`,
+        [m.cuenta,m.id,m.autor,m.respuesta]) : m.tipo==='DM' ? await db.query(`SELECT 1 FROM public.redes_mensajes
         WHERE cuenta=$1 AND tipo='DM' AND autor=$2 AND id<>$3
           AND (fecha>$4 OR (fecha=$4 AND id>$3) OR
             (fecha>$4::timestamptz-interval '24 hours' AND estado IN ('REVISION','VERIFICAR','FALLIDO')))
@@ -127,11 +133,12 @@ async function sincronizar(db,c) {
   const inicio = new Date()
   try {
     const desde = Math.max(c.desde, (control?.consulta?.getTime() || 0)-600000, Date.now()-28*86400000)
-    await consultarGoogle(c,desde,m=>guardar(db,m))
+    const consultar = c.canal==='YOUTUBE' ? consultarYoutube : consultarGoogle
+    await consultar(c,desde,m=>guardar(db,m))
     await db.query(`INSERT INTO public.redes_control(cuenta,consulta) VALUES ($1,$2)
       ON CONFLICT(cuenta) DO UPDATE SET consulta=$2,error=NULL`,[c.clave,inicio])
   } catch (e) {
-    const error = e instanceof FalloCanal ? e.message : 'Error al consultar las reseñas.'
+    const error = e instanceof FalloCanal ? e.message : 'Error al consultar el canal.'
     await db.query(`INSERT INTO public.redes_control(cuenta,error) VALUES ($1,$2)
       ON CONFLICT(cuenta) DO UPDATE SET error=$2`,[c.clave,error])
   }
@@ -144,7 +151,7 @@ export async function recuperar(db) {
     error='Envío interrumpido. Compruebe la entrega en el canal.',actualizado=now()
     WHERE estado='ENVIANDO' AND actualizado<now()-interval '2 minutes' RETURNING id,canal,error`)
   for (const m of rows) await avisar(db,m)
-  await db.query(`DELETE FROM public.redes_mensajes WHERE canal='GOOGLE' AND creado<now()-interval '28 days'`)
+  await db.query(`DELETE FROM public.redes_mensajes WHERE canal IN ('GOOGLE','YOUTUBE') AND creado<now()-interval '28 days'`)
 }
 
 export function arrancarRedes(db) {
@@ -162,7 +169,7 @@ export function arrancarRedes(db) {
     consultando=true
     try {
       await recuperar(db)
-      for (const c of cuentas().filter(a=>a.activa && a.canal==='GOOGLE')) await sincronizar(db,c)
+      for (const c of cuentas().filter(a=>a.activa && ['GOOGLE','YOUTUBE'].includes(a.canal))) await sincronizar(db,c)
     } catch { log('[redes] Error de mantenimiento') }
     finally { consultando=false }
   }

@@ -1,4 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { api, FalloCanal } from './proveedor.js'
+import { canalYoutube, enviarYoutube } from './youtube.js'
+export { FalloCanal }
 
 // Activos verificados en el portafolio de Camino al Cielo. Los identificadores
 // de Business Suite de Instagram son distintos de los que usa Graph.
@@ -47,6 +50,11 @@ export function cuentas(env = process.env) {
     if (s === 'TENJO' && id && id === env.REDES_GOOGLE_BOGOTA) falta.push('sede duplicada')
     agregar('GOOGLE_'+s,'GOOGLE',nombre,{id},falta)
   }
+  const faltaYT = []
+  if (!env.REDES_YOUTUBE_CLIENT_ID || !env.REDES_YOUTUBE_CLIENT_SECRET || !env.REDES_YOUTUBE_REFRESH) {
+    faltaYT.push('acceso OAuth de YouTube')
+  }
+  agregar('YOUTUBE','YOUTUBE','Funeraria para mascotas Camino Al Cielo',{id:canalYoutube},faltaYT)
   return config
 }
 
@@ -59,7 +67,7 @@ export function firmaValida(raw, header, secreto) {
 export function eventosMeta(body, config) {
   const canal = {page:'FACEBOOK',instagram:'INSTAGRAM'}[body?.object]
   const eventos = []
-  const propios = new Set(config.filter(c=>c.canal!=='GOOGLE').map(c=>c.id))
+  const propios = new Set(config.filter(c=>c.pagina).map(c=>c.id))
   for (const e of lista(body?.entry)) {
     const c = config.find(a=>a.activa && a.canal===canal && a.id===String(e?.id))
     if (!c) continue
@@ -88,31 +96,6 @@ export function eventosMeta(body, config) {
     }
   }
   return eventos
-}
-
-export class FalloCanal extends Error {
-  constructor(mensaje, estado='FALLIDO') { super(mensaje); this.estado=estado }
-}
-
-// Jamás registrar cuerpos, encabezados o tokens. Si no sabemos si se publicó,
-// no volvemos a enviar automáticamente.
-async function api(url, token, {method='GET', datos, formulario} = {}) {
-  const headers = token ? {Authorization:'Bearer '+token} : {}
-  if (datos) headers['Content-Type']='application/json'
-  const escritura = !!datos
-  let r
-  try {
-    r = await fetch(url, {method, headers, redirect:'error', signal:AbortSignal.timeout(12000),
-      body:formulario || (datos && JSON.stringify(datos))})
-  } catch {
-    throw new FalloCanal('Sin confirmación del proveedor.', escritura ? 'VERIFICAR':'FALLIDO')
-  }
-  const j = await r.json().catch(()=>null)
-  if (!r.ok || !j || j.error) {
-    throw new FalloCanal('El proveedor no confirmó la operación (HTTP '+r.status+').',
-      escritura && (!j || r.status>=500 || r.status===408) ? 'VERIFICAR':'FALLIDO')
-  }
-  return j
 }
 
 export async function accesoGoogle(env=process.env) {
@@ -158,6 +141,7 @@ export async function enviar(c, m) {
   if (!c?.enviar || m.canal!==c.canal || m.cuenta!==c.clave || +new Date(m.fecha)<c.desde) {
     throw new FalloCanal('Cuenta pausada o mensaje anterior al inicio.')
   }
+  if (c.canal==='YOUTUBE') return enviarYoutube(c,m)
   if (c.canal==='GOOGLE') {
     if (!externo(m.externo)) throw new FalloCanal('Reseña inválida.')
     const token = await accesoGoogle()
