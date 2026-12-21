@@ -32,6 +32,28 @@ class TestBases(unittest.TestCase):
             self.assertEqual(p['character'],'paisaje')
             self.assertTrue(p['privateOnly'])
 
+    def test_felino_sin_raza(self):
+        from morfologia import FELINO_NEUTRO
+        from equipo import identity
+        import numpy as np
+        e=dict(rgb=[122,99,98],match=True,animals=1,people=False,portrait=False,confidence=.9,box=[.1,.1,.9,.9])
+        def probar(hashes,minimum=2,breed=None):
+            p=dict(photos=[dict(hash=h) for h in hashes],warnings=[],species='Gato',
+                   breed=breed,policy={'refs':minimum})
+            with patch('vision_local.inspect',return_value=e),patch('rostro.photo'),patch('rostro.landmarks',return_value=(None,)),patch('rostro.measure',return_value=(.54,np.array(e['rgb']),.7)):
+                identity(Path('.'),p)
+            return p
+        gato=probar(['a','b','c'])
+        self.assertTrue(gato['privateOnly'])
+        self.assertIsNone(gato['breed'])
+        self.assertEqual(gato['character'],'felino')
+        self.assertEqual(gato['direction']['model'],FELINO_NEUTRO)
+        self.assertIn('variant',gato['direction'])
+        for bad in [probar(['a','a']),probar(['a','b'],3),probar(['a','b'],breed='Pug')]:
+            self.assertNotIn('model',bad['direction'])
+        self.assertIsNone(base('canino',None))
+        self.assertEqual(base('felino','Persa')['base'],'Persa')
+
     def test_medidas(self):
         from rostro import measure,variant
         import numpy as np

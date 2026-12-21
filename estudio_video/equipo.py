@@ -30,7 +30,7 @@ def identity(folder,p):
         d.pop('model',None)
         d['coat']=None
     note(p,'Identidad',f"Referencias distintas de pelaje · {refs}. "+(
-         'Base compatible con la raza registrada · '+d['model'] if d.get('model') else 'Paisaje sin personaje.')+' '+(decision or ''))
+         'Base del personaje · '+d['model'] if d.get('model') else 'Paisaje sin personaje.')+' '+(decision or ''))
 
 def editor(p):
     pref=p.get('preference') or {}

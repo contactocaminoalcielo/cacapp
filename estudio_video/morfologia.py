@@ -53,7 +53,13 @@ def recipe(root,role,label,shape):
             Path(tmp.name).replace(path)
     return json.dumps(data)
 
+FELINO_NEUTRO='Felino sin raza registrada'
+
 def base(role,breed):
+    # Solo para especie felina con el campo vacío. Nunca sustituir una raza
+    # incompatible ni inferirla a partir de las fotos o del nombre.
+    if role=='felino' and not (breed or '').strip():
+        return dict(version=1,base=FELINO_NEUTRO,role=role,shape=[1,1,1,1],french=False)
     code=key(breed)
     catalog={'canino':DOGS,'felino':CATS}.get(role,{})
     for label,shape in catalog.items():
@@ -70,6 +76,10 @@ def adapt(p):
         d['coat']=None
         p['warnings'].append('Sin base de raza compatible o sin dos fotos distintas y claras. Revisar el paisaje sin personaje.')
         return
+    if model['base']==FELINO_NEUTRO:
+        p.setdefault('breed',None)
+        p['privateOnly']=True
+        p['warnings'].append('Sin raza registrada. Borrador felino basado en las fotos del pedido. Confirmar parecido en privado.')
     d.update(french=model['french'],shape=model['shape'],model=model['base'])
     # Solo aplicar marcas presentes en la mayoría de referencias independientes.
     d['bib']=float(median([v.get('bib',0) for v in refs.values()])>.36)
