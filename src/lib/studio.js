@@ -134,8 +134,10 @@ export const GENERAL_INICIAL = {
 }
 
 export function agentesIniciales() {
+  // El Curador es el único agente ya conectado al motor (photobook): nace
+  // encendido, igual que lo asume el backend mientras nadie guarde otra cosa.
   return Object.fromEntries(AGENTES.map(a => [a.clave, {
-    activo: false,
+    activo: a.clave === 'curador',
     nivel: 'equilibrado',
     dial: a.dial?.inicial ?? null,
     instrucciones: '',
