@@ -5,7 +5,8 @@ import {MARCO,recorte,normalizarAjuste,filtroFoto} from '../orbit-backend/memori
 
 test('El marco de Herbario se llena sin deformar ni agregar un zoom oculto',()=>{
   assert.deepEqual(recorte(590,562,{}),{w:590,h:562,x:0,y:0})
-  assert.deepEqual(recorte(590,1300,{}),{w:590,h:562,x:0,y:369})
+  assert.deepEqual(recorte(590,1300,{}),{w:590,h:562,x:0,y:244})
+  assert.deepEqual(recorte(590,1300,{posY:50}),{w:590,h:562,x:0,y:369})
   assert.deepEqual(recorte(1350,562,{posX:100}),{w:590,h:562,x:760,y:0})
   assert.deepEqual(recorte(1180,1124,{zoom:2,posX:0,posY:100}),{w:590,h:562,x:0,y:562})
   assert.equal(filtroFoto({}).includes('gblur'),false)

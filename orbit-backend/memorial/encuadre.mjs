@@ -9,7 +9,9 @@ const limitar = (v, d, min, max) => {
 export function normalizarAjuste(a) {
   if (!a || typeof a!=='object' || Array.isArray(a)) return null
   if (a.modo==='completa') return {modo:'completa',zoom:1,posX:50,posY:50}
-  return {zoom:limitar(a.zoom,1,1,3),posX:limitar(a.posX,50,0,100),posY:limitar(a.posY,50,0,100)}
+  // En un retrato alto, dejar aire sobre las orejas. Una posición guardada
+  // siempre manda, incluido el cero. Sin excedente vertical no hay desplazamiento.
+  return {zoom:limitar(a.zoom,1,1,3),posX:limitar(a.posX,50,0,100),posY:limitar(a.posY,33,0,100)}
 }
 
 // Posición en porcentaje del sobrante, desde el extremo izquierdo/superior.
