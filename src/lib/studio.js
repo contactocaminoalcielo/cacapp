@@ -5,9 +5,7 @@
 // ajustar de cada diseño, y de dónde se lee/guarda. Las vistas están en
 // src/pages/studio/.
 //
-// ⚠️ Todavía no hay motor de generación. Lo que se configura se guarda de
-// verdad (tabla `studio_config`, migr. 256) y es lo que leerá el motor cuando
-// exista; ninguna vista debe insinuar que un agente ya está trabajando.
+// El motor del altar lee la configuración guardada en el servidor (256 y 257).
 import {
   Images, Palette, LayoutTemplate, Feather, ShieldCheck, Printer,
 } from 'lucide-react'
@@ -69,7 +67,7 @@ export const NIVELES = [
 // interno Y el que ve la familia (migr. 212: Portarretrato → «Cristal con…»).
 export const PIEZAS = [
   { clave: 'photobook',     nombre: 'Photobook',     lema: 'Mi foto aventura',           patron: /photo\s*book|fotolibro|foto aventura|álbum|album/i, etapa: 'construccion' },
-  { clave: 'altar',         nombre: 'Altar',         lema: 'Su rincón en casa',          patron: /altar/i,                 etapa: 'proxima' },
+  { clave: 'altar',         nombre: 'Altar de vida', lema: 'Retrato para imprimir',     patron: /\baltar\b/i,             etapa: 'disponible' },
   { clave: 'postales',      nombre: 'Postales',      lema: 'Para regalar y guardar',     patron: /postal/i,                etapa: 'proxima' },
   { clave: 'portarretrato', nombre: 'Portarretrato', lema: 'Su mejor foto, con dedicatoria', patron: /portarretrato|cristal/i, etapa: 'proxima' },
 ]
@@ -109,6 +107,7 @@ export const TIPOGRAFIAS = [
 ]
 
 export const DISENO_INICIAL = {
+  altar: { estilo: 'herbario' },
   photobook: {
     formato: 'cuadrado_20',
     paginas: 24,
@@ -129,12 +128,12 @@ export const GENERAL_INICIAL = {
   // Mientras esto esté en prueba, nada se imprime sin que alguien lo apruebe.
   aprobacion_humana: true,
   // Empezar a diseñar apenas la familia termina de subir las fotos.
-  autopiloto: false,
+  autopiloto: true,
 }
 
 export function agentesIniciales() {
   return Object.fromEntries(AGENTES.map(a => [a.clave, {
-    activo: false,
+    activo: true,
     nivel: 'equilibrado',
     dial: a.dial?.inicial ?? null,
     instrucciones: '',
@@ -163,6 +162,7 @@ function fusionar(base, guardado) {
     },
     disenos: {
       ...base.disenos,
+      altar: { ...inicial.disenos.altar, ...(g.disenos?.altar || {}) },
       photobook: { ...inicial.disenos.photobook, ...(g.disenos?.photobook || {}) },
     },
   }
@@ -224,8 +224,8 @@ export async function cargarCola() {
   const { data, error } = await db
     .from('servicio_recordatorios')
     .select(`
-      id, estado, created_at,
-      recordatorios!inner ( id, nombre, categoria, requiere_imagen, solo_nombre, max_fotos ),
+      id, estado, created_at, imagen_cliente_url, imagenes_cliente_urls,
+      recordatorios!inner ( id, nombre, nombre_cliente, categoria, requiere_imagen, solo_nombre, max_fotos ),
       servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, estado,
                         mascotas ( nombre, especies ( nombre ) ) )
     `)
@@ -256,7 +256,7 @@ export function armarPiezas(catalogo = [], cola = []) {
     const filas = cola.filter(f => ids.has(f.recordatorios?.id))
     return {
       pendientes: filas.length,
-      conFotos: filas.filter(f => f.servicios?.fecha_imagenes_recibidas).length,
+      conFotos: filas.filter(tieneFotos).length,
     }
   }
   const base = PIEZAS.map(p => {
@@ -277,6 +277,8 @@ export function armarPiezas(catalogo = [], cola = []) {
 }
 
 export const piezaDeFila = fila => {
-  const n = fila.recordatorios?.nombre || ''
-  return PIEZAS.find(p => p.patron.test(n))?.clave || 'otra'
+  const r = fila.recordatorios
+  return PIEZAS.find(p => p.patron.test(r?.nombre || '') || p.patron.test(r?.nombre_cliente || ''))?.clave || 'otra'
 }
+
+export const tieneFotos = f => !!(f.imagen_cliente_url || f.imagenes_cliente_urls?.some(Boolean))

@@ -20,6 +20,7 @@ import { petEmoji, parsearErrorDB, today, parseDate, fmt, esCompets, estimadoCom
 import { RefreshCw, User, Cpu, Lock, Zap, CheckCircle2, Clock, Package, AlertCircle, Truck, ArrowRight, Search, MessageCircle, ImageOff } from 'lucide-react'
 import ModalPreparaEntrega from '@/components/delivery/ModalPreparaEntrega'
 import FotosDelCliente from '@/components/imagenes/FotosDelCliente'
+import { AltarProduccion } from './studio/Altar'
 import FotoCofreRestos from '@/components/imagenes/FotoCofreRestos'
 import { mapaFotosCofre } from '@/lib/fotoCofreRestos'
 import { cargarItemsCompras, aItemsTablero, ModalItemCompra, MarcaCompra, COMPRA_COLOR, ADICIONAL_COLOR, colorCompra, esAdicional } from '@/components/produccion/ComprasEnProduccion'
@@ -263,6 +264,10 @@ function ModalItem({ item, personal, maquinas, fotos_ok, fotoCofre = null, onClo
             />
           </div>
         )}
+
+        {reqImg && /\baltar\b/i.test([rec?.nombre,rec?.nombre_cliente].join(' ')) &&
+          ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
+          <AltarProduccion id={item.id} foto={fotos.imagen_cliente_url} />}
 
         {/* Foto para el cofre cenizario de los restos cálcicos (Compets, migr.
             205). Va SIEMPRE que exista, sin depender de que este ítem lleve
@@ -1237,7 +1242,7 @@ export default function Produccion() {
         db.from('servicio_recordatorios')
           .select(`
             *,
-            recordatorios ( id, nombre, categoria, requiere_imagen, solo_nombre, max_fotos,
+            recordatorios ( id, nombre, nombre_cliente, categoria, requiere_imagen, solo_nombre, max_fotos,
                             recolecta_tecnico, tiempo_produccion_dias, maquina_id,
                             maquinas_produccion ( id, nombre ) ),
             servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, fecha_listo, estado,
@@ -1338,7 +1343,7 @@ export default function Produccion() {
     const { data: recsNuevos } = await db.from('servicio_recordatorios')
       .select(`
         *,
-        recordatorios ( id, nombre, categoria, requiere_imagen, solo_nombre, max_fotos,
+        recordatorios ( id, nombre, nombre_cliente, categoria, requiere_imagen, solo_nombre, max_fotos,
                         recolecta_tecnico, tiempo_produccion_dias, maquina_id,
                         maquinas_produccion ( id, nombre ) ),
         servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, fecha_listo, estado,

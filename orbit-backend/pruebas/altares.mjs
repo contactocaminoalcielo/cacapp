@@ -1,0 +1,97 @@
+// Exclusivamente en un clúster PostgreSQL desechable local. Usa una base vacía.
+// ORBIT_ALTAR_TEST_PORT=55789 node --test orbit-backend/pruebas/altares.mjs
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import pg from 'pg'
+import express from 'express'
+import { requireRol } from '../src/auth.js'
+import { procesarAltares, rutasAltares } from '../src/studio-altares.js'
+import { elaborarAltar } from '../src/altar-agentes.js'
+import { cerrarPdf } from '../src/pdf.js'
+
+const port = Number(process.env.ORBIT_ALTAR_TEST_PORT)
+const leer = ruta => readFileSync(new URL(ruta,import.meta.url))
+
+test('Altar de vida del portal a Producción con PostgreSQL y Chromium', {skip:!port,timeout:120000}, async t => {
+  assert.ok(port>1024 && port!==5432)
+  const local = {host:'127.0.0.1',user:'postgres',port,database:'postgres'}
+  const admin = new pg.Client(local)
+  await admin.connect()
+  t.after(async()=>{await admin.end(); await cerrarPdf()})
+  assert.equal((await admin.query("SELECT to_regclass('public.servicios') AS tabla")).rows[0].tabla,null)
+  const database = 'altar_test_'+randomUUID().replaceAll('-','')
+  await admin.query('CREATE DATABASE '+database)
+  const db = new pg.Client({...local,database})
+  await db.connect()
+  t.after(()=>db.end())
+  for (const rol of ['anon','authenticated','orbit_backend']) {
+    const existe = await db.query('SELECT 1 FROM pg_roles WHERE rolname=$1',[rol])
+    if (!existe.rowCount) await db.query('CREATE ROLE '+rol)
+  }
+  await db.query(`
+    CREATE FUNCTION public.es_coordinacion() RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+    CREATE TABLE mascotas (id_mascota uuid PRIMARY KEY, nombre text, fecha_fallecimiento date);
+    CREATE TABLE servicios (id uuid PRIMARY KEY,mascota_id uuid,estado text,fecha_ingreso date,fecha_limite_entrega date);
+    CREATE TABLE recordatorios (id uuid PRIMARY KEY,nombre text,nombre_cliente text,requiere_imagen boolean,solo_nombre boolean,max_fotos int);
+    CREATE TABLE servicio_recordatorios (id uuid PRIMARY KEY,servicio_id uuid,recordatorio_id uuid,estado text,
+      origen text,cantidad int,imagen_cliente_url text,imagenes_cliente_urls text[]);
+    CREATE TABLE oferta_respuestas (oferta_id uuid,servicio_id uuid,servicio_recordatorio_id uuid);
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO orbit_backend;
+  `)
+  for (const archivo of ['256_orbit_studio.sql','257_studio_altares.sql','257_studio_altares.sql'])
+    await db.query(leer('../../migrations/'+archivo).toString())
+  const [m,s,r,i,persona] = Array.from({length:5},()=>randomUUID())
+  const foto = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/')+'object/public/fotos-clientes/'+s+'/'+i+'/a.jpg'
+  await db.query("INSERT INTO mascotas VALUES($1,'Luna','2026-01-01')",[m])
+  await db.query("INSERT INTO servicios VALUES($1,$2,'EN_PRODUCCION','2026-07-01',NULL)",[s,m])
+  await db.query("INSERT INTO recordatorios VALUES($1,'Recuerdo','Altar de vida',true,false,1)",[r])
+  await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'EN_PROCESO','PLAN',1,NULL,NULL)",[i,s,r])
+  const app = express()
+  app.use(express.json())
+  const elaborar = (row,config)=>elaborarAltar(row,config,{
+    descargar:async()=>leer('../memorial/public/img/pet.jpg'),
+    detectar:async()=>({x0:.29,x1:.60,y0:.20,y1:.84,detalle:65}),
+  })
+  rutasAltares(app,(req,res,next)=>{req.personal={id:persona,rol:req.get('rol')};next()},requireRol,db,elaborar)
+  const server = app.listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>server.close())
+  const api = (path='',rol='ADMIN',body=null)=>fetch('http://127.0.0.1:'+server.address().port+'/studio/altares/'+i+path,{
+    method:body?'POST':'GET',headers:{rol,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})
+  const detalle = async()=> (await api()).json()
+  assert.equal((await detalle()).estado,'SIN_FOTO')
+  assert.equal(await procesarAltares(db),0)
+  await db.query('INSERT INTO studio_config(clave,valor) VALUES($1,$2)',['agentes',{general:{autopiloto:false}}])
+  await db.query('UPDATE servicio_recordatorios SET imagen_cliente_url=$1,imagenes_cliente_urls=array[$1]::text[]',[foto])
+  assert.equal(await procesarAltares(db),0)
+  assert.equal((await detalle()).estado,'PAUSADO')
+  await db.query("UPDATE studio_config SET valor='{}'")
+  await db.query('SET ROLE orbit_backend')
+  const intentos = await Promise.all([procesarAltares(db,elaborar),procesarAltares(db,elaborar)])
+  assert.equal(intentos.reduce((a,b)=>a+b),1)
+  const {estado,version,informe} = await detalle()
+  assert.equal(estado,'REVISION')
+  assert.equal(informe.length,6)
+  assert.equal(await procesarAltares(db),0)
+  const ruta = '/pdf?version='+version
+  assert.equal((await api(ruta,'PRODUCTOR')).status,409)
+  assert.equal((await api('/prueba?version='+version)).headers.get('content-type'),'image/jpeg')
+  assert.equal((await api('/aprobar','PRODUCTOR',{version})).status,403)
+  assert.equal((await api('/aprobar','ADMIN',{version})).status,200)
+  assert.equal((await api(ruta,'TECNICO')).status,403)
+  const pdf = Buffer.from(await (await api(ruta,'PRODUCTOR')).arrayBuffer())
+  assert.equal(pdf.subarray(0,5).toString(),'%PDF-')
+  await db.query('RESET ROLE')
+  await db.query('UPDATE servicio_recordatorios SET imagen_cliente_url=$1,imagenes_cliente_urls=array[$1]::text[]',[foto.replace('a.jpg','b.jpg')])
+  assert.equal((await api(ruta)).status,409)
+  assert.equal((await detalle()).estado,'PENDIENTE')
+  await db.query('UPDATE mascotas SET fecha_fallecimiento=NULL')
+  assert.equal(await procesarAltares(db,elaborar),1)
+  assert.equal((await detalle()).estado,'BLOQUEADO')
+  assert.equal((await db.query('SELECT count(*) FROM studio_altares')).rows[0].count,'2')
+  await db.query("UPDATE servicio_recordatorios SET estado='NA'")
+  assert.equal((await api()).status,404)
+  assert.equal(await procesarAltares(db),0)
+})

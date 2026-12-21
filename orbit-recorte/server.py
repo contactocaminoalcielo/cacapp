@@ -165,15 +165,58 @@ def carita(img: Image.Image, completo: bool = False):
     return rec, ('carita' if cortar else 'completo')
 
 
-def recortar(datos: bytes, completo: bool = False):
-    """Bytes de una foto → (PNG con transparencia, tipo) o None."""
-    from rembg import remove
+def abrir_foto(datos: bytes):
     img = Image.open(io.BytesIO(datos))
-    img = ImageOps.exif_transpose(img).convert('RGB')   # las fotos de celular vienen giradas por EXIF
+    if img.width * img.height > 40_000_000:
+        raise ValueError('Imagen demasiado grande')
+    return ImageOps.exif_transpose(img).convert('RGB')
+
+
+def foto_heic(datos: bytes):
+    """Para Chromium. Mantener proporción y orientación sin exportar EXIF."""
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    img = abrir_foto(datos)
+    img.thumbnail((3200, 3200), Image.LANCZOS)
+    salida = io.BytesIO()
+    img.save(salida, format='JPEG', quality=96, subsampling=0)
+    return salida.getvalue()
+
+
+def segmentar(datos: bytes):
+    from rembg import remove
+    img = abrir_foto(datos)
     img.thumbnail((LADO_ENTRADA, LADO_ENTRADA), Image.LANCZOS)
     with turno:
         sin_fondo = remove(img, session=sesion(), post_process_mask=True)
-    r = carita(sin_fondo.convert('RGBA'), completo)
+    return sin_fondo.convert('RGBA')
+
+
+def medir_sujeto(img):
+    """Studio conserva la foto. Solo necesita los límites del primer plano."""
+    mascara = np.asarray(img.getchannel('A')) > 128
+    cobertura = float(mascara.mean())
+    if cobertura < .03 or cobertura > .97:
+        return None
+    y = np.flatnonzero(mascara.any(axis=1))
+    # Si el cuerpo sigue fuera de la foto, centrar por la parte alta y no
+    # por los hombros. Dejar la silueta entera cuando cabe en el original.
+    fin = int(y[0] + .56 * (y[-1]-y[0])) + 1 if y[-1] == img.height-1 else img.height
+    x = np.flatnonzero(mascara[:fin].any(axis=0))
+    # Medir detalle dentro del sujeto sin contar el borde de la máscara.
+    gris = np.asarray(img.convert('L'), dtype=np.float32)
+    c = gris[1:-1, 1:-1]
+    interior = mascara[1:-1, 1:-1] & mascara[2:, 1:-1] & mascara[:-2, 1:-1]
+    interior &= mascara[1:-1, 2:] & mascara[1:-1, :-2]
+    lap = gris[2:, 1:-1] + gris[:-2, 1:-1] + gris[1:-1, 2:] + gris[1:-1, :-2] - 4*c
+    return dict(x0=int(x[0])/img.width, y0=int(y[0])/img.height,
+                x1=(int(x[-1])+1)/img.width, y1=(int(y[-1])+1)/img.height,
+                detalle=round(float(lap[interior].var()), 2) if interior.any() else 0)
+
+
+def recortar(datos: bytes, completo: bool = False):
+    """Bytes de una foto → (PNG con transparencia, tipo) o None."""
+    r = carita(segmentar(datos), completo)
     if r is None:
         return None
     rec, tipo = r
@@ -200,14 +243,23 @@ class Handler(BaseHTTPRequestHandler):
         # /recortar            → la carita (corta el cuerpo si lo hay)
         # /recortar?modo=completo → solo quita el fondo
         ruta, _, consulta = self.path.partition('?')
-        if ruta != '/recortar':
+        if ruta not in ('/recortar', '/encuadre', '/foto-heic'):
             return self._json(404, {'ok': False})
         completo = 'modo=completo' in consulta.split('&')
         n = int(self.headers.get('Content-Length') or 0)
-        if n <= 0 or n > MAX_BYTES:
+        if n <= 0 or n > (MAX_BYTES if ruta == '/recortar' else 25 * 1024 * 1024):
             return self._json(413, {'ok': False, 'error': 'tamano'})
         datos = self.rfile.read(n)
         try:
+            if ruta == '/foto-heic':
+                jpeg = foto_heic(datos)
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/jpeg')
+                self.send_header('Content-Length', str(len(jpeg)))
+                self.end_headers()
+                return self.wfile.write(jpeg)
+            if ruta == '/encuadre':
+                return self._json(200, {'sujeto': medir_sujeto(segmentar(datos))})
             r = recortar(datos, completo)
         except Exception as e:  # una foto dañada no puede tumbar el servicio
             print(f'[recorte] fallo: {type(e).__name__}: {e}', flush=True)

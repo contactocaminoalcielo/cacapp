@@ -2,7 +2,7 @@
 // las piezas que se van a automatizar y, a la derecha, el equipo y la cola.
 import { motion } from 'framer-motion'
 import { ArrowRight, Camera, FileCheck2, Info, Lock, LockOpen, Sparkles } from 'lucide-react'
-import { AGENTES, piezaDeFila, PIEZAS } from '@/lib/studio'
+import { AGENTES, piezaDeFila, PIEZAS, tieneFotos } from '@/lib/studio'
 import { cardVariants, CARD_TRANSITION, staggerContainer } from '@/lib/motion'
 import { ArteHero, ArtePieza, AvatarAgente, Etiqueta } from './ui'
 
@@ -47,7 +47,7 @@ function Extremo({ icono: Icono, titulo, nota }) {
 export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) {
   const equipo = config.agentes.equipo
   const encendidos = AGENTES.filter(a => equipo[a.clave]?.activo).length
-  const conFotos = cola.filter(f => f.servicios?.fecha_imagenes_recibidas).length
+  const conFotos = cola.filter(tieneFotos).length
   const humana = config.agentes.general.aprobacion_humana
   const n = v => (cargando ? '…' : v)
 
@@ -84,7 +84,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
         <section className="studio-card p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-[15px] font-bold text-[#0B1D4F]">Línea del photobook</h2>
+              <h2 className="text-[15px] font-bold text-[#0B1D4F]">Línea del altar de vida</h2>
               <p className="text-[12px] text-gray-500">De las fotos de la familia al archivo de imprenta, un agente a la vez.</p>
             </div>
             <button type="button" onClick={() => irA('agentes')}
@@ -117,7 +117,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
 
           <p className="mt-4 flex gap-2 rounded-xl bg-[#F4F7FF] px-3 py-2.5 text-[12px] leading-relaxed text-[#2A4A8C]">
             <Info size={15} className="mt-0.5 shrink-0" />
-            <span>El motor que genera las piezas todavía no está conectado. Lo que dejes configurado aquí es lo que van a usar los agentes cuando se enciendan.</span>
+            <span>{config.agentes.general.autopiloto ? 'Al recibir la foto del altar, Orbit prepara el PDF.' : 'Piloto en pausa. Puedes generar cada altar desde la cola.'} Allí verás la prueba y el informe de los agentes.</span>
           </p>
         </section>
 
@@ -126,18 +126,18 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
           <div className="mb-3 flex items-end justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-bold text-[#0B1D4F]">Piezas del estudio</h2>
-              <p className="text-[12px] text-gray-500">Empezamos por el photobook; las demás entran una por una.</p>
+              <p className="text-[12px] text-gray-500">Elige el frente del altar o configura el photobook.</p>
             </div>
           </div>
           <motion.div variants={staggerContainer} initial="initial" animate="animate"
             className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {piezas.map(p => {
               const [c, s, fondo] = COLOR_PIEZA[p.clave] || COLOR_OTRA
-              const primera = p.etapa === 'construccion'
+              const primera = p.etapa !== 'proxima'
               const Caja = primera ? 'button' : 'div'
               return (
                 <motion.div key={p.clave} variants={cardVariants} transition={CARD_TRANSITION}>
-                  <Caja {...(primera ? { type: 'button', onClick: () => irA('disenos') } : {})}
+                  <Caja {...(primera ? { type: 'button', onClick: () => irA('disenos', p.clave) } : {})}
                     className={`studio-card group block w-full overflow-hidden text-left ${primera ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lg' : ''}`}
                     style={primera ? { outline: `2px solid ${c}22`, transition: 'transform .18s ease, box-shadow .18s ease' } : undefined}>
                     <div className="h-[104px] p-2" style={{ background: fondo }}>
@@ -150,7 +150,8 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
                       </div>
                       <p className="truncate text-[11.5px] text-gray-500">{p.lema || ' '}</p>
                       <div className="mt-2.5 flex flex-wrap gap-1">
-                        <Etiqueta tono={primera ? 'oro' : 'gris'}>{primera ? 'En construcción' : 'Próximamente'}</Etiqueta>
+                        {p.etapa === 'disponible' ? <Etiqueta tono="verde">PDF disponible</Etiqueta> :
+                          <Etiqueta tono={primera ? 'oro' : 'gris'}>{primera ? 'En construcción' : 'Próximamente'}</Etiqueta>}
                         {p.fotos ? <Etiqueta tono="azul">{p.fotos} foto{p.fotos > 1 ? 's' : ''}</Etiqueta> : null}
                         {p.pendientes > 0 && <Etiqueta tono="ambar">{p.pendientes} por hacer</Etiqueta>}
                       </div>
@@ -184,7 +185,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
             {humana ? <Lock size={15} className="mt-0.5 shrink-0 text-emerald-600" /> : <LockOpen size={15} className="mt-0.5 shrink-0 text-amber-600" />}
             <p className="text-[11.5px] leading-snug text-gray-600">
               <strong className="text-gray-800">{humana ? 'Aprobación humana activa.' : 'Sin aprobación humana.'}</strong>{' '}
-              {humana ? 'Nada pasa a imprenta sin que alguien lo revise.' : 'Las piezas pasarían directo a imprenta.'}
+              {humana ? 'Revisa la prueba antes de descargar el PDF.' : 'Solo se liberan automáticamente las pruebas sin alertas.'}
             </p>
           </div>
         </section>
@@ -203,7 +204,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
               {cola.slice(0, 6).map(f => {
                 const clave = piezaDeFila(f)
                 const [c, s] = COLOR_PIEZA[clave] || COLOR_OTRA
-                const lista = !!f.servicios?.fecha_imagenes_recibidas
+                const lista = tieneFotos(f)
                 return (
                   <li key={f.id} className="flex items-center gap-3 py-2.5">
                     <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-[12px] font-extrabold" style={{ background: s, color: c }}>

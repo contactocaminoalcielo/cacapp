@@ -42,6 +42,7 @@ import {
   contarPendientes,
 } from './ventas-posteriores.js'
 import { estadoPdf } from './pdf.js'
+import { despertarAltares, rutasAltares } from './studio-altares.js'
 import { certificadoEntregaPdf } from './pdf-plantillas/certificado-entrega.js'
 import { cedulaMascotaPdf } from './pdf-plantillas/cedula-mascota.js'
 import { datosPortalPlanta, guardarEleccionPlanta, enviarAvisoPlanta, responderRestosVisita,
@@ -260,6 +261,9 @@ app.post('/compras-recordatorios/:id/anular',        requireAuth, rolCompras,  a
 app.post('/compras-recordatorios/:id/entrega',       requireAuth, rolCompras,  programarEntrega)
 app.post('/compras-recordatorios/entregas/:entregaId/completar', requireAuth,
   requireRol('COORDINADOR', 'ADMIN', 'TECNICO', 'MENSAJERO'), completarEntregaCompra)
+
+// Orbit Studio (migr. 257). Aprobación en Studio, descarga en Producción.
+rutasAltares(app, requireAuth, requireRol)
 
 // ── Cédulas dentro de Orbit (migr. 229): tablero propio y ajustes de una cédula ──
 // Leen y ajustan los mismos que producen la cédula; cobrar sigue siendo
@@ -1831,6 +1835,8 @@ app.get('/portal/imagenes/:codigo', async (req, res) => {
 app.post('/portal/imagenes/:codigo', async (req, res) => {
   try {
     const r = await recibirImagenesPortal({ codigo: req.params.codigo, payload: req.body || {}, contexto: contextoPeticion(req) })
+    // El portal ya confirmó la transacción. No esperar la IA ni el PDF.
+    if (r.body?.recibido) void despertarAltares()
     res.status(r.status).json(r.body)
   } catch (e) {
     errorInterno(res, 'portal/imagenes POST', e)
@@ -2505,4 +2511,6 @@ app.listen(PORT, () => {
   // "Generando…" cuando murió el proceso anterior no lo va a terminar nadie.
   recuperarRendersHuerfanos()
   setInterval(publicarRevisados,30000).unref()
+  void despertarAltares()
+  setInterval(despertarAltares, 60000).unref()
 })

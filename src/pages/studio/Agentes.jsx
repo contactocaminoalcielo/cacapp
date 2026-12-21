@@ -69,6 +69,10 @@ export default function Agentes({ valor, onGuardar }) {
           activo={borrador.general.autopiloto} onChange={v => general('autopiloto', v)} />
       </section>
 
+      <p className="rounded-xl bg-blue-50 p-4 text-[13px] text-blue-950">
+        En el altar, el Curador usa visión local y su exigencia controla el detalle mínimo. El rigor de Calidad determina la resolución mínima.
+        Un agente apagado, una alerta o una instrucción escrita requieren revisión humana. Los demás diales y niveles se reservan para el photobook.
+      </p>
       <motion.div variants={staggerContainer} initial="initial" animate="animate" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {AGENTES.map((a, i) => {
           const v = borrador.equipo[a.clave]

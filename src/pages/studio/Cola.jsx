@@ -1,9 +1,10 @@
 // Studio › Cola. Lo que hay por diseñar HOY, leído de producción: recordatorios
-// con foto, pendientes o en proceso. Solo lectura: el estado se sigue moviendo
-// en Producción; aquí se ve qué podrá tomar el estudio.
-import { useMemo, useState } from 'react'
+// con foto, pendientes o en proceso. El estado físico sigue en Producción.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Camera, CameraOff, RefreshCw } from 'lucide-react'
-import { piezaDeFila, PIEZAS } from '@/lib/studio'
+import { piezaDeFila, PIEZAS, tieneFotos } from '@/lib/studio'
+import { orbitApi } from '@/lib/orbitApi'
+import { RevisarAltar, TITULOS } from './Altar'
 import { Button } from '@/components/ui/button'
 import { Etiqueta } from './ui'
 
@@ -17,14 +18,35 @@ const fecha = v => {
 
 const ESTADO = { PENDIENTE: 'Pendiente', EN_PROCESO: 'En proceso' }
 
-export default function Cola({ cola, cargando, error, recargar }) {
-  const [filtro, setFiltro] = useState('todas')
+export default function Cola({ cola, inicial, cargando, error, recargar }) {
+  const [filtro, setFiltro] = useState(inicial==='altar' ? 'altar' : 'todas')
+  const [altares, setAltares] = useState({})
+  const [errorMotor, setErrorMotor] = useState('')
+  const [id, setId] = useState(null)
+  const secuencia = useRef(0)
+  const actualizar = useCallback(async () => {
+    const turno = ++secuencia.current
+    try {
+      const datos = await orbitApi('/studio/altares')
+      if (turno !== secuencia.current) return
+      setAltares(Object.fromEntries(datos.map(a => [a.id,a])))
+      setErrorMotor('')
+    } catch (e) {
+      if (turno === secuencia.current) { setErrorMotor(e.message); setAltares({}) }
+    }
+  },[])
+  useEffect(() => {
+    if (cargando) return
+    actualizar()
+    const timer = setInterval(actualizar,id ? 5000 : 30000)
+    return () => { clearInterval(timer); secuencia.current++ }
+  },[cargando,id,actualizar])
 
   const grupos = useMemo(() => {
     const cuenta = { todas: cola.length }
     for (const f of cola) { const k = piezaDeFila(f); cuenta[k] = (cuenta[k] || 0) + 1 }
     return [['todas', 'Todas'], ...PIEZAS.map(p => [p.clave, p.nombre]), ['otra', 'Otras']]
-      .filter(([k]) => k === 'todas' || cuenta[k])
+      .filter(([k]) => k === 'todas' || k === 'altar' || cuenta[k])
       .map(([k, t]) => [k, t, cuenta[k] || 0])
   }, [cola])
 
@@ -32,13 +54,13 @@ export default function Cola({ cola, cargando, error, recargar }) {
     const lista = filtro === 'todas' ? cola : cola.filter(f => piezaDeFila(f) === filtro)
     // Primero lo que ya se puede diseñar (tiene fotos); dentro, lo que vence antes.
     return [...lista].sort((a, b) => {
-      const fa = a.servicios?.fecha_imagenes_recibidas ? 0 : 1, fb = b.servicios?.fecha_imagenes_recibidas ? 0 : 1
+      const fa = tieneFotos(a) ? 0 : 1, fb = tieneFotos(b) ? 0 : 1
       if (fa !== fb) return fa - fb
       return String(a.servicios?.fecha_limite_entrega || '9').localeCompare(String(b.servicios?.fecha_limite_entrega || '9'))
     })
   }, [cola, filtro])
 
-  const listas = cola.filter(f => f.servicios?.fecha_imagenes_recibidas).length
+  const listas = cola.filter(tieneFotos).length
 
   return (
     <div className="space-y-4">
@@ -46,7 +68,7 @@ export default function Cola({ cola, cargando, error, recargar }) {
         <div>
           <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">Por diseñar</h2>
           <p className="mt-1 max-w-xl text-[13px] text-gray-600">
-            Recordatorios con foto que están en producción. Cuando el motor esté conectado, desde aquí se mandan a diseñar y se aprueban.
+            Revisa las pruebas del altar y aprueba el PDF para que Producción pueda descargarlo.
           </p>
         </div>
         <Button variant="secondary" onClick={recargar} disabled={cargando}>
@@ -54,6 +76,9 @@ export default function Cola({ cola, cargando, error, recargar }) {
         </Button>
       </div>
 
+      {errorMotor && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Altares · {errorMotor}</p>}
+      {id && altares[id] && <RevisarAltar altar={altares[id]} actualizar={actualizar} cerrar={() => setId(null)}
+        nombre={cola.find(f => f.id === id)?.servicios?.mascotas?.nombre || 'la mascota'} />}
       {error && (
         <div role="alert" className="flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" /><span>No se pudo leer la cola: {error}</span>
@@ -95,7 +120,8 @@ export default function Cola({ cola, cargando, error, recargar }) {
               <tbody className="divide-y divide-gray-50">
                 {filas.map(f => {
                   const s = f.servicios || {}
-                  const lista = !!s.fecha_imagenes_recibidas
+                  const lista = tieneFotos(f)
+                  const altar = altares[f.id]
                   return (
                     <tr key={f.id} className="hover:bg-[#F8FAFF]">
                       <td className="px-5 py-3">
@@ -108,14 +134,18 @@ export default function Cola({ cola, cargando, error, recargar }) {
                       </td>
                       <td className="px-3 py-3">
                         {lista
-                          ? <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700"><Camera size={14} /> Desde el {fecha(s.fecha_imagenes_recibidas)}</span>
+                          ? <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700"><Camera size={14} /> {s.fecha_imagenes_recibidas ? 'Desde el '+fecha(s.fecha_imagenes_recibidas) : 'Recibida'}</span>
                           : <span className="inline-flex items-center gap-1.5 text-gray-400"><CameraOff size={14} /> Esperando</span>}
                       </td>
                       <td className="px-3 py-3">
                         <span className={`prod-pill-${f.estado} inline-block rounded-full px-2 py-0.5 text-[11px] font-bold`}>{ESTADO[f.estado] || f.estado}</span>
                       </td>
                       <td className="px-3 py-3 tabular text-gray-700">{fecha(s.fecha_limite_entrega)}</td>
-                      <td className="px-5 py-3 text-right"><Etiqueta>Sin generar</Etiqueta></td>
+                      <td className="px-5 py-3 text-right">
+                        {altar ? <button type="button" onClick={() => setId(f.id)} disabled={altar.estado==='SIN_FOTO'}
+                          className="min-h-11 cursor-pointer rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:cursor-default disabled:bg-gray-100 disabled:text-gray-600">
+                          {TITULOS[altar.estado]}</button> : <Etiqueta>{piezaDeFila(f)==='altar' ? 'Sin estado' : 'Sin generar'}</Etiqueta>}
+                      </td>
                     </tr>
                   )
                 })}

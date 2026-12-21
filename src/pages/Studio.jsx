@@ -4,14 +4,7 @@
 // diseña a mano. La meta es que los agentes de IA los diseñen a partir de las
 // fotos que sube la familia y que el equipo solo imprima, arme y entregue.
 //
-// Esta pantalla es el armazón: el control del equipo de agentes y la
-// configuración de cada diseño. El motor que genera las piezas viene después;
-// hasta entonces NADA aquí debe dar a entender que un agente está trabajando.
-//
-//   Inicio   → portada, línea de producción y piezas
-//   Agentes  → encender, ajustar e instruir a cada agente
-//   Diseños  → cómo es cada pieza, con vista previa (hoy: photobook)
-//   Cola     → lo que hay por diseñar, leído de producción (solo lectura)
+// El altar se revisa en la cola sin cambiar el estado de Producción.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
@@ -36,8 +29,8 @@ export default function Studio() {
   const { personalData } = useAuth()
   const [params, setParams] = useSearchParams()
   const vista = VISTAS.some(([k]) => k === params.get('v')) ? params.get('v') : 'inicio'
-  const irA = useCallback(v => {
-    setParams(v === 'inicio' ? {} : { v })
+  const irA = useCallback((v, pieza) => {
+    setParams(v === 'inicio' ? {} : pieza ? {v,pieza} : {v})
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }, [setParams])
 
@@ -121,8 +114,8 @@ export default function Studio() {
           <Inicio nombre={personalData?.nombre || ''} config={config} piezas={piezas} cola={cola} cargando={cargando} irA={irA} />
         )}
         {vista === 'agentes' && <Agentes valor={config.agentes} onGuardar={v => guardar('agentes', v)} />}
-        {vista === 'disenos' && <Disenos valor={config.disenos} piezas={piezas} onGuardar={v => guardar('disenos', v)} />}
-        {vista === 'cola' && <Cola cola={cola} cargando={cargando} error={errorCola} recargar={cargarDatos} />}
+        {vista === 'disenos' && <Disenos valor={config.disenos} piezas={piezas} pieza={params.get('pieza')} irA={irA} onGuardar={v => guardar('disenos', v)} />}
+        {vista === 'cola' && <Cola cola={cola} inicial={params.get('pieza')} cargando={cargando} error={errorCola} recargar={cargarDatos} />}
       </div>
     </>
   )

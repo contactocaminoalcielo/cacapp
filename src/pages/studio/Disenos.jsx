@@ -1,12 +1,12 @@
 // Studio › Diseños. A la izquierda se decide cómo es la pieza; a la derecha se
-// ve el resultado al instante. Hoy solo el photobook: las demás piezas entran
-// aquí mismo cuando les llegue el turno.
+// ve el resultado al instante.
 import { useEffect, useState } from 'react'
 import { BookOpen, Check, Ruler } from 'lucide-react'
 import { ESTILOS, FORMATOS, PALETAS, TIPOGRAFIAS } from '@/lib/studio'
 import { Interruptor } from './ui'
 import VistaLibro, { VISTAS } from './VistaLibro'
 import BarraGuardar from './BarraGuardar'
+import { DisenoAltar } from './Altar'
 
 function Bloque({ titulo, nota, children }) {
   return (
@@ -42,7 +42,7 @@ function Numero({ etiqueta, unidad, valor, min, max, onChange }) {
   )
 }
 
-export default function Disenos({ valor, piezas, onGuardar }) {
+export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
   const [borrador, setBorrador] = useState(valor)
   useEffect(() => setBorrador(valor), [valor])
   const [vista, setVista] = useState('portada')
@@ -61,18 +61,22 @@ export default function Disenos({ valor, piezas, onGuardar }) {
       {/* Qué pieza se está diseñando */}
       <div className="flex flex-wrap items-center gap-2">
         {piezas.map(p => {
-          const activa = p.clave === 'photobook'
+          const disponible = ['photobook','altar'].includes(p.clave)
+          const activa = p.clave === (pieza === 'altar' ? 'altar' : 'photobook')
           return (
-            <button type="button" key={p.clave} disabled={!activa} aria-pressed={activa}
-              title={activa ? undefined : 'Todavía no se puede diseñar: entra después del photobook'}
+            <button type="button" key={p.clave} disabled={!disponible} aria-pressed={activa}
+              onClick={() => irA('disenos',p.clave)}
               className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 text-[12.5px] font-bold ${activa
-                ? 'bg-[#0B1D4F] text-white shadow' : 'cursor-not-allowed border border-dashed border-gray-300 bg-white/60 text-gray-400'}`}>
-              {activa && <BookOpen size={14} />}{p.nombre}{!activa && <span className="font-semibold"> · pronto</span>}
+                ? 'bg-[#0B1D4F] text-white shadow' : disponible ? 'cursor-pointer bg-white text-[#1A5CD8]' : 'cursor-not-allowed border border-dashed border-gray-300 bg-white/60 text-gray-400'}`}>
+              {p.clave === 'photobook' && <BookOpen size={14} />}{p.nombre}{!disponible && <span className="font-semibold"> · pronto</span>}
             </button>
           )
         })}
       </div>
 
+      {pieza === 'altar' ? <DisenoAltar estilo={borrador.altar.estilo}
+        cambiar={estilo => setBorrador(b => ({...b,altar:{...b.altar,estilo}}))}
+        abrirCola={() => irA('cola','altar')} sucio={sucio} /> :
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,460px)_minmax(0,1fr)]">
         {/* ── Controles ── */}
         {/* En pantallas anchas los controles ruedan dentro de su columna y la
@@ -232,6 +236,7 @@ export default function Disenos({ valor, piezas, onGuardar }) {
         </div>
       </div>
 
+      }
       <BarraGuardar sucio={sucio} onDescartar={() => setBorrador(valor)} onGuardar={() => onGuardar(borrador)} />
     </div>
   )

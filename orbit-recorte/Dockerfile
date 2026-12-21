@@ -14,7 +14,7 @@ WORKDIR /app
 
 # Versión fija: un cambio de rembg puede cambiar el borde del recorte, y eso
 # sale impreso.
-RUN pip install --no-cache-dir "rembg[cpu]==2.0.88"
+RUN pip install --no-cache-dir "rembg[cpu]==2.0.88" "pillow-heif==1.9.0"
 
 COPY server.py .
 

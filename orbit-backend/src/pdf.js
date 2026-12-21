@@ -90,7 +90,7 @@ function soltar() {
  * @param margen    { top, right, bottom, left } en CSS (p. ej. '18mm'); 0 si el
  *                  diseño maneja sus propios márgenes con fondo a sangre
  */
-export async function renderPdf({ html, formato = 'Letter', apaisado = false, margen = null }) {
+export async function renderPdf({ html, formato = 'Letter', apaisado = false, margen = null, preparar = null }) {
   await turno()
   const t0 = Date.now()
   let page = null
@@ -106,6 +106,8 @@ export async function renderPdf({ html, formato = 'Letter', apaisado = false, ma
     })
     await page.setContent(html, { waitUntil: 'load', timeout: TIMEOUT_MS })
     await page.evaluateHandle('document.fonts.ready')
+    // Medir la composición final y obtener la prueba desde la misma pestaña.
+    if (preparar) await preparar(page)
     const pdf = await page.pdf({
       format: formato, landscape: apaisado,
       printBackground: true, preferCSSPageSize: true,
