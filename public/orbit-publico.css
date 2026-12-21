@@ -1,0 +1,23 @@
+:root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#182b4a;background:#f8faff;font-size:17px;line-height:1.65}
+body{margin:0}
+header{background:#0a1c3d;color:white}
+nav,main,footer{width:min(41rem,88%);margin:auto}
+nav,footer,.marca{display:flex;align-items:center;flex-wrap:wrap}
+nav{justify-content:space-between;gap:12px;padding:1rem 0}
+nav a{color:#fff;text-decoration:none;font-size:.93rem}
+.marca{font-size:1.4rem;letter-spacing:-.03em;font-weight:750;gap:.55rem}
+img{border-radius:.6rem;object-fit:contain}
+main{padding:clamp(2.2rem,6vw,4rem) 0 2rem}
+.tag{font-size:.8rem;text-transform:uppercase;letter-spacing:.09em;font-weight:700;color:#285aa7}
+h1,h2{color:#0a1c3d;line-height:1.16;letter-spacing:-.035em}
+h1{font-size:clamp(2.05rem,6vw,3.45rem);margin:.35em 0}
+h2{font-size:1.38rem;margin:1.7em 0 .45em}
+p{margin:0 0 1em;overflow-wrap:anywhere}
+.intro{font-size:1.24rem;line-height:1.5;color:#354f75}
+a{color:#174d9e;text-underline-offset:3px}
+nav a{color:#fff}
+a:focus-visible{outline:3px solid #eea620;outline-offset:5px}
+a:hover{text-decoration:underline}
+.accion a{margin-top:1rem;display:inline-block;padding:.65rem 1.1rem;border-radius:.6rem;background:#124aa2;color:white;font-weight:600;font-size:.95rem;text-decoration:none}
+.accion a:hover{background:#0a3270}
+footer{border-top:1px solid #ccd9ee;gap:.7rem 1.4rem;padding:1.3rem 0 2.5rem;font-size:.86rem}
