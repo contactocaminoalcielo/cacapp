@@ -827,6 +827,16 @@ function ServicioCard({
               <Film size={15} /> Memorial {mem?.formato ? <span className="text-gray-300 font-normal">· {mem.formato === '1080x1920' ? '9:16' : '4:5'}</span> : null}
             </div>
 
+            {mem?.mejora_foto && (
+              <p className="text-xs leading-5 text-teal-900">
+                <strong>Foto del memorial · </strong>
+                {mem.mejora_foto.aplicado ? [
+                  mem.mejora_foto.sombras > 0 && 'Sombras aclaradas',
+                  mem.mejora_foto.luces > 0 && 'Luces suavizadas',
+                  mem.mejora_foto.nitidez > 0 && 'Nitidez ajustada',
+                ].filter(Boolean).join(' · ') : 'Sin ajustes de luz ni nitidez'}
+              </p>
+            )}
             {!mem ? (
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" size="sm" onClick={() => onEncuadrar(null)} disabled={busy[s.servicio_id] || !s.foto_memorial}>

@@ -99,6 +99,8 @@ async function ejecutar({id, personalId, revision},auto) {
     await verificarInstagram()
     const resultado = await graph(CUENTA + '/media', {
       media_type:'REELS', video_url:urlArchivoAbsoluta(id, 1200, revision.aprobado_en), caption, share_to_feed:'true',
+      // La apertura de Herbario está en fundido. A los 6 s ya se ve el retrato con nombre y fecha.
+      thumb_offset:'6000',
     },true)
     if (!idMeta(resultado.id)) throw new Error('Falta contenedor')
     const guardado = await pool.query(
