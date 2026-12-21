@@ -38,6 +38,15 @@ test('memorial manual persistente, cambio de foto, retiro y reserva del automát
     t.mock.module('../orbit-backend/src/whatsapp.js',{namedExports:{enviarPlantillaGenerica:stub,consultarEstadoMensajeOperativo:stub,transporteWhatsAppOperativo:stub}})
     t.mock.module('../orbit-backend/memorial/noche.mjs',{namedExports:{...noche,restantes:()=>3600,coordinar:args=>args}})
     process.env.MEMORIAL_SIGN_SECRET='prueba-local'
+    const {EventEmitter}=await import('node:events')
+    let payload
+    t.mock.module('node:child_process',{namedExports:{spawn:(_exe,argv)=>{
+      payload=JSON.parse(argv[1])
+      const child=Object.assign(new EventEmitter(),{pid:2147483647,stdout:new EventEmitter(),stderr:new EventEmitter()})
+      // Parar en la frontera del codificador. No escribir un archivo de cliente.
+      queueMicrotask(()=>child.emit('close',1))
+      return child
+    }}})
     const {generarMemorial,siguienteMemorial}=await import('../orbit-backend/src/digitales.js')
     const {memoriales,ejecutar}=await siguienteMemorial()
     assert.equal((await memoriales()).length,1)
@@ -49,9 +58,20 @@ test('memorial manual persistente, cambio de foto, retiro y reserva del automát
     assert.equal(viejo.generado_por,personalId)
     assert.equal((await estado()).ajuste_foto.zoom,2)
     assert.equal((await estado()).intentos,0)
-    await generarMemorial({...request,ajuste:{zoom:1.5}})
+    assert.equal((await generarMemorial({...request,ajuste:{zoom:2,fotoVista:url+'otra'}})).status,422)
+    await generarMemorial({...request,ajuste:{zoom:1.5,posX:0,posY:88,fotoVista:url}})
+    assert.deepEqual((await estado()).ajuste_foto,{zoom:1.5,posX:0,posY:88})
     assert.equal(await ejecutar(viejo),false)
     assert.equal((await estado()).estado,'PENDIENTE')
+    const [editado]=await memoriales()
+    assert.equal(await ejecutar(editado),true)
+    assert.equal(payload.zoom,1.5)
+    assert.equal(payload.posX,0)
+    assert.equal(payload.posY,88)
+    assert.equal(payload.compositionId,'MemorialVertical')
+    assert.equal(payload.photo,url)
+    assert.equal(payload.fotoVista,undefined)
+    await generarMemorial({...request,ajuste:{modo:'completa',fotoVista:url}})
     const [actual]=await memoriales()
     await pg.exec("UPDATE servicio_recordatorios SET imagen_cliente_url=replace(imagen_cliente_url,'a.jpg','b.jpg')")
     assert.equal(await ejecutar(actual),false)

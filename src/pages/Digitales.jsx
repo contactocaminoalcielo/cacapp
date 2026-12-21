@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import CineOrbit from './CineOrbit'
+import { MARCO, normalizarAjuste, recorte } from '../../orbit-backend/memorial/encuadre.mjs'
 import Topbar from '@/components/layout/Topbar'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -544,7 +545,7 @@ export default function Digitales() {
           </div>
         ) : tab === 'candidatos' ? (
           <CandidatosList candidatos={porGenerar} declinados={declinados} busy={busy} onGenerar={generar}
-            onEncuadrar={(c) => setEncuadre({ servicioId: c.servicio_id, fotoUrl: c.foto_url, mascota: c.mascota, ajuste: null })} />
+            onEncuadrar={(c) => setEncuadre({ servicioId: c.servicio_id, fotoUrl: c.foto_memorial, mascota: c.mascota, ajuste: c.ajuste_foto })} />
         ) : tab === 'enviados' ? (
           <EnviadosList enviados={enviados} q={q} fallidos={nFallidos} />
         ) : tab === 'enviar' ? (
@@ -591,7 +592,7 @@ export default function Digitales() {
             onGenerar={() => generar(servicioDetalle.servicio_id)}
             onEncuadrar={(pieza) => setEncuadre({
               servicioId: servicioDetalle.servicio_id,
-              fotoUrl: servicioDetalle.foto_url,
+              fotoUrl: servicioDetalle.foto_memorial,
               mascota: servicioDetalle.mascota,
               ajuste: pieza?.ajuste_foto || null,
             })}
@@ -605,12 +606,13 @@ export default function Digitales() {
         </Modal>
       )}
 
-      <EncuadreModal
+      {encuadre && <EncuadreModal
         data={encuadre}
+        error={msg?.tipo==='err'?msg.texto:null}
         busy={encuadre ? busy[encuadre.servicioId] : false}
         onClose={() => setEncuadre(null)}
         onGenerar={(ajuste) => generar(encuadre.servicioId, ajuste)}
-      />
+      />}
     </>
   )
 }
@@ -816,7 +818,7 @@ function ServicioCard({
 
             {!mem ? (
               <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" onClick={() => onEncuadrar(null)} disabled={busy[s.servicio_id] || !s.foto_url}>
+                <Button variant="secondary" size="sm" onClick={() => onEncuadrar(null)} disabled={busy[s.servicio_id] || !s.foto_memorial}>
                   <Crop size={15} /> Encuadrar
                 </Button>
                 <Button size="sm" onClick={onGenerar} disabled={busy[s.servicio_id]}>
@@ -824,7 +826,12 @@ function ServicioCard({
                 </Button>
               </div>
             ) : mem.estado === 'PENDIENTE' ? (
-              <p className="text-[13px] text-gray-600">En cola nocturna · desde las 10 p. m. de Bogotá.</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-[13px] text-gray-600">En cola nocturna · desde las 10 p. m. de Bogotá.</p>
+                {!enviado && <Button variant="secondary" size="sm" onClick={()=>onEncuadrar(mem)} disabled={busy[s.servicio_id] || !s.foto_memorial}>
+                  <Crop size={15}/> Revisar encuadre
+                </Button>}
+              </div>
             ) : mem.estado === 'GENERANDO' ? (
               atascada(mem) ? (
                 // Sin esto la pieza se queda en un spinner sin botones y el
@@ -846,6 +853,9 @@ function ServicioCard({
               )
             ) : mem.estado === 'ERROR' ? (
               <div className="space-y-2">
+                {!enviado && <Button variant="secondary" size="sm" onClick={()=>onEncuadrar(mem)} disabled={busy[s.servicio_id] || !s.foto_memorial}>
+                  <Crop size={15}/> Encuadrar
+                </Button>}
                 <div className="flex items-center gap-2 text-red-500 text-[13px]"><AlertTriangle size={15} /> {mem.error || 'Error al generar'}</div>
                 {/* Descartar también aquí: si regenerar no puede funcionar (foto
                     perdida, como la de Lupe en el Supabase viejo), era la única
@@ -862,7 +872,7 @@ function ServicioCard({
             ) : (
               <div className="flex flex-col sm:flex-row gap-3">
                 {url && (
-                  <video src={url} controls playsInline preload="none"
+                  <video key={mem.generado_en} src={url} controls playsInline preload="none"
                     className={`rounded-lg bg-[#0B1D2A] h-52 ${mem.formato === '1080x1920' ? 'aspect-[9/16]' : 'aspect-[4/5]'}`} />
                 )}
                 <div className="flex-1 space-y-2.5 min-w-0">
@@ -907,7 +917,7 @@ function ServicioCard({
                       </span>
                     ))}
                     {!enviado && !['PUBLICANDO','PUBLICADO'].includes(mem.estado) && <>
-                    <Button variant="secondary" size="sm" onClick={() => onEncuadrar(mem)} disabled={busy[s.servicio_id] || !s.foto_url}>
+                    <Button variant="secondary" size="sm" onClick={() => onEncuadrar(mem)} disabled={busy[s.servicio_id] || !s.foto_memorial}>
                       <Crop size={15} /> Encuadrar
                     </Button>
                     <Button variant="secondary" size="sm" onClick={onGenerar} disabled={busy[s.servicio_id]}>
@@ -1217,83 +1227,88 @@ function EnviadosList({ enviados, q, fallidos = 0 }) {
   )
 }
 
-// ── Modal de encuadre: vista previa del arco + zoom y posición de la foto ──
-function EncuadreModal({ data, busy, onClose, onGenerar }) {
-  const [zoom, setZoom] = useState(1)
-  const [posX, setPosX] = useState(50)
-  const [posY, setPosY] = useState(50)
-
-  useEffect(() => {
-    if (data) {
-      setZoom(data.ajuste?.zoom || 1)
-      setPosX(data.ajuste?.posX ?? 50)
-      setPosY(data.ajuste?.posY ?? 50)
-    }
-  }, [data])
-
-  if (!data) return null
-  const sinFoto = !data.fotoUrl
+// La ventana útil de ambas máscaras es de 582 × 554 con 4 px de transición.
+function EncuadreModal({ data, busy, onClose, onGenerar, error }) {
+  const [ajuste, setAjuste] = useState(() => normalizarAjuste(data.ajuste || {}))
+  const [dim, setDim] = useState(null)
+  const [fallo, setFallo] = useState(false)
+  const arrastre = useRef(null)
+  const completa = ajuste.modo === 'completa'
+  const { ancho, alto, borde, radio, seguroX, seguroY } = MARCO
+  const w = ancho - 2*borde, h = alto - 2*borde
+  const crop = dim && recorte(dim.w,dim.h,ajuste)
+  const habilitado = !!dim && !fallo && !busy
+  const cambio = (campo,valor) => setAjuste(a=>normalizarAjuste({...a,[campo]:valor}))
+  const iniciar = e => {
+    if (!habilitado || completa || e.button!==0) return
+    const rect=e.currentTarget.getBoundingClientRect()
+    arrastre.current={id:e.pointerId, x:e.clientX, y:e.clientY, posX:ajuste.posX, posY:ajuste.posY,
+      dx:(dim.w-crop.w)*rect.width/crop.w, dy:(dim.h-crop.h)*rect.height/crop.h}
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const mover = e => {
+    const a=arrastre.current
+    if (!a || a.id!==e.pointerId || !habilitado || completa) return
+    setAjuste(prev=>normalizarAjuste({...prev,
+      posX:a.dx ? Math.round(a.posX-100*(e.clientX-a.x)/a.dx) : a.posX,
+      posY:a.dy ? Math.round(a.posY-100*(e.clientY-a.y)/a.dy) : a.posY}))
+  }
+  const foto = completa ? {
+    width:100*seguroX/ancho+'%',height:100*seguroY/alto+'%',objectFit:'contain',
+    left:'50%',top:'50%',transform:'translate(-50%,-50%)'
+  } : crop ? {
+    width:100*dim.w/crop.w+'%',height:100*dim.h/crop.h+'%',
+    left:-100*crop.x/crop.w+'%',top:-100*crop.y/crop.h+'%'
+  } : {visibility:'hidden'}
 
   return (
-    <Modal open={!!data} onClose={onClose} title={`Encuadrar foto — ${data.mascota || ''}`} maxWidth="max-w-md"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
-          <Button onClick={() => onGenerar({ zoom, posX, posY })} disabled={busy || sinFoto}>
-            {busy ? <Loader2 className="animate-spin" size={16} /> : <Sparkles size={16} />}
-            Generar con este encuadre
-          </Button>
-        </>
-      }>
-      {sinFoto ? (
-        <div className="text-sm text-gray-500 py-6 text-center">Este servicio no tiene foto disponible.</div>
-      ) : (
-        <div className="space-y-4">
-          {/* Vista previa con la misma máscara de arco del video */}
-          <div className="flex justify-center">
-            <div className="p-[4px] rounded-[148px_148px_25px_25px]"
-              style={{ background: 'linear-gradient(160deg,#D8C39B,#C4A87A 55%,#A98B58)' }}>
-              <div className="w-[262px] h-[293px] overflow-hidden bg-[#22331f]"
-                style={{ borderRadius: '145px 145px 21px 21px' }}>
-                <img
-                  src={data.fotoUrl} alt=""
-                  className="w-full h-full"
-                  style={{
-                    objectFit: 'cover',
-                    objectPosition: `${posX}% ${posY}%`,
-                    transform: `scale(${1.1 * zoom})`,
-                    transformOrigin: `${posX}% ${posY}%`,
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-          <p className="text-[11px] text-gray-400 text-center -mt-1">
-            Vista aproximada — en el video la foto hace un zoom suave adicional.
-          </p>
-
-          {[
-            ['Acercar / alejar', zoom, setZoom, 1, 2.5, 0.05],
-            ['Posición horizontal', posX, setPosX, 0, 100, 1],
-            ['Posición vertical', posY, setPosY, 0, 100, 1],
-          ].map(([label, val, setter, min, max, step]) => (
-            <div key={label}>
-              <div className="flex justify-between text-[12px] font-medium text-gray-600 mb-1">
-                <span>{label}</span>
-                <span className="text-gray-400">{label.startsWith('Acercar') ? `${val.toFixed(2)}×` : `${Math.round(val)}%`}</span>
-              </div>
-              <input type="range" min={min} max={max} step={step} value={val}
-                onChange={e => setter(parseFloat(e.target.value))}
-                className="w-full accent-[#3D5A27]" />
-            </div>
-          ))}
-
-          <button onClick={() => { setZoom(1); setPosX(50); setPosY(50) }}
-            className="text-[12px] text-gray-400 hover:text-gray-600 underline">
-            Restablecer encuadre
-          </button>
+    <Modal open onClose={onClose} title={'Encuadrar foto · '+data.mascota} maxWidth="max-w-md"
+      footer={<>
+        <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+        <Button onClick={()=>onGenerar({...ajuste,fotoVista:data.fotoUrl})} disabled={!habilitado}>
+          {busy ? <Loader2 className="animate-spin" size={16}/> : <Crop size={16}/>}
+          Guardar encuadre
+        </Button>
+      </>}>
+      <div className="space-y-3">
+        <div className="flex gap-1 rounded-lg bg-gray-100 p-1">
+          {[['cubrir','Llenar el marco'],['completa','Foto completa']].map(([modo,label])=>
+            <button key={modo} type="button" aria-pressed={(ajuste.modo||'cubrir')===modo}
+              onClick={()=>setAjuste(a=>({...a,modo}))}
+              className="flex-1 rounded-md px-2 py-2 text-sm font-medium text-gray-600 aria-pressed:bg-white aria-pressed:text-teal-900 aria-pressed:shadow-sm">{label}</button>)}
         </div>
-      )}
+        <div className="mx-auto relative overflow-hidden bg-[#0c3034] ring-2 ring-[#c7a36b]"
+          style={{width:'min(100%, 300px, 38vh)',aspectRatio:w+'/'+h,borderRadius:100*radio/w+'% / '+100*radio/h+'%'}}>
+          <div className="absolute select-none" style={{inset:(-100*borde/h)+'% '+(-100*borde/w)+'%',
+              touchAction:completa?'auto':'none',cursor:completa?'default':'grab'}}
+            onPointerDown={iniciar} onPointerMove={mover} onLostPointerCapture={()=>{arrastre.current=null}}>
+            {completa && <img src={data.fotoUrl} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover scale-110 blur-[9px] brightness-90"/>}
+            <img src={data.fotoUrl} alt={'Vista previa del memorial de '+data.mascota}
+              draggable={false} onLoad={e=>setDim({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight})}
+              onError={()=>setFallo(true)} className="pointer-events-none absolute max-w-none" style={foto}/>
+            {!dim && <p role="status" className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-white">
+              {fallo?'No se pudo abrir la foto del memorial.':'Cargando la foto…'}</p>}
+          </div>
+        </div>
+        <p className="text-xs text-center text-gray-600">{completa
+          ? 'Se conserva toda la imagen con fondo difuminado.'
+          : 'Arrastra la foto para centrar a tu mascota. Amplía para moverla en ambos sentidos.'}</p>
+        {!completa && [
+          ['zoom','Acercar',1,3,0.05,false],
+          ['posX','Horizontal',0,100,1,dim && crop.w===dim.w],
+          ['posY','Vertical',0,100,1,dim && crop.h===dim.h],
+        ].map(([k,label,min,max,step,bloqueado])=>(
+          <label key={k} className="block text-xs font-medium text-gray-700">
+            <span className="flex justify-between">{label}<span className="text-gray-500">
+              {k==='zoom'?ajuste.zoom.toFixed(2)+'×':bloqueado?'Sin margen':Math.round(ajuste[k])+'%'}</span></span>
+            <input type="range" min={min} max={max} step={step} value={ajuste[k]} disabled={!habilitado||!!bloqueado}
+              onChange={e=>cambio(k,Number(e.target.value))} className="w-full accent-teal-800 disabled:opacity-40"/>
+          </label>
+        ))}
+        <button type="button" className="text-xs text-teal-800 underline" onClick={()=>setAjuste(normalizarAjuste({}))}>Restablecer encuadre</button>
+        <p className="text-xs text-gray-600">El video se generará con este encuadre en el turno nocturno de las 10 p. m. de Bogotá.</p>
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      </div>
     </Modal>
   )
 }
@@ -1313,7 +1328,7 @@ function CandidatosList({ candidatos, declinados = [], busy, onGenerar, onEncuad
               <CardContent className="flex items-center justify-between gap-4 py-3">
                 <CandidatoDatos c={c} />
                 <div className="flex gap-2 shrink-0">
-                  <Button variant="secondary" onClick={() => onEncuadrar(c)} disabled={busy[c.servicio_id] || !c.foto_url}>
+                  <Button variant="secondary" onClick={() => onEncuadrar(c)} disabled={busy[c.servicio_id] || !c.foto_memorial}>
                     <Crop size={16} /> Encuadrar
                   </Button>
                   <Button onClick={() => onGenerar(c.servicio_id)} disabled={busy[c.servicio_id]}>

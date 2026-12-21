@@ -4,6 +4,7 @@
 // servicio_recordatorios digitales correspondientes.
 // Diseño: docs/Modulo_Digitales_Diseno.md · Migración: 035_digitales.sql
 import { fotoUnica, fechaLarga } from '../memorial/datos.mjs'
+import { normalizarAjuste } from '../memorial/encuadre.mjs'
 import { coordinar, lote, restantes } from '../memorial/noche.mjs'
 import { candidatosSQL, corte, iniciarCola } from '../memorial/cola.mjs'
 import { spawn } from 'node:child_process'
@@ -63,20 +64,6 @@ export async function cargarConfigDigitales(client = pool) {
   return cfg
 }
 
-// Encuadre de la foto {zoom, posX, posY} — validado a rangos seguros.
-function normalizarAjuste(a) {
-  if (!a || typeof a !== 'object') return null
-  const num = (v, d, min, max) => {
-    const n = parseFloat(v)
-    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d
-  }
-  return {
-    zoom: num(a.zoom, 1, 1, 3),
-    posX: num(a.posX, 50, 0, 100),
-    posY: num(a.posY, 50, 0, 100),
-  }
-}
-
 // El cliente carga una foto por recordatorio: la del memorial es la del
 // recordatorio mapeado en recordatorios_tipo.MEMORIAL. Si ese recordatorio no
 // trae foto, se cae a la primera imagen que haya enviado.
@@ -90,10 +77,13 @@ async function recordatorioMemorial(client) {
 // `pRec` es el placeholder ($1, $2…) que lleva el recordatorio del memorial.
 function fotoLateral(pRec) {
   return `LEFT JOIN LATERAL (
-         SELECT COALESCE(sr.imagen_cliente_url, sr.imagenes_cliente_urls[1]) AS foto_url
+         SELECT COALESCE(NULLIF(sr.imagen_cliente_url,''), sr.imagenes_cliente_urls[1]) AS foto_url,
+                CASE WHEN sr.recordatorio_id = ${pRec}::uuid
+                  THEN COALESCE(NULLIF(sr.imagen_cliente_url,''), sr.imagenes_cliente_urls[1]) END AS foto_memorial
          FROM public.servicio_recordatorios sr
          WHERE sr.servicio_id = s.id
-           AND (sr.imagen_cliente_url IS NOT NULL
+           AND sr.origen IS DISTINCT FROM 'REMOVIDO' AND sr.estado <> 'NA'
+           AND (NULLIF(sr.imagen_cliente_url,'') IS NOT NULL
                 OR COALESCE(array_length(sr.imagenes_cliente_urls, 1), 0) > 0)
          ORDER BY (sr.recordatorio_id = ${pRec}::uuid) DESC NULLS LAST, sr.created_at ASC
          LIMIT 1
@@ -213,7 +203,7 @@ export async function listarCandidatos() {
               m.nombre AS mascota, COALESCE(al.vip, false) AS aliado_vip, p.codigo AS plan_codigo, p.nombre AS plan_nombre,
               TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) AS propietario,
               COALESCE(NULLIF(TRIM(c.whatsapp), ''), NULLIF(TRIM(c.telefono), ''), NULLIF(TRIM(c.telefono2), '')) AS telefono,
-              f.foto_url,
+              f.foto_url, f.foto_memorial, mem.ajuste_foto,
               COALESCE(d.declinado, false) AS memorial_declinado
        FROM public.servicios s
        JOIN public.mascotas m       ON m.id_mascota = s.mascota_id
@@ -269,7 +259,7 @@ export async function listarServicios() {
               TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) AS propietario,
               COALESCE(NULLIF(TRIM(c.whatsapp), ''), NULLIF(TRIM(c.telefono), ''), NULLIF(TRIM(c.telefono2), '')) AS telefono,
               p.codigo AS plan_codigo, p.nombre AS plan_nombre,
-              f.foto_url,
+              f.foto_url, f.foto_memorial,
               COALESCE(e.rec_ids, '{}') AS rec_ids,
               COALESCE(na.rec_ids, '{}') AS rec_ids_na,
               EXISTS (SELECT 1 FROM public.digitales_envios de
@@ -353,7 +343,8 @@ export async function listarServicios() {
       s.envios = []
     })
     piezas.forEach(p => {
-      p.archivo_url = p.archivo_path ? urlArchivo(p.id) : null
+      p.archivo_url = p.archivo_path && !['PENDIENTE','GENERANDO','ERROR'].includes(p.estado)
+        ? urlArchivo(p.id)+'&v='+(Date.parse(p.generado_en)||0) : null
       const s = porServicio[p.servicio_id]
       const enCola = s?.ig_autorizado && p.control_auto?.publicar && !p.error && p.estado==='APROBADO'
       if (s && !enCola && p.estado !== 'PUBLICANDO' && !p.url_publica && corteFamilia(p) && s.esperadas.includes('MEMORIAL')) {
@@ -448,6 +439,9 @@ async function prepararMemorial({ servicioId, personalId, formato: formatoReq, a
     if (!svc.mascota?.trim() || !svc.fecha_texto) return await rechazar('Revisar nombre y fecha de ingreso.')
     const foto = await fotoDelServicio(client, servicioId, recMemorial, automatico)
     if (!foto) { await client.query('ROLLBACK'); return { status: 422, body: { error: 'Se necesita una foto confirmada del memorial de este servicio.' } } }
+
+    if (ajuste?.fotoVista && ajuste.fotoVista!==foto.photo)
+      return await rechazar('La foto del memorial cambió. Actualiza el pedido y vuelve a encuadrar.')
 
     const frase = typeof cfg.frase === 'string' ? cfg.frase : CONFIG_DEFAULTS.frase
     const formato = FORMATOS.includes(formatoReq) ? formatoReq

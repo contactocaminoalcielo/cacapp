@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { fechaLarga, fotoValida } from './datos.mjs'
 const run = promisify(execFile)
 const root = path.dirname(fileURLToPath(import.meta.url))
-const cap = (x,d,min,max) => Number.isFinite(+x) ? Math.max(min,Math.min(max,+x)) : d
+import { filtroFoto } from './encuadre.mjs'
 const maxBytes = 24*1024*1024
 
 async function descargar({photo, servicioId, itemId}) {
@@ -82,11 +82,7 @@ export async function render(payload, prueba=null) {
     if(!(w>0&&h>0&&w*h<=65000000&&Math.max(w/h,h/w)<12))throw Error('Dimensiones de la foto no válidas.')
     await titulo(dir,'nombre',nombre,'Playfair',85,796,[254,250,239])
     await titulo(dir,'fecha',fecha,'Nunito',29,510,[255,207,126])
-    // La foto entera queda dentro de las cuatro esquinas curvas al 100 %.
-    // El mismo original desenfocado rellena el espacio sobrante. Solo el ajuste manual amplía.
-    const zoom=cap(payload.zoom,1,1,3),x=cap(payload.posX,50,0,100)/100,y=cap(payload.posY,50,0,100)/100
-    const fw=Math.round(536*zoom),fh=Math.round(510*zoom)
-    const prep='[0:v]setsar=1,split=2[a][b];[a]scale=590:562:force_original_aspect_ratio=increase,crop=590:562,gblur=sigma=19,eq=brightness=-0.06[back];[b]scale='+fw+':'+fh+':force_original_aspect_ratio=decrease:flags=lanczos[front];[back][front]overlay=(W-w)*'+x+':(H-h)*'+y+':format=auto,format=rgb24[pic]'
+    const prep=filtroFoto(payload)
     await ff(dir,[...opts,'-i','imagen','-filter_complex',prep,'-map','[pic]','-frames:v','1','-threads','1','foto.png'])
     const ny=vertical?1284:1000,dy=vertical?1392:1103
     const graph=[
