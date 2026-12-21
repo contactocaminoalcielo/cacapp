@@ -46,7 +46,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS studio_trabajos_uno_vivo
   WHERE estado IN ('EN_COLA', 'GENERANDO');
 
 ALTER TABLE public.studio_trabajos ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.studio_trabajos FROM PUBLIC, anon;
+-- En Supabase toda tabla nueva nace con todos los permisos para `authenticated`
+-- (privilegios por defecto): se quitan y se deja solo la lectura.
+REVOKE ALL ON public.studio_trabajos FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.studio_trabajos TO authenticated;
 DROP POLICY IF EXISTS "auth_lee" ON public.studio_trabajos;
 CREATE POLICY "auth_lee" ON public.studio_trabajos FOR SELECT TO authenticated USING (true);
