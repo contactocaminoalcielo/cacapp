@@ -1,0 +1,128 @@
+// Studio › Agentes. El tablero de control del equipo: quién está encendido,
+// con qué criterio trabaja y qué instrucciones propias tiene.
+import { useEffect, useState } from 'react'
+import { motion } from 'framer-motion'
+import { Rocket, ShieldCheck } from 'lucide-react'
+import { AGENTES, NIVELES } from '@/lib/studio'
+import { cardVariants, CARD_TRANSITION, staggerContainer } from '@/lib/motion'
+import { AvatarAgente, Dial, Interruptor } from './ui'
+import BarraGuardar from './BarraGuardar'
+
+const EJEMPLOS = {
+  curador:    'Ej: nunca escojas fotos donde la mascota salga enferma o en la clínica.',
+  director:   'Ej: para gatos prefiere tonos cálidos; evita fondos negros.',
+  maquetador: 'Ej: la foto más bonita siempre va sola en una página completa.',
+  redactor:   'Ej: háblale a la mascota de tú, con cariño y sin frases religiosas.',
+  revisor:    'Ej: devuelve cualquier página donde el nombre no esté igual al de la ficha.',
+  preprensa:  'Ej: el archivo siempre se llama como la mascota y el código del servicio.',
+}
+
+function Regla({ icono: Icono, titulo, texto, activo, onChange, color }) {
+  return (
+    <div className="flex items-start gap-3 p-4">
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl" style={{ background: color + '1A', color }}>
+        <Icono size={18} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[13.5px] font-bold text-gray-900">{titulo}</div>
+        <p className="text-[12px] leading-snug text-gray-500">{texto}</p>
+      </div>
+      <Interruptor activo={activo} onChange={onChange} etiqueta={titulo} color={color} />
+    </div>
+  )
+}
+
+export default function Agentes({ valor, onGuardar }) {
+  const [borrador, setBorrador] = useState(valor)
+  useEffect(() => setBorrador(valor), [valor])
+  const sucio = JSON.stringify(borrador) !== JSON.stringify(valor)
+
+  const general = (k, v) => setBorrador(b => ({ ...b, general: { ...b.general, [k]: v } }))
+  const agente = (clave, k, v) => setBorrador(b => ({ ...b, equipo: { ...b.equipo, [clave]: { ...b.equipo[clave], [k]: v } } }))
+  const encendidos = AGENTES.filter(a => borrador.equipo[a.clave]?.activo).length
+  const todos = encendidos === AGENTES.length
+  const alternarTodos = () => setBorrador(b => ({
+    ...b, equipo: Object.fromEntries(Object.entries(b.equipo).map(([k, v]) => [k, { ...v, activo: !todos }])),
+  }))
+
+  return (
+    <div className="space-y-5 pb-20">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">El equipo</h2>
+          <p className="mt-1 max-w-xl text-[13px] text-gray-600">
+            Seis agentes, cada uno con una sola tarea. Enciende los que quieras usar, ajusta su criterio y déjales instrucciones con tus palabras.
+          </p>
+        </div>
+        <button type="button" onClick={alternarTodos}
+          className="min-h-10 cursor-pointer rounded-lg border border-[#C0D0F0] bg-white px-3.5 text-[12.5px] font-bold text-[#0B1D4F] hover:bg-[#EEF3FF]">
+          {todos ? 'Apagar todos' : 'Encender todos'} · {encendidos}/{AGENTES.length}
+        </button>
+      </div>
+
+      <section className="studio-card grid divide-y divide-gray-100 md:grid-cols-2 md:divide-x md:divide-y-0">
+        <Regla icono={ShieldCheck} color="#059669" titulo="Aprobación humana"
+          texto="Cada pieza espera a que alguien la revise antes de pasar a imprenta. Recomendado mientras estemos probando."
+          activo={borrador.general.aprobacion_humana} onChange={v => general('aprobacion_humana', v)} />
+        <Regla icono={Rocket} color="#7C4DDB" titulo="Piloto automático"
+          texto="Empezar a diseñar apenas la familia termine de subir sus fotos, sin que nadie lo pida."
+          activo={borrador.general.autopiloto} onChange={v => general('autopiloto', v)} />
+      </section>
+
+      <motion.div variants={staggerContainer} initial="initial" animate="animate" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {AGENTES.map((a, i) => {
+          const v = borrador.equipo[a.clave]
+          return (
+            <motion.article key={a.clave} variants={cardVariants} transition={CARD_TRANSITION}
+              className="studio-card relative overflow-hidden p-5">
+              <span aria-hidden className="absolute inset-x-0 top-0 h-1" style={{ background: v.activo ? a.color : '#E2E8F0', transition: 'background .25s ease' }} />
+              <header className="flex items-start gap-3">
+                <AvatarAgente agente={a} activo={v.activo} size={48} />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-gray-400">Paso {i + 1}</div>
+                  <h3 className="truncate text-[15px] font-bold leading-tight text-[#0B1D4F]">{a.nombre}</h3>
+                  <div className="text-[12px] font-semibold" style={{ color: a.color }}>{a.rol}</div>
+                </div>
+                <Interruptor activo={v.activo} onChange={x => agente(a.clave, 'activo', x)} etiqueta={`Encender ${a.nombre}`} color={a.color} />
+              </header>
+
+              <p className="mt-3 min-h-[54px] text-[12.5px] leading-relaxed text-gray-600">{a.descripcion}</p>
+
+              <div className="mt-3 rounded-2xl bg-[#F8FAFF] px-4 py-4">
+                {a.dial ? (
+                  <Dial valor={v.dial} onChange={x => agente(a.clave, 'dial', x)} color={a.color}
+                    etiqueta={a.dial.etiqueta} bajo={a.dial.bajo} alto={a.dial.alto} />
+                ) : (
+                  <p className="grid min-h-[168px] place-items-center px-2 text-center text-[12px] leading-relaxed text-gray-500">
+                    No tiene criterio propio: usa el sangrado, los márgenes y la resolución que definas en Diseños.
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-4">
+                <div className="mb-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-gray-500">Capacidad</div>
+                <div className="toggle-tabs" role="radiogroup" aria-label={`Capacidad de ${a.nombre}`}>
+                  {NIVELES.map(nv => (
+                    <button type="button" key={nv.clave} role="radio" aria-checked={v.nivel === nv.clave} title={nv.nota}
+                      onClick={() => agente(a.clave, 'nivel', nv.clave)}
+                      className={`toggle-tab ${v.nivel === nv.clave ? 'active' : ''}`}>{nv.nombre}</button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="mt-4 block">
+                <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-gray-500">Instrucciones tuyas</span>
+                <textarea rows={3} value={v.instrucciones} maxLength={1200}
+                  onChange={e => agente(a.clave, 'instrucciones', e.target.value)}
+                  placeholder={EJEMPLOS[a.clave]}
+                  className="w-full resize-y rounded-xl border border-gray-200 bg-white px-3 py-2 text-[12.5px] leading-relaxed text-gray-800 placeholder:text-gray-400 focus:border-[#1A5CD8] focus:outline-none focus:ring-2 focus:ring-[#1A5CD8]/15" />
+              </label>
+            </motion.article>
+          )
+        })}
+      </motion.div>
+
+      <BarraGuardar sucio={sucio} onDescartar={() => setBorrador(valor)} onGuardar={() => onGuardar(borrador)} />
+    </div>
+  )
+}

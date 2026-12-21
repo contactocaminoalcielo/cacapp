@@ -24,6 +24,9 @@ const ACCESO_TOTAL = {
     '/cedulas',
     // Enciende y apaga los envíos automáticos: ADMIN/COORDINADOR y nadie más.
     '/automatizaciones',
+    // Orbit Studio: agentes que diseñan los recordatorios con foto. Configurar
+    // agentes y diseños es de coordinación; producción sigue en /produccion.
+    '/studio',
     // CRM comercial de veterinarias (migr. 180). Se abre como sistema aparte.
     '/crm',
   ]),

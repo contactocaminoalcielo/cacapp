@@ -59,6 +59,7 @@ const CostosIA           = lazy(() => import('@/pages/CostosIA'))
 const Automatizaciones   = lazy(() => import('@/pages/Automatizaciones'))
 const PlantillasWhatsapp = lazy(() => import('@/pages/PlantillasWhatsapp'))
 const CrmApp             = lazy(() => import('@/pages/crm/CrmApp'))
+const Studio             = lazy(() => import('@/pages/Studio'))
 
 function FullScreenLoader() {
   return (
@@ -105,6 +106,8 @@ function AppRoutes({ rol }) {
             {routes.has('/tenjo')        && <Route path="/tenjo"        element={<Tenjo />} />}
             {routes.has('/produccion')   && <Route path="/produccion"   element={<Produccion />} />}
             {routes.has('/imagenes')     && <Route path="/imagenes"     element={<SeguimientoImagenes />} />}
+            {/* Orbit Studio: diseño automático de recordatorios con agentes de IA. */}
+            {routes.has('/studio')       && <Route path="/studio"       element={<Studio />} />}
             {routes.has('/gestion')      && <Route path="/gestion"      element={<Gestion />} />}
             {routes.has('/nps')          && <Route path="/nps"          element={<Nps />} />}
             {routes.has('/condolencias') && <Route path="/condolencias" element={<Condolencias />} />}

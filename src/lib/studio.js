@@ -1,0 +1,282 @@
+// Orbit Studio — el taller donde los agentes de IA diseñan los recordatorios
+// con foto para que producción solo imprima y arme.
+//
+// Aquí vive lo que NO es pantalla: quiénes son los agentes, qué se puede
+// ajustar de cada diseño, y de dónde se lee/guarda. Las vistas están en
+// src/pages/studio/.
+//
+// ⚠️ Todavía no hay motor de generación. Lo que se configura se guarda de
+// verdad (tabla `studio_config`, migr. 256) y es lo que leerá el motor cuando
+// exista; ninguna vista debe insinuar que un agente ya está trabajando.
+import {
+  Images, Palette, LayoutTemplate, Feather, ShieldCheck, Printer,
+} from 'lucide-react'
+import { db } from '@/lib/supabase'
+import { FECHA_CORTE } from '@/lib/constants'
+
+// ─── El equipo ───────────────────────────────────────────────────────────────
+// El orden ES la línea de producción: cada agente recibe lo que dejó el anterior.
+// `dial` es el único ajuste "fino" de cada uno; se nombra distinto por agente
+// porque "creatividad" no significa nada para quien revisa sangrados.
+export const AGENTES = [
+  {
+    clave: 'curador', nombre: 'Curador', rol: 'Elige las fotos', icono: Images,
+    color: '#0EA5E9', suave: '#E0F2FE',
+    descripcion: 'Mira todas las fotos que subió la familia, descarta las borrosas o repetidas y arma el orden de la historia.',
+    dial: { etiqueta: 'Exigencia', bajo: 'Usa casi todas', alto: 'Solo las mejores', inicial: 60 },
+  },
+  {
+    clave: 'director', nombre: 'Director de arte', rol: 'Define el estilo', icono: Palette,
+    color: '#8B5CF6', suave: '#EDE9FE',
+    descripcion: 'Decide cómo se va a ver cada pieza: colores, ambiente y ritmo, según la mascota y sus fotos.',
+    dial: { etiqueta: 'Libertad creativa', bajo: 'Fiel a la plantilla', alto: 'Propone variantes', inicial: 40 },
+  },
+  {
+    clave: 'maquetador', nombre: 'Maquetador', rol: 'Arma las páginas', icono: LayoutTemplate,
+    color: '#1A5CD8', suave: '#DBEAFE',
+    descripcion: 'Ubica cada foto en su página y la encuadra sin cortar caritas, orejas ni colas.',
+    dial: { etiqueta: 'Variedad', bajo: 'Páginas parejas', alto: 'Cada página distinta', inicial: 50 },
+  },
+  {
+    clave: 'redactor', nombre: 'Redactor', rol: 'Escribe los textos', icono: Feather,
+    color: '#D97706', suave: '#FEF3C7',
+    descripcion: 'Pone títulos y dedicatorias con las palabras de la familia, y cuida la ortografía del nombre.',
+    dial: { etiqueta: 'Extensión', bajo: 'Pocas palabras', alto: 'Textos largos', inicial: 30 },
+  },
+  {
+    clave: 'revisor', nombre: 'Control de calidad', rol: 'Revisa todo', icono: ShieldCheck,
+    color: '#059669', suave: '#D1FAE5',
+    descripcion: 'Antes de que lo veas, verifica nitidez, márgenes, nombres bien escritos y que no falte ninguna foto.',
+    dial: { etiqueta: 'Rigor', bajo: 'Deja pasar detalles', alto: 'Devuelve todo', inicial: 70 },
+  },
+  {
+    clave: 'preprensa', nombre: 'Preprensa', rol: 'Deja el archivo listo', icono: Printer,
+    color: '#475569', suave: '#E2E8F0',
+    descripcion: 'Exporta el PDF de imprenta con sangrado, marcas de corte y la resolución correcta.',
+    dial: null,
+  },
+]
+
+export const NIVELES = [
+  { clave: 'rapido',      nombre: 'Rápido',      nota: 'Menor costo' },
+  { clave: 'equilibrado', nombre: 'Equilibrado', nota: 'Recomendado' },
+  { clave: 'maximo',      nombre: 'Máximo',      nota: 'Mejor criterio' },
+]
+
+// ─── Las piezas ──────────────────────────────────────────────────────────────
+// Se cruzan con el catálogo real (`recordatorios`) por nombre: de ahí salen
+// cuántas fotos pide cada una y cuántas hay por hacer. `patron` cubre el nombre
+// interno Y el que ve la familia (migr. 212: Portarretrato → «Cristal con…»).
+export const PIEZAS = [
+  { clave: 'photobook',     nombre: 'Photobook',     lema: 'Mi foto aventura',           patron: /photo\s*book|fotolibro|foto aventura|álbum|album/i, etapa: 'construccion' },
+  { clave: 'altar',         nombre: 'Altar',         lema: 'Su rincón en casa',          patron: /altar/i,                 etapa: 'proxima' },
+  { clave: 'postales',      nombre: 'Postales',      lema: 'Para regalar y guardar',     patron: /postal/i,                etapa: 'proxima' },
+  { clave: 'portarretrato', nombre: 'Portarretrato', lema: 'Su mejor foto, con dedicatoria', patron: /portarretrato|cristal/i, etapa: 'proxima' },
+]
+
+// Lo digital (memorial, video, short) ya tiene su casa en Digitales: aquí no.
+const ES_DIGITAL = /memorial|short|video|youtube/i
+
+// ─── Diseño del photobook ────────────────────────────────────────────────────
+// 🟡 Medidas y páginas son un punto de partida: hay que confirmarlas contra el
+// photobook que hoy se imprime antes de generar el primero.
+export const FORMATOS = [
+  { clave: 'cuadrado_20',   nombre: 'Cuadrado 20 × 20',   ancho: 200, alto: 200 },
+  { clave: 'cuadrado_15',   nombre: 'Cuadrado 15 × 15',   ancho: 150, alto: 150 },
+  { clave: 'horizontal_a4', nombre: 'Horizontal 29,7 × 21', ancho: 297, alto: 210 },
+  { clave: 'vertical_a5',   nombre: 'Vertical 14,8 × 21', ancho: 148, alto: 210 },
+]
+
+export const ESTILOS = [
+  { clave: 'aventura', nombre: 'Aventura', nota: 'Fotos sueltas, cintas y movimiento' },
+  { clave: 'sereno',   nombre: 'Sereno',   nota: 'Limpio, mucho aire, fotos grandes' },
+  { clave: 'album',    nombre: 'Álbum',    nota: 'Clásico, con esquineros y marcos' },
+  { clave: 'jardin',   nombre: 'Jardín',   nota: 'Arcos y hojas, tonos naturales' },
+]
+
+export const PALETAS = [
+  { clave: 'cielo',     nombre: 'Cielo',     papel: '#F6F9FF', tinta: '#0B1D4F', acento: '#1A5CD8', detalle: '#F5C842', foto: ['#BFD4F7', '#7FA6EA'] },
+  { clave: 'atardecer', nombre: 'Atardecer', papel: '#FFF7F0', tinta: '#5B2A1A', acento: '#E2703A', detalle: '#F2B872', foto: ['#F9D2B8', '#EE9F78'] },
+  { clave: 'bosque',    nombre: 'Bosque',    papel: '#F5F8F1', tinta: '#22371F', acento: '#4C7A46', detalle: '#C9A76B', foto: ['#CFE0C4', '#8DB383'] },
+  { clave: 'lavanda',   nombre: 'Lavanda',   papel: '#F8F5FF', tinta: '#35215F', acento: '#7C4DDB', detalle: '#F0A6CA', foto: ['#DACDF8', '#AB8EEB'] },
+  { clave: 'arena',     nombre: 'Arena',     papel: '#FBF8F2', tinta: '#3A322A', acento: '#9A7B56', detalle: '#D9C3A0', foto: ['#E8DCC8', '#C9B595'] },
+]
+
+export const TIPOGRAFIAS = [
+  { clave: 'clasica',   nombre: 'Clásica',   titulo: "'Playfair Display', serif", cursiva: false, peso: 600, muestra: 'Aa' },
+  { clave: 'editorial', nombre: 'Editorial', titulo: "'Playfair Display', serif", cursiva: true,  peso: 400, muestra: 'Aa' },
+  { clave: 'moderna',   nombre: 'Moderna',   titulo: "'Nunito', sans-serif",       cursiva: false, peso: 800, muestra: 'Aa' },
+]
+
+export const DISENO_INICIAL = {
+  photobook: {
+    formato: 'cuadrado_20',
+    paginas: 24,
+    estilo: 'aventura',
+    paleta: 'cielo',
+    tipografia: 'clasica',
+    subtitulo: 'Mi foto aventura',
+    con_fechas: true,
+    con_dedicatoria: true,
+    con_huellas: true,
+    sangrado_mm: 3,
+    margen_mm: 10,
+    dpi: 300,
+  },
+}
+
+export const GENERAL_INICIAL = {
+  // Mientras esto esté en prueba, nada se imprime sin que alguien lo apruebe.
+  aprobacion_humana: true,
+  // Empezar a diseñar apenas la familia termina de subir las fotos.
+  autopiloto: false,
+}
+
+export function agentesIniciales() {
+  return Object.fromEntries(AGENTES.map(a => [a.clave, {
+    activo: false,
+    nivel: 'equilibrado',
+    dial: a.dial?.inicial ?? null,
+    instrucciones: '',
+  }]))
+}
+
+export function configInicial() {
+  return {
+    agentes: { general: { ...GENERAL_INICIAL }, equipo: agentesIniciales() },
+    disenos: structuredClone(DISENO_INICIAL),
+  }
+}
+
+// Lo guardado manda, pero lo que no exista todavía (un agente o un ajuste que
+// se agregó después) entra con su valor por defecto: así un campo nuevo no
+// necesita migración ni deja la pantalla con `undefined`.
+function fusionar(base, guardado) {
+  const inicial = configInicial()
+  const g = guardado || {}
+  const equipo = { ...inicial.agentes.equipo }
+  for (const k of Object.keys(equipo)) equipo[k] = { ...equipo[k], ...(g.agentes?.equipo?.[k] || {}) }
+  return {
+    agentes: {
+      general: { ...inicial.agentes.general, ...(g.agentes?.general || {}) },
+      equipo,
+    },
+    disenos: {
+      ...base.disenos,
+      photobook: { ...inicial.disenos.photobook, ...(g.disenos?.photobook || {}) },
+    },
+  }
+}
+
+// ─── Leer y guardar ──────────────────────────────────────────────────────────
+const LOCAL = 'orbit-studio:'
+const CLAVES = ['agentes', 'disenos']
+
+// PGRST205 = PostgREST no conoce la tabla; 42P01 = Postgres tampoco. Es el
+// único caso en que se cae al navegador: la migr. 256 aún no se ha aplicado.
+const faltaTabla = e => e?.code === 'PGRST205' || e?.code === '42P01' || /studio_config/.test(e?.message || '') && /find|exist/i.test(e?.message || '')
+
+function leerLocal() {
+  const out = {}
+  for (const k of CLAVES) {
+    try { const v = JSON.parse(localStorage.getItem(LOCAL + k) || 'null'); if (v) out[k] = v } catch { /* borrador dañado: se ignora */ }
+  }
+  return out
+}
+
+/**
+ * @returns {{config, origen: 'servidor'|'equipo', actualizado: string|null}}
+ *   `origen: 'equipo'` = se está guardando en este navegador porque la tabla
+ *   no existe todavía. La pantalla lo avisa: no es lo mismo que guardado.
+ */
+export async function leerConfig() {
+  const { data, error } = await db.from('studio_config').select('clave, valor, updated_at')
+  if (error) {
+    if (!faltaTabla(error)) throw error
+    return { config: fusionar(configInicial(), leerLocal()), origen: 'equipo', actualizado: null }
+  }
+  const guardado = Object.fromEntries((data || []).map(f => [f.clave, f.valor]))
+  const actualizado = (data || []).map(f => f.updated_at).sort().pop() || null
+  return { config: fusionar(configInicial(), guardado), origen: 'servidor', actualizado }
+}
+
+export async function guardarConfig(clave, valor, personalId = null) {
+  if (!CLAVES.includes(clave)) throw new Error('Clave de configuración desconocida')
+  const { error } = await db.from('studio_config').upsert(
+    { clave, valor, updated_at: new Date().toISOString(), updated_by: personalId },
+    { onConflict: 'clave' },
+  )
+  if (!error) return { origen: 'servidor' }
+  if (!faltaTabla(error)) throw error
+  localStorage.setItem(LOCAL + clave, JSON.stringify(valor))
+  return { origen: 'equipo' }
+}
+
+// ─── Catálogo y cola (datos reales, solo lectura) ────────────────────────────
+export async function cargarCatalogo() {
+  const { data, error } = await db.from('recordatorios').select('*').eq('activo', true).order('nombre')
+  if (error) throw error
+  return data || []
+}
+
+/** Lo que está por diseñar: recordatorios con foto, pendientes o en proceso. */
+export async function cargarCola() {
+  const { data, error } = await db
+    .from('servicio_recordatorios')
+    .select(`
+      id, estado, created_at,
+      recordatorios!inner ( id, nombre, categoria, requiere_imagen, solo_nombre, max_fotos ),
+      servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, estado,
+                        mascotas ( nombre, especies ( nombre ) ) )
+    `)
+    .neq('origen', 'REMOVIDO')
+    .in('estado', ['PENDIENTE', 'EN_PROCESO'])
+    .eq('recordatorios.requiere_imagen', true)
+    .gte('servicios.fecha_ingreso', FECHA_CORTE)
+    .order('created_at', { ascending: false })
+  if (error) throw error
+  return (data || []).filter(f =>
+    !['CANCELADO', 'ENTREGADO'].includes(f.servicios?.estado) &&
+    f.recordatorios?.solo_nombre !== true &&
+    !ES_DIGITAL.test(f.recordatorios?.nombre || ''))
+}
+
+const esDeEstudio = r =>
+  r.requiere_imagen === true && r.solo_nombre !== true && (r.max_fotos || 0) > 0 && !ES_DIGITAL.test(r.nombre || '')
+
+/**
+ * Las piezas del estudio con sus números reales.
+ * Las cuatro base siempre salen (aunque el catálogo no cargue); cualquier otro
+ * recordatorio con foto del catálogo se suma al final como pieza futura.
+ */
+export function armarPiezas(catalogo = [], cola = []) {
+  const usados = new Set()
+  const enCola = recs => {
+    const ids = new Set(recs.map(r => r.id))
+    const filas = cola.filter(f => ids.has(f.recordatorios?.id))
+    return {
+      pendientes: filas.length,
+      conFotos: filas.filter(f => f.servicios?.fecha_imagenes_recibidas).length,
+    }
+  }
+  const base = PIEZAS.map(p => {
+    const recs = catalogo.filter(r => esDeEstudio(r) && (p.patron.test(r.nombre || '') || p.patron.test(r.nombre_cliente || '')))
+    recs.forEach(r => usados.add(r.id))
+    return {
+      ...p,
+      enCatalogo: recs.length > 0,
+      fotos: recs.length ? Math.max(...recs.map(r => r.max_fotos || 0)) : null,
+      ...enCola(recs),
+    }
+  })
+  const otras = catalogo.filter(r => esDeEstudio(r) && !usados.has(r.id)).map(r => ({
+    clave: 'rec-' + r.id, nombre: r.nombre, lema: r.nombre_cliente || '', etapa: 'proxima',
+    enCatalogo: true, fotos: r.max_fotos || null, ...enCola([r]),
+  }))
+  return [...base, ...otras]
+}
+
+export const piezaDeFila = fila => {
+  const n = fila.recordatorios?.nombre || ''
+  return PIEZAS.find(p => p.patron.test(n))?.clave || 'otra'
+}

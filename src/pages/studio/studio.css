@@ -1,0 +1,57 @@
+/* Orbit Studio — lo único que no cabe en clases de Tailwind: el fondo del
+   encabezado y las animaciones de las ilustraciones. La regla global de
+   "reducir movimiento" (index.css) ya las atenúa; aquí no se repite. */
+
+.studio-hero {
+  background:
+    radial-gradient(90% 120% at 100% 0%,  rgba(245, 200, 66, .20) 0%, transparent 55%),
+    radial-gradient(80% 110% at 0% 100%,  rgba(124, 77, 219, .38) 0%, transparent 60%),
+    linear-gradient(120deg, #0B1D4F 0%, #173C9C 58%, #1A5CD8 100%);
+}
+/* Trama de puntos muy tenue: da textura de "mesa de trabajo" sin competir. */
+.studio-hero::before {
+  content: '';
+  position: absolute; inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, .10) 1px, transparent 1px);
+  background-size: 18px 18px;
+  mask-image: linear-gradient(90deg, transparent 0%, #000 40%, #000 100%);
+  pointer-events: none;
+}
+
+@keyframes studio-gira   { to { transform: rotate(360deg); } }
+@keyframes studio-flota  { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes studio-chispa { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
+@keyframes studio-llama  { 0%, 100% { transform: scaleY(1) skewX(0); } 50% { transform: scaleY(1.12) skewX(-4deg); } }
+@keyframes studio-avanza { to { background-position-x: 9px; } }
+
+.studio-orbita          { animation: studio-gira 26s linear infinite; }
+.studio-orbita--lenta   { animation-duration: 44s; animation-direction: reverse; }
+.studio-flota           { animation: studio-flota 6s ease-in-out infinite; }
+.studio-chispa          { animation: studio-chispa 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.studio-chispa--b       { animation-delay: 1.4s; }
+.studio-llama           { animation: studio-llama 1.8s ease-in-out infinite; }
+/* Línea de producción: solo se mueve el tramo entre dos agentes encendidos. */
+.studio-tramo {
+  flex: 1 1 14px; min-width: 14px; height: 4px; margin-inline: 2px;
+  background: radial-gradient(circle, #CBD5E1 1.5px, transparent 1.9px) 0 50% / 9px 4px repeat-x;
+}
+.studio-tramo--vivo {
+  background-image: radial-gradient(circle, #1A5CD8 1.5px, transparent 1.9px);
+  animation: studio-avanza .7s linear infinite;
+}
+
+/* Tarjeta base del Studio: un poco más redonda y suave que la de Orbit, para
+   que el módulo se sienta taller y no tabla. */
+.studio-card {
+  background: #fff;
+  border: 1px solid rgba(11, 29, 79, .07);
+  border-radius: 20px;
+  box-shadow: 0 1px 2px rgba(11, 29, 79, .04), 0 8px 24px rgba(11, 29, 79, .05);
+}
+
+/* Papel del libro en la vista previa */
+.studio-pagina { box-shadow: inset 0 0 0 1px rgba(11, 29, 79, .06); }
+.studio-lomo-izq { box-shadow: inset -18px 0 22px -18px rgba(11, 29, 79, .28); }
+.studio-lomo-der { box-shadow: inset 18px 0 22px -18px rgba(11, 29, 79, .28); }
+
+.studio-rango { accent-color: #1A5CD8; width: 100%; height: 28px; cursor: pointer; }

@@ -1,0 +1,129 @@
+// Orbit Studio — el taller de diseño automático de recordatorios.
+//
+// 🩸 POR QUÉ EXISTE: hoy cada photobook, altar, postal y portarretrato se
+// diseña a mano. La meta es que los agentes de IA los diseñen a partir de las
+// fotos que sube la familia y que el equipo solo imprima, arme y entregue.
+//
+// Esta pantalla es el armazón: el control del equipo de agentes y la
+// configuración de cada diseño. El motor que genera las piezas viene después;
+// hasta entonces NADA aquí debe dar a entender que un agente está trabajando.
+//
+//   Inicio   → portada, línea de producción y piezas
+//   Agentes  → encender, ajustar e instruir a cada agente
+//   Diseños  → cómo es cada pieza, con vista previa (hoy: photobook)
+//   Cola     → lo que hay por diseñar, leído de producción (solo lectura)
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { motion } from 'framer-motion'
+import { AlertTriangle, Bot, HardDrive, ListChecks, Palette, Sparkles } from 'lucide-react'
+import Topbar from '@/components/layout/Topbar'
+import { useAuth } from '@/contexts/AuthContext'
+import { armarPiezas, cargarCatalogo, cargarCola, configInicial, guardarConfig, leerConfig } from '@/lib/studio'
+import Inicio from './studio/Inicio'
+import Agentes from './studio/Agentes'
+import Disenos from './studio/Disenos'
+import Cola from './studio/Cola'
+import './studio/studio.css'
+
+const VISTAS = [
+  ['inicio',  'Inicio',  Sparkles],
+  ['agentes', 'Agentes', Bot],
+  ['disenos', 'Diseños', Palette],
+  ['cola',    'Cola',    ListChecks],
+]
+
+export default function Studio() {
+  const { personalData } = useAuth()
+  const [params, setParams] = useSearchParams()
+  const vista = VISTAS.some(([k]) => k === params.get('v')) ? params.get('v') : 'inicio'
+  const irA = useCallback(v => {
+    setParams(v === 'inicio' ? {} : { v })
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [setParams])
+
+  const [config, setConfig]   = useState(configInicial)
+  const [origen, setOrigen]   = useState('servidor')
+  const [errorConfig, setErrorConfig] = useState('')
+  const [catalogo, setCatalogo] = useState([])
+  const [cola, setCola]       = useState([])
+  const [cargando, setCargando] = useState(true)
+  const [errorCola, setErrorCola] = useState('')
+
+  const cargarDatos = useCallback(async () => {
+    setCargando(true); setErrorCola('')
+    // El catálogo y la cola son independientes: si uno falla, el otro se muestra.
+    const [cat, col] = await Promise.allSettled([cargarCatalogo(), cargarCola()])
+    if (cat.status === 'fulfilled') setCatalogo(cat.value)
+    if (col.status === 'fulfilled') setCola(col.value)
+    else setErrorCola(col.reason?.message || 'Error de conexión')
+    setCargando(false)
+  }, [])
+
+  useEffect(() => {
+    leerConfig()
+      .then(r => { setConfig(r.config); setOrigen(r.origen) })
+      .catch(e => setErrorConfig(e.message || 'No se pudo leer la configuración'))
+    cargarDatos()
+  }, [cargarDatos])
+
+  const piezas = useMemo(() => armarPiezas(catalogo, cola), [catalogo, cola])
+
+  async function guardar(clave, valor) {
+    const r = await guardarConfig(clave, valor, personalData?.id ?? null)
+    setConfig(c => ({ ...c, [clave]: valor }))
+    setOrigen(r.origen)
+    return r
+  }
+
+  return (
+    <>
+      <Topbar />
+      <div className="mx-auto w-full max-w-[1320px] space-y-5 p-4 md:p-6">
+
+        <nav aria-label="Secciones del Studio" className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-white p-1 shadow-sm" style={{ border: '1px solid rgba(11,29,79,.07)' }}>
+            {VISTAS.map(([k, titulo, Icono]) => {
+              const activa = vista === k
+              return (
+                <button type="button" key={k} onClick={() => irA(k)} aria-current={activa ? 'page' : undefined}
+                  className={`relative inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl px-3.5 text-[13px] font-bold ${activa ? 'text-white' : 'text-gray-500 hover:text-[#0B1D4F]'}`}>
+                  {activa && (
+                    <motion.span layoutId="studio-seccion" aria-hidden className="absolute inset-0 rounded-xl"
+                      style={{ background: 'linear-gradient(120deg, #0B1D4F, #1A5CD8)' }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }} />
+                  )}
+                  <Icono size={15} className="relative" />
+                  <span className="relative">{titulo}</span>
+                  {k === 'cola' && cola.length > 0 && (
+                    <span className="relative rounded-full px-1.5 text-[10.5px] font-extrabold tabular"
+                      style={{ background: activa ? '#F5C842' : '#EEF3FF', color: activa ? '#0B1D4F' : '#1A5CD8' }}>{cola.length}</span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+          {origen === 'equipo' && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1.5 text-[11.5px] font-bold text-amber-800"
+              title="Falta aplicar la migración 256 en la base de datos. Mientras tanto, lo que guardes queda solo en este navegador.">
+              <HardDrive size={13} /> Guardando solo en este equipo
+            </span>
+          )}
+        </nav>
+
+        {errorConfig && (
+          <div role="alert" className="flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+            <span>No se pudo leer lo guardado del Studio ({errorConfig}). Estás viendo los valores de fábrica.</span>
+          </div>
+        )}
+
+        {vista === 'inicio' && (
+          <Inicio nombre={personalData?.nombre || ''} config={config} piezas={piezas} cola={cola} cargando={cargando} irA={irA} />
+        )}
+        {vista === 'agentes' && <Agentes valor={config.agentes} onGuardar={v => guardar('agentes', v)} />}
+        {vista === 'disenos' && <Disenos valor={config.disenos} piezas={piezas} onGuardar={v => guardar('disenos', v)} />}
+        {vista === 'cola' && <Cola cola={cola} cargando={cargando} error={errorCola} recargar={cargarDatos} />}
+      </div>
+    </>
+  )
+}
