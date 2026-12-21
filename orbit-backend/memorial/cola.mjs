@@ -1,7 +1,7 @@
 // Solo pedidos nuevos. El corte de activación se persiste en config_operativa y
 // nunca se calcula en cada reinicio. El servicio se vuelve a leer bajo bloqueo.
 export const candidatosSQL=`
- SELECT s.id
+ SELECT s.id,s.fecha_imagenes_recibidas AS received
  FROM public.servicios s
  JOIN public.mascotas m ON m.id_mascota=s.mascota_id
  LEFT JOIN public.planes p ON p.id=s.plan_id
@@ -15,7 +15,7 @@ export const candidatosSQL=`
    AND (nullif(r.imagen_cliente_url,'') IS NOT NULL OR r.imagenes_cliente_urls[1] IS NOT NULL)
    AND NOT EXISTS (SELECT 1 FROM public.piezas_digitales d WHERE d.servicio_id=s.id AND d.tipo='MEMORIAL')
    AND NOT EXISTS (SELECT 1 FROM public.digitales_envios e WHERE e.servicio_id=s.id AND coalesce(e.estado,'ENVIADO')='ENVIADO')
- ORDER BY s.created_at,s.id LIMIT 50`
+ ORDER BY s.fecha_imagenes_recibidas,s.id`
 
 export function corte(cfg){
   const iso=cfg.herbario_desde
@@ -31,7 +31,7 @@ export function iniciarCola({siguiente,log}){
     try{await siguiente()}catch(err){log('[herbario] fallo de cola',err.code||err.name)}
     finally{corriendo=false}
   }
-  const timer=setInterval(turno,60000)
+  const timer=setInterval(turno,15000)
   timer.unref()
   void turno()
   return timer

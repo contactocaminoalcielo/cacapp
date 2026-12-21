@@ -1,6 +1,7 @@
 """Cola de Shorts. Sólo procesa directorios validados, un corte a la vez y sin red."""
 import hashlib, json, os, re, time, subprocess, shutil, signal
 from pathlib import Path
+from turnos import atender
 from datetime import datetime,timezone
 
 ROOT=Path('/cola')
@@ -32,7 +33,15 @@ def render(d):
     f.replace(d/'video.mp4')
     hashes=json.loads((d/'entrada.json').read_text())['hashes']
     write(d,'revisar',digest=digest,seconds=24,renderSeconds=round(time.monotonic()-started),copy=lines,hashes=hashes)
+def montar(d):
+    try:render(d)
+    except Exception as e:
+        print('Fallo de montaje',type(e).__name__,flush=True)
+        write(d,'error')
+    finally:clean(d)
+
 def tick():
+    pendientes=[]
     (ROOT/'activo').touch()
     for d in sorted((p for p in ROOT.iterdir() if re.fullmatch('[a-f0-9]{64}',p.name) and p.is_dir()),key=lambda p:p.stat().st_mtime):
         r=d/'resultado.json'
@@ -46,13 +55,8 @@ def tick():
             if (d/'entrada.json').exists():clean(d)
             continue
         if not (d/'entrada.json').exists():continue
-        try:render(d)
-        except Exception as e:
-            print('Fallo de montaje',type(e).__name__,flush=True)
-            write(d,'error')
-        finally:clean(d)
-        return
-    time.sleep(5)
+        pendientes.append(d)
+    if not atender(ROOT,'SHORT',pendientes,montar):time.sleep(5)
 if __name__=='__main__':
     os.umask(0o077)
     while True:tick()

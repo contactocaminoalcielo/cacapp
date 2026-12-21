@@ -6,6 +6,7 @@ from direccion import prepare,render
 from vision_local import detector
 from geometria import geometry
 import tempfile
+from turnos import atender
 
 ROOT=Path('/cola')
 os.environ.setdefault('CAMINO_MODELOS',str(ROOT/'modelos'))
@@ -62,6 +63,16 @@ def check():
                     print('Prueba correcta',p['qualityReport'],round(time.monotonic()-start,1))
             finally:film.camera.ctx.release()
 
+def montar(folder):
+    result=folder/'resultado.json'
+    try:
+        if shutil.disk_usage(ROOT).free<10*1024**3:raise ValueError('Espacio insuficiente.')
+        process(folder)
+    except Exception as exc:
+        print('Fallo de montaje',type(exc).__name__)
+        write(folder,dict(state='error',team=json.loads(result.read_text()).get('team',[]) if result.exists() else [],error=str(exc)[:160] if isinstance(exc,ValueError)
+              else 'Error técnico de render. Revisa los originales y el motor.'))
+
 def main():
     with (ROOT/'motor.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -71,20 +82,14 @@ def main():
         detector()
         while True:
             (ROOT/'activo').touch()
+            pendientes=[]
             for src in sorted(ROOT.glob('*/entrada.json'),key=lambda f:f.stat().st_mtime):
                 folder=src.parent
                 result=folder/'resultado.json'
                 if (folder/'retirado').exists():continue
                 if result.exists() and json.loads(result.read_text())['state']!='generando':continue
-                try:
-                    if shutil.disk_usage(ROOT).free<10*1024**3:raise ValueError('Espacio insuficiente.')
-                    process(folder)
-                except Exception as exc:
-                    print('Fallo de montaje',type(exc).__name__)
-                    write(folder,dict(state='error',team=json.loads(result.read_text()).get('team',[]) if result.exists() else [],error=str(exc)[:160] if isinstance(exc,ValueError)
-                          else 'Error técnico de render. Revisa los originales y el motor.'))
-                break
-            else:time.sleep(5)
+                pendientes.append(folder)
+            if not atender(ROOT,'VIDEO',pendientes,montar):time.sleep(5)
 
 if __name__=='__main__':
     os.umask(0o077)

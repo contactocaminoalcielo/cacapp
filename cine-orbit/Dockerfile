@@ -5,6 +5,6 @@ ENV CAMINO_RUNTIME=/model LP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREAD
 WORKDIR /app/estudio_video
 COPY orbit-backend/memorial/public/ /app/orbit-backend/memorial/public/
 COPY estudio_video/ ./
-COPY cine-orbit/render.py ./
+COPY cine-orbit/render.py cine-orbit/turnos.py ./
 USER 1000:1000
 CMD ["python","render.py"]

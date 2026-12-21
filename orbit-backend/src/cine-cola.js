@@ -185,7 +185,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
         }
         await active(id)
         const policy=await settings()
-        const input={policy:policy.values,policyVersion:policy.version,name:p.name,species:p.especie,breed:p.raza,choice,automatic:!actor,
+        const input={lote:hash(p.service),fecha:+new Date(p.received),policy:policy.values,policyVersion:policy.version,name:p.name,species:p.especie,breed:p.raza,choice,automatic:!actor,
           preference:actor?null:await preference(p.especie),qualities:p.words.Cualidad,texts:p.words['Frase o leyenda'],hashes,
           privateOnly:!!result?.privateOnly}
         const next={cut,hashes,temporary:true,service:p.service,breed:p.raza||null,species:p.especie,created:Date.now(),choice,actor,previous:job?.cut||null}

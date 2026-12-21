@@ -4,6 +4,7 @@
 // servicio_recordatorios digitales correspondientes.
 // Diseño: docs/Modulo_Digitales_Diseno.md · Migración: 035_digitales.sql
 import { fotoUnica, fechaLarga } from '../memorial/datos.mjs'
+import { coordinar, lote, restantes } from '../memorial/noche.mjs'
 import { candidatosSQL, corte, iniciarCola } from '../memorial/cola.mjs'
 import { spawn } from 'node:child_process'
 import os from 'node:os'
@@ -388,7 +389,15 @@ export async function listarServicios() {
 // ── Generar memorial (render async en segundo plano) ──
 const FORMATOS = ['1080x1350', '1080x1920']
 
-export async function generarMemorial({ servicioId, personalId, formato: formatoReq, ajuste, automatico = false }) {
+// Las solicitudes manuales persisten con el encuadre elegido. Solo el
+// coordinador puede pasar de PENDIENTE a GENERANDO con el turno adquirido.
+export async function generarMemorial({ servicioId, personalId, formato, ajuste }) {
+  return prepararMemorial({ servicioId, personalId, formato, ajuste })
+}
+
+async function prepararMemorial({ servicioId, personalId, formato: formatoReq, ajuste, automatico=false, reserva=null }) {
+  const ejecutar=automatico||!!reserva
+  const estado=ejecutar?'GENERANDO':'PENDIENTE'
   const actor = uuidOrNull(personalId)
   const ajusteNorm = normalizarAjuste(ajuste)   // null si no se envió → conserva el guardado
   const client = await pool.connect()
@@ -429,11 +438,12 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
       await client.query('ROLLBACK')
       return {status:422, body:{error}}
     }
+    if (ejecutar && restantes(Date.now())<13*60) return await rechazar('Fuera del turno nocturno.')
+    if (svc.estado==='ENTREGADO' || (await client.query(
+      "SELECT 1 FROM public.digitales_envios WHERE servicio_id=$1 AND COALESCE(estado,'ENVIADO')='ENVIADO' LIMIT 1",
+      [servicioId])).rowCount) return await rechazar('Servicio ya entregado.')
     const desde=corte(cfg)
-    if (automatico && (!desde || !svc.created_at || +new Date(svc.created_at)<Date.parse(desde) ||
-        svc.estado==='ENTREGADO' || (await client.query(
-        "SELECT 1 FROM public.digitales_envios WHERE servicio_id=$1 AND COALESCE(estado,'ENVIADO')='ENVIADO' LIMIT 1",
-        [servicioId])).rowCount)) return await rechazar('Fuera de la cola automática.')
+    if (automatico && (!desde || !svc.created_at || +new Date(svc.created_at)<Date.parse(desde))) return await rechazar('Fuera de la cola automática.')
     svc.fecha_texto=fechaLarga(svc.ingreso)
     if (!svc.mascota?.trim() || !svc.fecha_texto) return await rechazar('Revisar nombre y fecha de ingreso.')
     const foto = await fotoDelServicio(client, servicioId, recMemorial, automatico)
@@ -444,25 +454,34 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
       : (FORMATOS.includes(cfg.formato) ? cfg.formato : CONFIG_DEFAULTS.formato)
     const compositionId = formato === '1080x1920' ? 'MemorialVertical' : 'Memorial'
 
+    const fuente=lote(JSON.stringify([foto.itemId,foto.photo,svc.mascota,svc.ingreso]))
+    if(reserva){
+      if(reserva.fuente!==fuente)return await rechazar('Cambió la foto o el servicio. Revisa el encuadre antes de generar.')
+      const {rowCount}=await client.query(
+        "SELECT 1 FROM public.piezas_digitales WHERE servicio_id=$1 AND tipo='MEMORIAL' AND estado='PENDIENTE' AND control_auto=$2::jsonb FOR UPDATE",
+        [servicioId,reserva])
+      if(!rowCount)return await rechazar('El turno cambió o se retiró.')
+    }
+    const control=ejecutar?null:{colaNocturna:true,fuente,version:crypto.randomUUID()}
     const { rows: up } = await client.query(
       `INSERT INTO public.piezas_digitales
-         (servicio_id, tipo, plataforma, estado, mascota_nombre, fecha_texto, formato, ajuste_foto, intentos, generado_por, generado_en, error)
-       VALUES ($1, 'MEMORIAL', 'INSTAGRAM', 'GENERANDO', $2, $3, $4, $6::jsonb, 1, $5, NULL, NULL)
+         (servicio_id, tipo, plataforma, estado, mascota_nombre, fecha_texto, formato, ajuste_foto, intentos, generado_por, generado_en, error, control_auto)
+       VALUES ($1, 'MEMORIAL', 'INSTAGRAM', $8, $2, $3, $4, $6::jsonb, $10, $5, NULL, NULL, $9::jsonb)
        ON CONFLICT (servicio_id, tipo) DO UPDATE SET
-         estado = 'GENERANDO',
+         estado = EXCLUDED.estado,
          mascota_nombre = EXCLUDED.mascota_nombre,
          fecha_texto = EXCLUDED.fecha_texto,
          formato = EXCLUDED.formato,
          ajuste_foto = COALESCE($6::jsonb, public.piezas_digitales.ajuste_foto),
-         intentos = public.piezas_digitales.intentos + 1,
+         intentos = public.piezas_digitales.intentos + $10,
          generado_por = EXCLUDED.generado_por,
-         aprobado_por = NULL, aprobado_en = NULL, publicacion_media_id = NULL, control_auto=NULL,
+         aprobado_por = NULL, aprobado_en = NULL, publicacion_media_id = NULL, control_auto=EXCLUDED.control_auto,
          error = NULL,
          updated_at = now()
        WHERE NOT $7::boolean AND piezas_digitales.estado NOT IN ('GENERANDO','PUBLICANDO','PUBLICADO')
          AND NOT EXISTS (SELECT 1 FROM public.digitales_envios e WHERE e.servicio_id=$1 AND coalesce(e.estado,'ENVIADO')='ENVIADO')
        RETURNING id, ajuste_foto`,
-      [servicioId, svc.mascota, svc.fecha_texto, formato, actor, ajusteNorm ? JSON.stringify(ajusteNorm) : null, automatico]
+      [servicioId, svc.mascota, svc.fecha_texto, formato, actor, ajusteNorm ? JSON.stringify(ajusteNorm) : null, automatico, estado, control, ejecutar?1:0]
     )
     if(!up.length) return await rechazar('El memorial ya existe o está en proceso.')
     piezaId = up[0].id
@@ -475,28 +494,9 @@ export async function generarMemorial({ servicioId, personalId, formato: formato
     throw e
   } finally { client.release() }
 
-  // Render fuera de la transacción y sin bloquear la respuesta (en cola, de a uno).
-  encolarRender(piezaId, payload).catch(err => log('[digitales] runRender ERROR', err.message))
-  return { status: 200, body: { ok: true, id: piezaId, estado: 'GENERANDO' } }
-}
-
-// Cola de renders: uno a la vez.
-// Cada render abre su propio Chrome headless con 2 hilos, y el VPS tiene 6
-// núcleos compartidos con todo Supabase. Sin cola, varios "Generar" seguidos se
-// estrangulaban entre sí hasta pasarse del timeout del render. En fila tardan
-// más en arrancar, pero dejan de fallar por contención.
-let colaRender = Promise.resolve()
-// Cuántos hay esperando turno. La UI pinta el MISMO spinner para "renderizando"
-// y para "hace fila detrás de otros trece", así que catorce Generar seguidos se
-// ven exactamente igual que un memorial colgado. Al menos que el log lo diga.
-let enCola = 0
-function encolarRender(piezaId, payload) {
-  const puesto = ++enCola
-  if (puesto > 1) log(`[digitales] ${piezaId} en cola, puesto ${puesto}`)
-  const turno = colaRender.then(() => runRender(piezaId, payload)).finally(() => { enCola-- })
-  // La cola nunca se rompe: un render que falla no puede frenar a los siguientes.
-  colaRender = turno.catch(() => {})
-  return turno
+  // El turno se libera al cerrar el proceso, nunca al iniciar la promesa.
+  if(ejecutar)await runRender(piezaId,payload)
+  return {status:200,body:{ok:true,id:piezaId,estado}}
 }
 
 // Tope duro del proceso hijo. `render.mjs` aplica su propio timeout dos veces
@@ -653,19 +653,35 @@ async function runRender(piezaId, payload) {
 // a propósito: un render son ~157 s de CPU y, si lo que tumbó al backend fue el
 // propio render, el reintento automático deja el contenedor en bucle de caídas.
 let temporizadorHerbario
-export async function siguienteMemorial() {
-  if (enCola>0) return
+async function memorialesNocturnos(){
   const cfg=await cargarConfig(pool)
+  if(cfg.activo===false)return []
   const desde=corte(cfg)
-  if (!desde) return
   const rec=await recordatorioMemorial(pool)
-  if (!rec) return
-  const {rows}=await pool.query(candidatosSQL,[rec,desde,Array.isArray(cfg.planes_excluidos)?cfg.planes_excluidos:[]])
-  for (const r of rows) {
-    if(enCola>0) return
-    const result=await generarMemorial({servicioId:r.id, automatico:true})
-    if(result.status===200) return result
+  const {rows}=await pool.query(`SELECT p.servicio_id AS id,p.generado_por,p.formato,p.control_auto,
+    s.fecha_imagenes_recibidas AS received FROM public.piezas_digitales p
+    JOIN public.servicios s ON s.id=p.servicio_id
+    WHERE p.tipo='MEMORIAL' AND p.estado='PENDIENTE' AND p.control_auto->>'colaNocturna'='true'`)
+  if(desde&&rec){
+    const auto=await pool.query(candidatosSQL,[rec,desde,Array.isArray(cfg.planes_excluidos)?cfg.planes_excluidos:[]])
+    rows.push(...auto.rows)
   }
+  return rows.map(p=>({...p,tipo:'MEMORIAL',lote:lote(p.id),fecha:+new Date(p.received)}))
+}
+
+async function ejecutarMemorial(p){
+  const reserva=p.control_auto
+  const r=await prepararMemorial({servicioId:p.id,personalId:p.generado_por,formato:p.formato,
+    automatico:!reserva,reserva})
+  if(r.status===200)return true
+  if(reserva)await pool.query(`UPDATE public.piezas_digitales SET estado='ERROR',error=$3,updated_at=now()
+    WHERE servicio_id=$1 AND tipo='MEMORIAL' AND estado='PENDIENTE' AND control_auto=$2::jsonb`,
+    [p.id,reserva,r.body.error])
+  return false
+}
+
+export async function siguienteMemorial(){
+  return coordinar({memoriales:memorialesNocturnos,ejecutar:ejecutarMemorial,log})
 }
 
 export async function recuperarRendersHuerfanos() {

@@ -1,6 +1,6 @@
 const el=s=>document.querySelector(s)
 const statusLine=el('#status'),modal=el('dialog'),video=el('video')
-const labels={retirando:'Retirando el temporal',pendiente:'Sin generar',descargando:'Preparando fotos',cola:'En cola',generando:'Generando',error:'Revisar originales',datos:'Revisa el nombre y las tres fotos',descarga:'No se pudieron cargar las fotos',caducado:'Archivo temporal retirado',revisar:'Listo para revisión'}
+const labels={retirando:'Retirando el temporal',pendiente:'Sin generar',descargando:'Preparando fotos',cola:'En cola nocturna · desde las 10 p. m. de Bogotá',generando:'Generando',error:'Revisar originales',datos:'Revisa el nombre y las tres fotos',descarga:'No se pudieron cargar las fotos',caducado:'Archivo temporal retirado',revisar:'Listo para revisión'}
 function session(){
  const keys=Object.keys(localStorage).filter(k=>/^sb-[a-zA-Z0-9_-]+-auth-token$/.test(k))
  const key=keys.includes('sb-db-auth-token')?'sb-db-auth-token':keys.length===1?keys[0]:null

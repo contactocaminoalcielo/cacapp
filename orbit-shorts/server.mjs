@@ -54,7 +54,7 @@ async function create(p,manual=false){
   }
   const current=(await rows()).find(x=>x.id===p.id&&x.ok)
   if(!current)throw Error('cambio')
-  await fs.writeFile(d+'entrada.tmp',JSON.stringify({id:p.id,name:p.name,qualities:p.qualities,hashes,version}))
+  await fs.writeFile(d+'entrada.tmp',JSON.stringify({id:p.id,lote:sha(p.service),fecha:+new Date(p.received),name:p.name,qualities:p.qualities,hashes,version}))
   for(const f of ['cancelar','resultado.json'])await fs.rm(d+f,{force:true})
   await fs.rename(d+'entrada.tmp',d+'entrada.json')
   problems.delete(p.id)

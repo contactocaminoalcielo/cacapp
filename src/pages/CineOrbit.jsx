@@ -51,7 +51,7 @@ function Corte({job,run,busy,account,enabled}){
       !error&&<p className="text-sm text-gray-500">Cargando la película privada…</p>:
       <div className="p-5 bg-stone-50 rounded-xl text-sm">
         {job.error?<p className="text-red-700">{job.error}</p>:<>
-        <div className="flex gap-2 items-center"><Loader2 className="animate-spin" size={16}/>{job.state==='generando'?'Generando la película · '+job.progress+' %':'Esperando turno'}</div>
+        <div className="flex gap-2 items-center"><Loader2 className="animate-spin" size={16}/>{job.state==='generando'?'Generando la película · '+job.progress+' %':'En cola nocturna · desde las 10 p. m. de Bogotá'}</div>
         <progress className="mt-3 w-full accent-[#456138]" value={job.progress} max="100"/></>}
       </div>}
     {job.template==='album-nocturno'&&<p className="text-xs text-stone-600">Álbum oficial · Cierre nocturno de Mono{job.expires?' · Archivo temporal hasta '+new Date(job.expires).toLocaleString('es-CO'):''}</p>}

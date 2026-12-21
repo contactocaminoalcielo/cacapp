@@ -49,6 +49,7 @@ services:
     volumes:
       - /opt/orbit-cine/cola:/cola
       - /opt/orbit-cine/model:/model:ro
+      - /opt/orbit-noche/turnos:/turnos:ro
 networks:
   supabase_default:
     external: true

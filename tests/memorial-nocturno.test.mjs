@@ -1,0 +1,62 @@
+// PostgreSQL efímero. Sin fotos, motor, publicación ni envíos.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import * as noche from '../orbit-backend/memorial/noche.mjs'
+
+test('memorial manual persistente, cambio de foto, retiro y reserva del automático',
+  {skip:!process.env.PGLITE_PATH},async t=>{
+    const {PGlite}=await import(process.env.PGLITE_PATH)
+    const pg=new PGlite()
+    t.after(()=>pg.close())
+    const id=n=>'10000000-0000-4000-b000-'+String(n).padStart(12,'0')
+    const servicioId=id(1),item=id(2),personalId=id(3)
+    const url='https://db.orbitacac.com/storage/v1/object/public/fotos-clientes/'+servicioId+'/'+item+'/a.jpg'
+    await pg.exec(`
+      CREATE TABLE config_operativa(modulo text, clave text,valor jsonb);
+      CREATE TABLE servicios(id uuid PRIMARY KEY,mascota_id uuid,fecha_imagenes_recibidas date,estado text,created_at timestamptz,fecha_ingreso date,plan_id uuid);
+      CREATE TABLE mascotas(id_mascota uuid,nombre text);
+      CREATE TABLE planes(id uuid,codigo text);
+      CREATE TABLE servicio_recordatorios(id uuid,servicio_id uuid,recordatorio_id uuid,imagen_cliente_url text,imagenes_cliente_urls text[],origen text,estado text);
+      CREATE TABLE digitales_envios(servicio_id uuid,estado text);
+      CREATE TABLE calidad_digital(servicio_id uuid,tipo text);
+      CREATE TABLE piezas_digitales(id uuid DEFAULT gen_random_uuid(),servicio_id uuid,tipo text,plataforma text,estado text,
+        mascota_nombre text,formato text,fecha_texto text,ajuste_foto jsonb,intentos int,generado_por uuid,generado_en timestamptz,
+        aprobado_por uuid,aprobado_en timestamptz,publicacion_media_id text,control_auto jsonb,
+        updated_at timestamptz,error text,UNIQUE(servicio_id,tipo));
+      INSERT INTO config_operativa VALUES('DIGITALES','recordatorios_tipo','{"MEMORIAL":"${id(4)}"}'),
+        ('MEMORIAL','herbario_desde','"2026-12-17T00:00:00Z"');
+      INSERT INTO mascotas VALUES('${id(5)}','Luna');
+      INSERT INTO servicios VALUES('${servicioId}','${id(5)}','2026-12-20','ACTIVO','2026-12-20','2026-12-20',NULL);
+      INSERT INTO servicio_recordatorios VALUES('${item}','${servicioId}','${id(4)}','${url}',NULL,NULL,'EN_PROCESO');
+    `)
+    const pool={connect:async()=>pool,release:()=>{},query:async(sql,params=[])=>{
+      const r=await pg.query(sql,params)
+      return {rows:r.rows,rowCount:r.rows.length||r.affectedRows}
+    }}
+    const stub=()=>{throw Error('Transporte no permitido')}
+    t.mock.module('../orbit-backend/src/db.js',{namedExports:{pool,log:()=>{}}})
+    t.mock.module('../orbit-backend/src/whatsapp.js',{namedExports:{enviarPlantillaGenerica:stub,consultarEstadoMensajeOperativo:stub,transporteWhatsAppOperativo:stub}})
+    t.mock.module('../orbit-backend/memorial/noche.mjs',{namedExports:{...noche,restantes:()=>3600,coordinar:args=>args}})
+    process.env.MEMORIAL_SIGN_SECRET='prueba-local'
+    const {generarMemorial,siguienteMemorial}=await import('../orbit-backend/src/digitales.js')
+    const {memoriales,ejecutar}=await siguienteMemorial()
+    assert.equal((await memoriales()).length,1)
+    const request={servicioId,personalId,formato:'1080x1920',ajuste:{zoom:2}}
+    const estado=async()=> (await pool.query('SELECT * FROM piezas_digitales')).rows[0]
+    assert.equal((await generarMemorial(request)).body.estado,'PENDIENTE')
+    const [viejo]=await memoriales()
+    assert.equal(viejo.lote,noche.lote(servicioId))
+    assert.equal(viejo.generado_por,personalId)
+    assert.equal((await estado()).ajuste_foto.zoom,2)
+    assert.equal((await estado()).intentos,0)
+    await generarMemorial({...request,ajuste:{zoom:1.5}})
+    assert.equal(await ejecutar(viejo),false)
+    assert.equal((await estado()).estado,'PENDIENTE')
+    const [actual]=await memoriales()
+    await pg.exec("UPDATE servicio_recordatorios SET imagen_cliente_url=replace(imagen_cliente_url,'a.jpg','b.jpg')")
+    assert.equal(await ejecutar(actual),false)
+    assert.equal((await estado()).estado,'ERROR')
+    await pg.exec("UPDATE servicio_recordatorios SET estado='NA'")
+    assert.equal((await generarMemorial(request)).status,422)
+    assert.equal((await memoriales()).length,0)
+  })

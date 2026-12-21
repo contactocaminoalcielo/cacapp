@@ -24,6 +24,9 @@ services:
     volumes:
       # Videos de memoriales — persisten entre reinicios/rebuilds del contenedor.
       - memorial_data:/data/memoriales
+      - /opt/orbit-noche/turnos:/turnos
+      - /opt/orbit-cine/cola/.turnos:/avisos/VIDEO:ro
+      - /opt/orbit-shorts/cola/.turnos:/avisos/SHORT:ro
       # Solo lectura. No incluir la credencial en la imagen, .env ni git.
       - type: bind
         source: /etc/orbit/instagram/memoriales

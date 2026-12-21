@@ -251,7 +251,7 @@ export default function Digitales() {
     await orbitApi('/digitales/generar', { method: 'POST', body: { servicio_id: servicioId, formato, ajuste } })
     setEncuadre(null)
     setTab('pipeline')
-  }, 'Generando el memorial… tarda unos segundos.')
+  }, 'Memorial en cola. Se procesa desde las 10 p. m. de Bogotá.')
 
   const aprobar = (mem) => accion(mem.id, () => orbitApi(`/digitales/${mem.id}/aprobar`, {
     method: 'POST', body: { generado_en: mem.generado_en },
@@ -823,6 +823,8 @@ function ServicioCard({
                   {busy[s.servicio_id] ? <Loader2 className="animate-spin" size={15} /> : <Sparkles size={15} />} Generar
                 </Button>
               </div>
+            ) : mem.estado === 'PENDIENTE' ? (
+              <p className="text-[13px] text-gray-600">En cola nocturna · desde las 10 p. m. de Bogotá.</p>
             ) : mem.estado === 'GENERANDO' ? (
               atascada(mem) ? (
                 // Sin esto la pieza se queda en un spinner sin botones y el
