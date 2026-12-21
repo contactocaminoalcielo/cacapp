@@ -61,6 +61,7 @@ import {
   publicarManual, registrarEnlace, registrarEnvio, enviarAutomatico, previsualizarEnvio, confirmarWhatsApp,
   descartarPieza, servirArchivo, servirCorto, recuperarRendersHuerfanos, jobEnviosDigitales,
 } from './digitales.js'
+import { controlDigitales } from './control-digitales.js'
 import { publicarInstagram, revocarInstagram, publicarRevisados } from './digitales-ig.js'
 import { analizarCuadre } from './cuadres-ia.js'
 import { verificarWebhook, recibirWebhook, listarEventos } from './whatsapp-cloud-webhook.js'
@@ -2331,6 +2332,16 @@ app.get('/digitales/candidatos', requireAuth, rolDigitales, async (_req, res) =>
   } catch (e) {
     log('[digitales/candidatos] ERROR', e.message)
     res.status(500).json({ error: e.message })
+  }
+})
+
+app.get('/digitales/control', requireAuth, rolDigitales, async (_req, res) => {
+  res.set('Cache-Control', 'private, no-store')
+  try {
+    res.json(await controlDigitales(pool))
+  } catch (e) {
+    log('[digitales/control] ERROR', e.code || e.name)
+    res.status(500).json({ error: 'No se pudo consultar el centro de control.' })
   }
 })
 

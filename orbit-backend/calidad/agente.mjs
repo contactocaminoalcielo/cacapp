@@ -93,7 +93,7 @@ async function estado(d,corte,estado,detalle,db=pool){
     [d.servicio_id,d.tipo,corte,estado,detalle])
   if(!r.rowCount)throw Error('reservado')
 }
-async function guardar(d,o,url){
+async function guardar(d,o,url,uploadStarted){
   const db=await pool.connect()
   try{
     await db.query('BEGIN')
@@ -106,6 +106,10 @@ async function guardar(d,o,url){
         actual.imagen_cliente_url!==d.imagen_cliente_url)throw Error('cambio')
     const evidencia={agente:'calidad-v1',digest:o.r.digest,aprobado:true,permiso:d.permiso}
     if(url){
+      // Conservar solo las mediciones del corte verificado al retirar el temporal.
+      evidencia.renderSeconds=o.r.renderSeconds
+      evidencia.renderAt=d.tipo==='SHORT'?o.r.at:o.r.updated
+      evidencia.uploadSeconds=Math.max(1,Math.round((Date.now()-uploadStarted)/1000))
       const r=await db.query(`INSERT INTO public.piezas_digitales AS p
        (servicio_id,tipo,estado,plataforma,mascota_nombre,url_publica,publicado_auto,publicado_en,aprobado_en,control_auto)
        VALUES($1,$2,'PUBLICADO','YOUTUBE',$3,$4,true,now(),now(),$5::jsonb)
@@ -140,11 +144,12 @@ async function procesar(d){
     const auth=await youtube.authorize(canal)
     await anotar('SUBIENDO','Aprobado por Calidad. Verificando la carga en YouTube.')
     subiendo=true
+    const uploadStarted=Date.now()
     const enlace=await youtube.publish(auth,o.file,d.mascota,canal,false,async id=>{
       await pool.query("UPDATE public.calidad_digital SET externo=$3 WHERE servicio_id=$1 AND tipo=$2 AND estado='SUBIENDO'",[d.servicio_id,d.tipo,id])
     },()=>vigente(d,o))
     await vigente(d,o)
-    await guardar(d,o,enlace)
+    await guardar(d,o,enlace,uploadStarted)
   }catch{
     await anotar(subiendo?'VERIFICAR':'REVISION',subiendo?'Verificar YouTube Studio antes de repetir la carga.':motivos.tecnico)
   }
