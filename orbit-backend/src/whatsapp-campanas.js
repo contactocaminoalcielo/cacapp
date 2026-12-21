@@ -140,6 +140,48 @@ const AUDIENCIAS = [
     ],
   },
   {
+    // Avisos OPERATIVOS a quien está esperando a su mascota (migración 254: el
+    // aviso de vacaciones). Es el reverso de CLIENTES, que las excluye por
+    // defecto porque allí lo que sale es publicidad. Aquí NO va publicidad.
+    clave: 'FAMILIAS_EN_CURSO',
+    etiqueta: 'Familias con servicio en curso',
+    fuente: 'CLIENTE',
+    ayuda: 'Solo las familias que hoy tienen un servicio sin entregar. Para avisos de operación '
+      + '(un cierre, unas vacaciones), nunca para promociones.',
+    filtros: [
+      { clave: 'ciudad', etiqueta: 'Ciudad', tipo: 'texto', ayuda: 'Vacío = todas' },
+    ],
+    columnas: [
+      { clave: 'nombre', etiqueta: 'Familia' },
+      { clave: 'mascota', etiqueta: 'Mascota' },
+      { clave: 'estado', etiqueta: 'Estado del servicio' },
+      { clave: 'ingreso', etiqueta: 'Ingresó' },
+    ],
+    sql: `
+      SELECT c.id_cliente::text                         AS ref_id,
+             TRIM(CONCAT_WS(' ', c.nombre, c.apellido)) AS nombre,
+             cur.mascota                                AS mascota,
+             cur.estado                                 AS estado,
+             cur.fecha::text                            AS ingreso,
+             c.ciudad                                   AS ciudad,
+             public.fn_wa_internacional(c.whatsapp)     AS contacto
+        FROM public.clientes c
+        JOIN LATERAL (
+          SELECT m.nombre AS mascota, s.estado, s.fecha_ingreso AS fecha
+            FROM public.mascotas m
+            JOIN public.servicios s ON s.mascota_id = m.id_mascota
+           WHERE m.cliente_id = c.id_cliente
+             AND s.estado NOT IN ('ENTREGADO', 'CANCELADO')
+           ORDER BY s.fecha_ingreso DESC
+           LIMIT 1
+        ) cur ON TRUE
+       WHERE c.activo
+         AND public.fn_wa_internacional(c.whatsapp) IS NOT NULL
+         AND ($1::text IS NULL OR c.ciudad ILIKE '%' || $1 || '%')
+       ORDER BY c.nombre`,
+    params: f => [String(f.ciudad || '').trim() || null],
+  },
+  {
     clave: 'LISTA',
     etiqueta: 'Lista de números',
     fuente: 'MANUAL',
