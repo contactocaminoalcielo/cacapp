@@ -37,6 +37,11 @@ test('memorial manual persistente, cambio de foto, retiro y reserva del automát
     t.mock.module('../orbit-backend/src/db.js',{namedExports:{pool,log:()=>{}}})
     t.mock.module('../orbit-backend/src/whatsapp.js',{namedExports:{enviarPlantillaGenerica:stub,consultarEstadoMensajeOperativo:stub,transporteWhatsAppOperativo:stub}})
     t.mock.module('../orbit-backend/memorial/noche.mjs',{namedExports:{...noche,restantes:()=>3600,coordinar:args=>args}})
+    // El turno ya comparte cola con fotolibros. Esta prueba solo crea las
+    // tablas de memoriales y no debe invocar el otro motor de impresión.
+    t.mock.module('../orbit-backend/src/photobook/index.js',{namedExports:{
+      photobooksNocturnos:async()=>[], ejecutarPhotobook:stub,
+    }})
     process.env.MEMORIAL_SIGN_SECRET='prueba-local'
     const {EventEmitter}=await import('node:events')
     let payload
