@@ -21,6 +21,9 @@ import io
 import json
 import os
 import threading
+import hashlib
+from functools import lru_cache
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -183,12 +186,14 @@ def foto_heic(datos: bytes):
     return salida.getvalue()
 
 
-def segmentar(datos: bytes):
+def segmentar(datos: bytes, para_altar=False):
     from rembg import remove
     img = abrir_foto(datos)
     img.thumbnail((LADO_ENTRADA, LADO_ENTRADA), Image.LANCZOS)
     with turno:
         sin_fondo = remove(img, session=sesion(), post_process_mask=True)
+        if para_altar:
+            return analizar_altar(img, sin_fondo.convert('RGBA'))
     return sin_fondo.convert('RGBA')
 
 
@@ -212,6 +217,86 @@ def medir_sujeto(img):
     return dict(x0=int(x[0])/img.width, y0=int(y[0])/img.height,
                 x1=(int(x[-1])+1)/img.width, y1=(int(y[-1])+1)/img.height,
                 detalle=round(float(lap[interior].var()), 2) if interior.any() else 0)
+
+
+@lru_cache(maxsize=1)
+def pose_altar():
+    """Pesos AP-10K de Orbit Cine. Se comparten como archivo de solo lectura."""
+    import onnxruntime as ort
+    modelo = Path(os.getenv('ALTAR_POSE', '/models/ap10k.onnx'))
+    with modelo.open('rb') as f:
+        huella = hashlib.file_digest(f, 'sha256').hexdigest()
+    if huella != '1cfd1c86e0d9e5d5f95178bcd95ee9a4e8386a624cd3c57519f27ff58cac7f28':
+        raise ValueError('Modelo de rostro incorrecto')
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = opts.inter_op_num_threads = 1
+    return ort.InferenceSession(str(modelo), opts, providers=['CPUExecutionProvider'])
+
+
+def contorno_cabeza(mascara, puntos, confianza):
+    """Valida ojos y nariz en dos vistas. Las orejas se protegen con la silueta."""
+    h, w = mascara.shape
+    if not np.isfinite(puntos).all() or not np.isfinite(confianza).all() or confianza.min() < .65:
+        return None
+    a, b, nariz = puntos.mean(axis=0)
+    ojos = (a + b) / 2
+    distancia = float(np.linalg.norm(a - b))
+    if distancia < max(10, .045 * max(w, h)) or abs(a[1]-b[1]) > .58*distancia:
+        return None
+    if np.linalg.norm(puntos[0]-puntos[1], axis=1).max() > distancia*.19:
+        return None
+    if not .10*distancia < nariz[1]-ojos[1] < 1.5*distancia or abs(nariz[0]-ojos[0]) > distancia*.68:
+        return None
+    for x, y in (a, b, nariz):
+        if not (0 <= x < w and 0 <= y < h and mascara[int(y), int(x)]):
+            return None
+    # Incluye puntas de orejas, pelo y barbilla. No usar la caja del cuerpo
+    # entero como si también ocupara ambas esquinas superiores del arco.
+    fin = min(h, int(nariz[1] + .70*distancia) + 1)
+    silueta = mascara[:fin]
+    filas = np.flatnonzero(silueta.any(axis=1))
+    inicio = int(filas[0])
+    if inicio > ojos[1] - .18*distancia or fin <= inicio:
+        return None
+    bordes = []
+    for tramo in np.array_split(filas, 32):
+        if not len(tramo):
+            continue
+        xs = np.flatnonzero(silueta[tramo].any(axis=0))
+        bordes.append([round(int(xs[0])/w, 5), round(int(tramo[0])/h, 5), round((int(xs[-1])+1)/w, 5)])
+    return dict(x=round(float(ojos[0])/w, 5), y=round(float(ojos[1])/h, 5),
+                fin=fin/h, bordes=bordes, tocaBorde=inicio < h*.01 or
+                any(x < .005 or z > .995 for x, y, z in bordes if y < nariz[1]/h))
+
+
+def analizar_altar(img, rgba):
+    sujeto = medir_sujeto(rgba)
+    if not sujeto:
+        return None
+    try:
+        mask = np.asarray(rgba.getchannel('A')) > 128
+        y, x = np.where(mask)
+        cx, cy = (x.min()+x.max())*.5, (y.min()+y.max())*.5
+        lado = float(max(np.ptp(x), np.ptp(y)))*1.25
+        if lado < 100:
+            return sujeto
+        vista = img.transform((256,256), Image.Transform.AFFINE,
+                              (lado/256, 0, cx-lado/2, 0, lado/256, cy-lado/2),
+                              Image.Resampling.BILINEAR)
+        rgb = np.asarray(vista)
+        lote = np.stack([rgb, rgb[:,::-1]]).astype('f')
+        lote = (lote-np.float32([123.675,116.28,103.53]))/np.float32([58.395,57.12,57.375])
+        xx, yy = pose_altar().run(None, {'input':np.ascontiguousarray(lote.transpose(0,3,1,2))})
+        pts = np.stack([xx.argmax(2), yy.argmax(2)], 2)[:,:3]/2.
+        conf = np.minimum(xx.max(2), yy.max(2))[:,:3]
+        pts[1,:,0] = 255-pts[1,:,0]
+        pts[1] = pts[1,[1,0,2]]
+        cabeza = contorno_cabeza(mask, (pts-128)*(lado/256)+[cx,cy], conf)
+        if cabeza:
+            sujeto['cabeza'] = cabeza
+    except Exception as e:
+        print('[altar] rostro no disponible', type(e).__name__, flush=True)
+    return sujeto
 
 
 def recortar(datos: bytes, completo: bool = False):
@@ -259,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return self.wfile.write(jpeg)
             if ruta == '/encuadre':
-                return self._json(200, {'sujeto': medir_sujeto(segmentar(datos))})
+                return self._json(200, {'sujeto': segmentar(datos, para_altar=True)})
             r = recortar(datos, completo)
         except Exception as e:  # una foto dañada no puede tumbar el servicio
             print(f'[recorte] fallo: {type(e).__name__}: {e}', flush=True)

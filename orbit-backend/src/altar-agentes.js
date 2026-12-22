@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { prepararFoto } from './altar-foto.js'
 import { ESTILO_INICIAL, imprimirAltar } from './pdf-plantillas/altar.js'
 
 const STORAGE = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/, '')
@@ -28,7 +29,7 @@ export function reglasAltar(config, diseno) {
 export function fuenteAltar(r, {equipo, humana, estilo}) {
   // Las rutas del portal y de los reemplazos son nuevas en cada subida.
   return createHash('sha256').update(JSON.stringify([
-    'altar-v1',estilo,r.id,r.servicio,r.mascota,r.nombre,r.fecha,r.cantidad,r.fotos,r.oferta,equipo,humana,
+    'altar-v2',estilo,r.id,r.servicio,r.mascota,r.nombre,r.fecha,r.cantidad,r.fotos,r.oferta,equipo,humana,
   ])).digest('hex')
 }
 
@@ -105,11 +106,14 @@ export async function elaborarAltar(r, reglas, deps = {}) {
   if (equipo.curador.activo) {
     try { sujeto = await (deps.detectar || detectar)(imagen) } catch { /* prueba completa y revisión humana */ }
   }
-  const foto = 'data:image/' + mime + ';base64,' + imagen.toString('base64')
+  // Medir nitidez sobre la foto recibida antes del revelado. Nunca maquillar alertas.
+  const ajustes = r.ajustes || null
+  const preparada = await (deps.preparar || prepararFoto)(imagen, ajustes?.mejorar !== false)
+  const foto = 'data:image/jpeg;base64,' + preparada.imagen.toString('base64')
   const completa = !sujeto || !equipo.maquetador.activo
   const {pdf, prueba, medidas:m} = await (deps.imprimir || imprimirAltar)(
     {nombre:r.nombre.trim(), fecha:r.fecha, cantidad:r.cantidad, foto, estilo:reglas.estilo},
-    {sujeto:completa ? null : sujeto, completa})
+    {sujeto:completa ? null : sujeto, completa, ajustes})
   if (pdf?.subarray(0,5).toString() !== '%PDF-' || !prueba?.length || !m.ppp) throw Error('PDF')
   const informe = []
   function evaluar(clave, texto, alerta = false) {
@@ -122,11 +126,22 @@ export async function elaborarAltar(r, reglas, deps = {}) {
     : borrosa ? 'Poco detalle en el primer plano. Comprueba la nitidez.'
     : `Primer plano localizado · ${m.ancho} × ${m.alto} px.`, !sujeto || borrosa)
   evaluar('director', ESTILOS[reglas.estilo] + ' · acuarela y reverso original de Camino al Cielo.')
-  evaluar('maquetador', m.completa ? 'Foto completa para proteger los bordes. Revisa el encuadre.' : 'Retrato centrado en el primer plano de la foto original.', m.completa)
+  const manual = !!ajustes && ajustes.modo !== 'auto'
+  const segura = !!sujeto?.cabeza?.bordes?.length && !sujeto.cabeza.tocaBorde
+  const luz = preparada.brillo-100
+  const revelado = preparada.mejorar
+    ? ' Nitidez suave' + (luz ? ' y luz ' + (luz>0 ? '+' : '') + luz + '%' : '') + '.'
+    : ' Sin retoque.'
+  const encuadre = m.completa ? 'Foto completa para proteger los bordes.'
+    : manual ? 'Encuadre manual. Comprueba el rostro y las orejas.'
+    : segura ? 'Ojos y hocico localizados. Se protegió la silueta de la cabeza.'
+    : 'Rostro o bordes inciertos. Comprueba las orejas.'
+  evaluar('maquetador', encuadre + revelado, manual || !segura || m.completa)
   evaluar('redactor', `${r.nombre.trim()} · ${r.fecha.split('-').reverse().join('/')}. Datos de la ficha.`)
   const minimo = 150 + Math.round(equipo.revisor.dial * 1.5)
   evaluar('revisor', `${m.ppp} ppp efectivos · mínimo ${minimo} ppp.${m.tamano < 42 ? ' Revisa el tamaño del nombre.' : ''}`, m.ppp < minimo || m.tamano < 42)
   evaluar('preprensa', `A4 · ${r.cantidad} copia(s) · ${Math.ceil(r.cantidad/2)*2} páginas · puestos invertidos.`)
   const revision = reglas.humana || informe.some(a => a.revisar)
-  return {estado:revision ? 'REVISION' : 'APROBADO', informe, pdf, prueba}
+  return {estado:revision ? 'REVISION' : 'APROBADO', informe, pdf, prueba,
+    original:preparada.original, encuadre:m.encuadre}
 }

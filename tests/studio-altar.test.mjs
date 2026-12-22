@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { elaborarAltar, fuenteAltar, reglasAltar, validarAltar } from '../orbit-backend/src/altar-agentes.js'
 import { htmlAltar } from '../orbit-backend/src/pdf-plantillas/altar.js'
+import { ajustesValidos, calcularEncuadre } from '../orbit-backend/src/altar-foto.js'
 
 const base = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/,'') + '/object/public/fotos-clientes/'
 const foto = base + 's1/i1/original.jpg'
@@ -9,7 +10,8 @@ const r = {servicio:'s1', id:'i1', fotos:[foto], nombre:'Luna', fecha:'2024-02-2
 const medidas = {ancho:1200,alto:900,ppp:310,tamano:72,completa:false}
 const deps = {
   descargar: async () => Buffer.from('ffd8ff','hex'),
-  detectar: async () => ({x0:.25,x1:.75,y0:.3,y1:.8,detalle:54}),
+  preparar: async imagen => ({imagen,original:imagen,brillo:100,mejorar:true}),
+  detectar: async () => ({x0:.25,x1:.75,y0:.3,y1:.8,detalle:54,cabeza:{x:.5,y:.43,fin:.65,bordes:[[.42,.25,.59],[.25,.38,.75]]}}),
   imprimir: async () => ({pdf:Buffer.from('%PDF-1.4'),prueba:Buffer.from('jpg'),medidas}),
 }
 const libre = reglasAltar({general:{aprobacion_humana:false}})
@@ -51,6 +53,26 @@ test('IA caída, nitidez baja, resolución baja o foto completa exigen revisión
     const imprimir = async()=>({...await deps.imprimir(),medidas:{...medidas,...cambios}})
     assert.equal((await elaborarAltar(r,libre,{...deps,imprimir})).estado,'REVISION')
   }
+})
+
+test('El arco respeta las puntas de las orejas sin tomar los hombros por la cabeza',async () => {
+  const medida = {w:1254,h:1254,mw:374,mh:474}
+  const sujeto = {...await deps.detectar(),x0:0,x1:1}
+  const auto = calcularEncuadre(medida,'azahar',{sujeto})
+  assert.equal(auto.completa,false)
+  sujeto.cabeza.bordes[0]=[.1,.05,.9]
+  assert.equal(calcularEncuadre(medida,'azahar',{sujeto}).completa,true)
+  assert.equal(calcularEncuadre(medida,'azahar',{}).completa,true)
+})
+
+test('Sin rasgos fiables o con edición manual nunca se libera el PDF automáticamente', async () => {
+  const ajustes = {modo:'manual',x:0,y:100,zoom:1.35,mejorar:false}
+  assert.equal(ajustesValidos(ajustes),true)
+  for (const c of [{x:-1},{y:101},{zoom:0},{modo:'override'},{x:null},{zoom:Infinity},{mejorar:'true'},{html:'<a>'}])
+    assert.equal(ajustesValidos({...ajustes,...c}),false)
+  assert.equal((await elaborarAltar({...r,ajustes},libre,deps)).estado,'REVISION')
+  for(const cabeza of [null,{bordes:[[0,0,1]],tocaBorde:true}])
+    assert.equal((await elaborarAltar(r,libre,{...deps,detectar:async()=>({...await deps.detectar(),cabeza})})).estado,'REVISION')
 })
 
 test('Versiones ligadas a datos, estilo y reglas, no al interruptor de la cola', () => {

@@ -1,12 +1,13 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import { pool, log } from './db.js'
 import { elaborarAltar, fuenteAltar, reglasAltar } from './altar-agentes.js'
+import { ajustesValidos } from './altar-foto.js'
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
 
 // La propia fila del portal es la cola durable. Nunca usar una foto de otro ítem.
 async function pedidos(db, id = null, archivo = null, soloConFoto = false) {
-  const binario = archivo === 'pdf' ? ', a.pdf AS binario' : archivo === 'prueba' ? ', a.prueba AS binario' : ''
+  const binario = ['pdf','prueba','original'].includes(archivo) ? ', a.'+archivo+' AS binario' : ''
   const {rows} = await db.query(`
     SELECT sr.id, sr.servicio_id AS servicio, m.id_mascota AS mascota, m.nombre,
            to_char(m.fecha_fallecimiento,'YYYY-MM-DD') AS fecha,
@@ -18,6 +19,7 @@ async function pedidos(db, id = null, archivo = null, soloConFoto = false) {
            (SELECT valor FROM public.studio_config WHERE clave='agentes') AS config,
            (SELECT valor->'altar' FROM public.studio_config WHERE clave='disenos') AS diseno,
            a.fuente, a.numero, a.version, a.estado, a.motivo, a.informe, a.intentos,
+           a.ajustes, a.foto_clave, a.encuadre, a.original IS NOT NULL AS referencia,
            (a.estado='GENERANDO' AND a.actualizado < now()-interval '5 minutes') OR
            (a.estado='ERROR' AND a.intentos<3 AND a.actualizado < now()-interval '2 minutes') AS reintentar
            ${binario}
@@ -35,6 +37,9 @@ async function pedidos(db, id = null, archivo = null, soloConFoto = false) {
      ORDER BY (a.estado='EN_COLA') DESC NULLS LAST, s.fecha_limite_entrega NULLS LAST, sr.id`,[id])
   return rows.map(r => {
     const reglas = reglasAltar(r.config,r.diseno)
+    const clave = createHash('sha256').update(JSON.stringify([r.fotos,reglas.estilo])).digest('hex')
+    if (r.foto_clave !== clave) r.ajustes = null
+    r.foto_clave = clave
     const fuente = fuenteAltar(r,reglas)
     const vigente = r.fuente === fuente
     if (vigente && r.estado === 'GENERANDO' && r.reintentar) {
@@ -47,8 +52,10 @@ async function pedidos(db, id = null, archivo = null, soloConFoto = false) {
   })
 }
 
-function resumen({r, vigente, estado}) {
+function resumen({r, vigente, estado, reglas}) {
   return {id:r.id, estado, version:vigente ? r.version : null,
+    estilo:reglas.estilo, referencia:vigente && r.referencia, encuadre:vigente ? r.encuadre : null,
+    ajustes:r.ajustes,
     motivo:vigente ? r.motivo : null, informe:vigente ? r.informe : []}
 }
 
@@ -63,10 +70,10 @@ async function reservar(db, p, manual = false) {
   }
   const version = randomUUID()
   const {rowCount} = await db.query(`
-    INSERT INTO public.studio_altares (item,numero,fuente,version,intentos,estado)
-    VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(item,numero) DO NOTHING`,
+    INSERT INTO public.studio_altares (item,numero,fuente,version,intentos,estado,ajustes,foto_clave)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(item,numero) DO NOTHING`,
     [p.r.id,(p.r.numero || 0)+1,p.fuente,version,p.vigente && !manual ? p.r.intentos+1 : 1,
-      manual ? 'EN_COLA' : 'GENERANDO'])
+      manual ? 'EN_COLA' : 'GENERANDO',p.r.ajustes,p.r.foto_clave])
   return rowCount ? version : null
 }
 
@@ -84,9 +91,11 @@ async function terminar(db, p, version, elaborar) {
   }
   const {estado, informe, motivo, prueba, pdf} = resultado
   await db.query(`UPDATE public.studio_altares SET estado=$3, informe=$4::jsonb, motivo=$5,
-    prueba=$6, pdf=$7, duracion_ms=$8, actualizado=now(), aprobado_en=CASE WHEN $3='APROBADO' THEN now() END
+    prueba=$6, pdf=$7, duracion_ms=$8, original=$9, encuadre=$10,
+    actualizado=now(), generado_en=now(), aprobado_en=CASE WHEN $3='APROBADO' THEN now() END
     WHERE item=$1 AND version=$2 AND estado='GENERANDO'`,
-  [p.r.id,version,estado,JSON.stringify(informe || []),motivo,prueba,pdf,Date.now()-inicio])
+  [p.r.id,version,estado,JSON.stringify(informe || []),motivo,prueba,pdf,Date.now()-inicio,
+    resultado.original,resultado.encuadre])
   log('[studio/altar]',estado, 'ms', Date.now()-inicio, 'pdf_bytes', pdf?.length || 0)
 }
 
@@ -120,7 +129,7 @@ export function rutasAltares(app, auth, rol, db = pool) {
       if (!uuid.test(req.params.id)) return res.status(400).json({error:'Identificador de altar inválido.'})
       const [p] = await pedidos(db, req.params.id, accion)
       if (!p) return res.status(404).json({error:'Este altar ya no está pendiente en Producción.'})
-      if (['pdf','prueba','aprobar'].includes(accion) &&
+      if (['pdf','prueba','original','aprobar'].includes(accion) &&
           (!p.vigente || p.r.version !== (req.body?.version || req.query.version)))
         return res.status(409).json({error:'Cambió el altar. Actualiza y revisa la nueva prueba.'})
       return await fn(p,req,res)
@@ -130,11 +139,34 @@ export function rutasAltares(app, auth, rol, db = pool) {
     }
   }
   app.get(base, auth, coord, ruta('lista'))
+  app.get(base+'/metricas',auth,coord,async (_req,res) => {
+    res.set('Cache-Control','private, no-store')
+    try {
+      const {rows:[datos]} = await db.query(`
+        SELECT pg_total_relation_size('public.studio_altares')::float8 AS bytes,
+          count(*) FILTER (WHERE estado IN ('APROBADO','REVISION'))::int AS generados,
+          count(*) FILTER (WHERE estado='ERROR')::int AS errores,
+          count(*) FILTER (WHERE estado='BLOQUEADO')::int AS bloqueados,
+          round(avg(duracion_ms) FILTER (WHERE estado IN ('APROBADO','REVISION'))/1000.0,1)::float8 AS segundos,
+          (SELECT json_build_object('memoria',round(memoria_mb),'cpu',round(cpu_porcentaje),
+            'activo',actualizado>now()-interval '100 seconds') FROM public.studio_altar_pulso) AS pulso
+        FROM public.studio_altares WHERE generado_en >= now()-interval '24 hours'`)
+      res.json(datos)
+    } catch (e) {
+      log('[studio/altar] métricas',e.code || e.name)
+      res.status(503).json({error:'No se pudieron cargar los indicadores del altar.'})
+    }
+  })
   app.get(base+'/:id', auth, produccion, ruta('detalle',(p,req,res) => res.json(resumen(p))))
   app.post(base+'/:id/generar',auth,coord,ruta('generar',async (p,req,res) => {
     if (!p.r.fotos.length || ['APROBADO','GENERANDO','EN_COLA'].includes(p.estado) ||
         (req.body?.version || null) !== resumen(p).version)
       return res.status(409).json({error:'Actualiza la pieza antes de volver a generar.'})
+    if (req.body?.ajustes !== undefined) {
+      if (p.estado!=='REVISION' || !p.vigente || !ajustesValidos(req.body.ajustes))
+        return res.status(400).json({error:'Revisa los ajustes y la versión de la prueba.'})
+      p.r.ajustes = req.body.ajustes
+    }
     const version = await reservar(db,p,true)
     if (!version) return res.status(409).json({error:'Otro proceso ya tomó esta versión.'})
     void despertarAltares(db)
@@ -148,7 +180,7 @@ export function rutasAltares(app, auth, rol, db = pool) {
     if (!rowCount) return res.status(409).json({error:'Esta prueba ya no está en revisión.'})
     res.json({estado:'APROBADO'})
   }))
-  for (const archivo of ['prueba','pdf']) {
+  for (const archivo of ['prueba','pdf','original']) {
     const pdf = archivo==='pdf'
     app.get(base+'/:id/'+archivo,auth,pdf ? produccion : coord,ruta(archivo,(p,req,res) => {
       if (!p.r.binario || (pdf && p.estado!=='APROBADO'))

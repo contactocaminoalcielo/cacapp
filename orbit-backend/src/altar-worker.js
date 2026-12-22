@@ -3,6 +3,28 @@
 import { pool, log } from './db.js'
 import { cerrarPdf } from './pdf.js'
 import { procesarAltares } from './studio-altares.js'
+import { readFile } from 'node:fs/promises'
+
+// cgroup v2 incluye el navegador y sus procesos hijos. Un 100 % equivale a un núcleo.
+let anterior, midiendo = false
+async function pulso() {
+  if (midiendo || parar) return
+  midiendo = true
+  try {
+    const leer = ruta => readFile('/sys/fs/cgroup/'+ruta,'utf8').catch(()=>null)
+    const [mem,cpu] = await Promise.all([leer('memory.current'),leer('cpu.stat')])
+    const ahora = performance.now()
+    const uso = Number(cpu?.match(/usage_usec (\d+)/)?.[1])
+    const porcentaje = anterior && Number.isFinite(uso) && Number.isFinite(anterior.uso)
+      ? Math.max(0,(uso-anterior.uso)/((ahora-anterior.ahora)*10)) : null
+    anterior = {uso,ahora}
+    await pool.query(`INSERT INTO public.studio_altar_pulso (memoria_mb,cpu_porcentaje)
+      VALUES ($1,$2) ON CONFLICT (unico) DO UPDATE SET actualizado=now(),
+      memoria_mb=excluded.memoria_mb,cpu_porcentaje=excluded.cpu_porcentaje`,
+      [mem ? Number(mem)/1048576 : null,porcentaje])
+  } catch (e) { log('[studio/altar] pulso',e.code || e.name) }
+  finally { midiendo = false }
+}
 
 const PAUSA_MS = 15000
 const SONDEO_MS = 60000
@@ -20,6 +42,7 @@ process.once('SIGTERM', detener)
 process.once('SIGINT', detener)
 
 const db = await pool.connect()
+let monitor
 db.on('error', e => {
   log('[studio/altar] conexión perdida', e.code || e.name)
   process.exitCode = 1
@@ -30,6 +53,8 @@ try {
   // Un único generador incluso si se solapan dos despliegues.
   await db.query('SELECT pg_advisory_lock(258, 1)')
   await db.query('LISTEN orbit_altar')
+  await pulso()
+  monitor = setInterval(pulso, 30000)
   log('[studio/altar] escuchando')
   while (!parar) {
     aviso = false
@@ -49,6 +74,7 @@ try {
     }
   }
 } finally {
+  clearInterval(monitor)
   db.release(true)
   await cerrarPdf()
   await pool.end()

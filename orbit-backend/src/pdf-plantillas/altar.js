@@ -1,5 +1,6 @@
 // Altar de vida. El único contenido variable es la fotografía, el nombre y la fecha.
 import { readFileSync } from 'node:fs'
+import { calcularEncuadre } from '../altar-foto.js'
 import { renderPdf } from '../pdf.js'
 import { esc, fechaLarga, FUENTES_CSS } from '../pdf-recursos.js'
 import { puestoReverso } from '../cedula-arte.js'
@@ -165,7 +166,7 @@ export function htmlAltar(datos) {
 
 // Se ejecuta dentro de Chromium, después de cargar fuentes e imágenes.
 // Si el primer plano no cabe en el arco, mostrar la foto entera en un marco recto.
-async function ajustar({ sujeto, completa, nombre, fecha, cantidad }) {
+async function ajustar({ encuadre, nombre, fecha, cantidad }) {
   const fotos = [...document.querySelectorAll('.foto')]
   for (const img of fotos.slice(1)) img.src = fotos[0].src
   await Promise.all(Array.from(document.images, img => img.decode()))
@@ -178,20 +179,7 @@ async function ajustar({ sujeto, completa, nombre, fecha, cantidad }) {
   const {naturalWidth:w, naturalHeight:h} = document.querySelector('.foto')
   const marco = document.querySelector('.arco')
   const mw = marco.offsetWidth, mh = marco.offsetHeight
-  const proporcion = mw/mh
-  const ancho = Math.min(1,h*proporcion/w), alto = Math.min(1,w/proporcion/h)
-  const dentro = (v,max) => Math.max(0,Math.min(max,v))
-  let x = (1-ancho)*.5, y = (1-alto)*.32
-  if (sujeto) {
-    x = dentro((sujeto.x0+sujeto.x1-ancho)/2,1-ancho)
-    const paisaje = document.body.classList.contains('horizonte')
-    y = dentro(sujeto.y0 - (paisaje ? .05 : .12)*alto,1-alto)
-    const dx = Math.max(x-sujeto.x0+ancho/2,sujeto.x1-x-ancho/2)/(ancho/2)
-    const dy = Math.max(0,1-(sujeto.y0-y)/(.4*alto))
-    const arco = document.body.matches('.jardin,.azahar')
-    completa ||= dx>1 || (arco && dx*dx+dy*dy > 1) ||
-      (paisaje ? sujeto.y0 + (sujeto.y1-sujeto.y0)*.55 : sujeto.y1) > y+alto+.02
-  }
+  const {completa,x,y,zoom} = encuadre
   const primera = document.querySelector('.nombre span')
   const espacio = primera.parentElement.clientWidth - 24
   let px = parseFloat(getComputedStyle(primera).fontSize)
@@ -204,12 +192,14 @@ async function ajustar({ sujeto, completa, nombre, fecha, cantidad }) {
       img.parentElement.style.borderRadius = '0'
       img.style.objectFit = 'contain'
     } else {
-      img.style.objectPosition = (ancho===1 ? 50 : 100*x/(1-ancho))+'% '+(alto===1 ? 50 : 100*y/(1-alto))+'%'
+      img.style.objectPosition = x+'% '+y+'%'
+      img.style.transformOrigin = x+'% '+y+'%'
+      img.style.transform = 'scale('+zoom+')'
     }
   }
   // Medida física del puesto mayor. Usar los píxeles originales, sin inflar la cifra.
-  const ppp = Math.floor((completa ? Math.max : Math.min)(w/(mw/880*249.151/72),h/(mh/576*163.497/72)))
-  return {ancho:w, alto:h, ppp, completa, tamano:px}
+  const ppp = Math.floor((completa ? Math.max : Math.min)(w/(mw/880*249.151/72),h/(mh/576*163.497/72))/zoom)
+  return {ancho:w, alto:h, ppp, completa, tamano:px, encuadre}
 }
 
 export async function imprimirAltar(datos, encuadre = { completa:false }) {
@@ -218,7 +208,13 @@ export async function imprimirAltar(datos, encuadre = { completa:false }) {
     html: htmlAltar(datos), formato:'A4',
     preparar: async page => {
       await page.setViewport({width:810,height:1130,deviceScaleFactor:3})
-      medidas = await page.evaluate(ajustar, {...encuadre, nombre:datos.nombre,
+      const dimensiones = await page.evaluate(async () => {
+        const foto = document.querySelector('.foto')
+        await foto.decode()
+        return {w:foto.naturalWidth,h:foto.naturalHeight,mw:foto.parentElement.offsetWidth,mh:foto.parentElement.offsetHeight}
+      })
+      const ventana = calcularEncuadre(dimensiones,datos.estilo || ESTILO_INICIAL,encuadre)
+      medidas = await page.evaluate(ajustar, {encuadre:ventana, nombre:datos.nombre,
         fecha:fechaLarga(datos.fecha), cantidad:datos.cantidad})
       const elemento = await page.$('.puesto')
       prueba = Buffer.from(await elemento.screenshot({type:'jpeg',quality:92}))
