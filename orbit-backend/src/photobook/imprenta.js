@@ -62,7 +62,7 @@ function pintarFoto(pos, m, indice) {
     ' cm /Cliente' + indice + ' Do'
 }
 
-async function componerPDF(variante, nombre, posiciones, imagenes, carpeta) {
+async function componerPDF(variante, nombre, posiciones, imagenes, carpeta, tmp) {
   const estilo = DISENOS[variante]
   const doc = await PDFDocument.load(await readFile(recurso(variante, 'pdf')))
   doc.setTitle(nombre + ' | ' + estilo.titulo)
@@ -71,6 +71,8 @@ async function componerPDF(variante, nombre, posiciones, imagenes, carpeta) {
   for (const bytes of imagenes) fotos.push(await doc.embedJpg(bytes))
   const impresas = new Set()
   const caras = doc.getPages()
+  if (caras.length !== 2 || caras.some(p => p.getWidth() !== 906.75 || p.getHeight() !== 1275.75 || p.getRotation().angle !== 0))
+    throw new Error('El PDF de imprenta debe tener dos caras del tamaño del pliego original')
   const textos = caras.map(p => {
     const recursos = p.node.Resources()
     recursos.lookup(key('Font')).set(key('Mascota'), rot.ref)
@@ -89,11 +91,10 @@ async function componerPDF(variante, nombre, posiciones, imagenes, carpeta) {
     return contenido
   })
   if (impresas.size !== CANTIDAD) throw new Error('El pliego no contiene las 29 fotos')
-  const ruta = tipo => path.join(carpeta, variante + '-' + tipo + '.pdf')
-  await writeFile(ruta('pliego'), await doc.save())
+  await writeFile(path.join(carpeta, variante + '-pliego.pdf'), await doc.save())
 
-  // Reseparar las caras sin rasterizar. Los márgenes técnicos solo se imprimen
-  // en el pliego, nunca en la copia para leer en pantalla.
+  // La copia en orden de lectura solo se usa para renderizar la lámina.
+  // Queda fuera de la carpeta de descarga y se elimina con los temporales.
   const { width, height } = caras[0].getSize()
   const w = width / 2, h = height / 4
   const contenidos = textos.map(s => doc.context.register(
@@ -114,8 +115,9 @@ async function componerPDF(variante, nombre, posiciones, imagenes, carpeta) {
   doc.removePage(1)
   doc.removePage(0)
   for (const pagina of paginas) doc.addPage(pagina)
-  await writeFile(ruta('libro'), await doc.save())
-  return ruta('libro')
+  const lectura = path.join(tmp, 'lectura.pdf')
+  await writeFile(lectura, await doc.save())
+  return lectura
 }
 
 async function lamina(libro, destino, tmp) {
@@ -153,8 +155,8 @@ export async function generarOficiales({ fotos, nombre, carpeta, progreso = asyn
       await progreso('Armando ' + titulo)
       const { posiciones, plan } = planOficial(fotos, v, portadas)
       portadas.add(fotos[posiciones.find(p => p.pag === 1).indice].src)
-      const libro = await componerPDF(v, mascota, posiciones, imagenes, carpeta)
-      await progreso('Revisando las 16 páginas de ' + titulo)
+      const libro = await componerPDF(v, mascota, posiciones, imagenes, carpeta, tmp)
+      await progreso('Preparando la vista de ' + titulo)
       await lamina(libro, path.join(carpeta, v + '-lamina.jpg'), tmp)
       const detalle = posiciones.map(({ pag, foto, dpi }) => ({ pag, foto, dpi }))
       versiones[v] = { titulo, paginas: plan.length, plan, sobrantes: [], cortes: [],

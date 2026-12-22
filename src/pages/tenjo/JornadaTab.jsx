@@ -9,8 +9,9 @@ import { Modal } from '@/components/ui/dialog'
 import { Select } from '@/components/ui/select'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { db } from '@/lib/supabase'
-import { FECHA_CORTE } from '@/lib/constants'
+import { db, dbTodo } from '@/lib/supabase'
+import { leerJornadaTenjo } from '@/lib/jornadaTenjo'
+import { useLecturaSerial } from '@/lib/useLecturaSerial'
 import { orbitApi } from '@/lib/orbitApi'
 import { subirEvidencia } from '@/lib/evidencias'
 import { prepararEvidencia } from '@/lib/evidenciaInicio'
@@ -79,9 +80,8 @@ function Chip({ cfg, fallback }) {
 
 export default function JornadaTab({ config, personalData, canPlan, personal, onChanged }) {
   const { confirm, alert: showAlert } = useConfirm()
-  const [lotes,    setLotes]    = useState(undefined)
-  const [items,    setItems]    = useState({}) // { lote_id: [...] }
-  const [sinTabla, setSinTabla] = useState(false)
+  const [{ lotes, items }, setJornada] = useState({ lotes: undefined, items: {} })
+  const [errorCarga, setErrorCarga] = useState(null)
   const [saving,   setSaving]   = useState(false)
 
   // Filtros de la jornada + colapso por lote
@@ -116,26 +116,20 @@ export default function JornadaTab({ config, personalData, canPlan, personal, on
   // ve al entrar, con el cubículo donde está cada mascota.
   const [visitasHoy,     setVisitasHoy]     = useState([])
 
-  const cargar = useCallback(async () => {
-    try { setVisitasHoy(await cargarVisitasTenjo({ fecha: today() })) }
-    catch { setVisitasHoy([]) } // tabla aún sin migrar: la Jornada sigue funcionando
-    const { data: ls, error } = await db.from('lotes_tenjo')
-      .select('*')
-      .in('estado', ['CONFIRMADO', 'EN_EJECUCION'])
-      .order('fecha_jornada', { ascending: true })
-    if (error) { setSinTabla(true); setLotes(null); return }
-    setLotes(ls || [])
-    const map = {}
-    for (const l of (ls || [])) {
-      const { data: its } = await db.from('lotes_tenjo_items')
-        .select('*, cubiculos(id, codigo, zona, talla, numero), servicios!inner(tipo_acompanamiento, notas, recogidas(notas, contacto_telefono), planes(nombre, codigo, tipo_proceso), mascotas(nombre, peso_kg, especies(nombre), clientes(nombre, apellido, whatsapp)))')
-        .gte('servicios.fecha_ingreso', FECHA_CORTE)
-        .eq('lote_id', l.id)
-        .order('created_at', { ascending: true })
-      map[l.id] = its || []
+  const cargar = useLecturaSerial(async () => {
+    try {
+      const [jornada, visitas] = await Promise.all([
+        leerJornadaTenjo(db, dbTodo),
+        // La tabla de visitas es opcional en instalaciones sin la migración 059.
+        cargarVisitasTenjo({ fecha: today() }).catch(() => null),
+      ])
+      setJornada(jornada)
+      if (visitas) setVisitasHoy(visitas)
+      setErrorCarga(null)
+    } catch (error) {
+      setErrorCarga(error)
     }
-    setItems(map)
-  }, [])
+  })
 
   useEffect(() => { cargar() }, [cargar])
 
@@ -163,7 +157,14 @@ export default function JornadaTab({ config, personalData, canPlan, personal, on
     }
   }, [lotes, initColapso])
 
-  if (sinTabla) return <SetupNotice />
+  if (!lotes && ['42P01', 'PGRST205'].includes(errorCarga?.code)) return <SetupNotice />
+  const avisoCarga = errorCarga && (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      <span>No se pudo actualizar la jornada. {lotes?.length ? 'Se muestra la última lectura completa. Actualiza antes de continuar.' : 'Vuelve a intentar la carga.'}</span>
+      <Button size="sm" variant="secondary" onClick={() => cargar()}>Reintentar</Button>
+    </div>
+  )
+  if (avisoCarga && !lotes?.length) return avisoCarga
   if (lotes === undefined) return <div className="flex items-center justify-center h-40 gap-3"><div className="spinner" /><span className="text-sm text-ink3">Cargando jornada…</span></div>
 
   async function updateItem(item, cambios, recargar = true) {
@@ -534,6 +535,7 @@ export default function JornadaTab({ config, personalData, canPlan, personal, on
 
   return (
     <div className="space-y-5">
+      {avisoCarga}
       {/* ── Visitas de clientes programadas para hoy ── */}
       {visitasHoy.length > 0 && (
         <div className="bg-surface border-2 rounded-2xl shadow-sm" style={{ borderColor: '#C4B5FD' }}>

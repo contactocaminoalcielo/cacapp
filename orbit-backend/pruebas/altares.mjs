@@ -36,7 +36,7 @@ test('Altar de vida del portal a Producción con PostgreSQL y Chromium', {skip:!
     CREATE TABLE servicios (id uuid PRIMARY KEY,mascota_id uuid,estado text,fecha_ingreso date,fecha_limite_entrega date);
     CREATE TABLE recordatorios (id uuid PRIMARY KEY,nombre text,nombre_cliente text,requiere_imagen boolean,solo_nombre boolean,max_fotos int);
     CREATE TABLE servicio_recordatorios (id uuid PRIMARY KEY,servicio_id uuid,recordatorio_id uuid,estado text,
-      origen text,cantidad int,imagen_cliente_url text,imagenes_cliente_urls text[]);
+      origen text,cantidad int,imagen_cliente_url text,imagenes_cliente_urls text[],created_at timestamptz DEFAULT now());
     CREATE TABLE oferta_respuestas (oferta_id uuid,servicio_id uuid,servicio_recordatorio_id uuid);
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO orbit_backend;
   `)
@@ -47,7 +47,7 @@ test('Altar de vida del portal a Producción con PostgreSQL y Chromium', {skip:!
   await db.query("INSERT INTO mascotas VALUES($1,'Luna','2026-01-01')",[m])
   await db.query("INSERT INTO servicios VALUES($1,$2,'EN_PRODUCCION','2026-07-01',NULL)",[s,m])
   await db.query("INSERT INTO recordatorios VALUES($1,'Recuerdo','Altar de vida',true,false,1)",[r])
-  await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'EN_PROCESO','PLAN',1,NULL,NULL)",[i,s,r])
+  await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'EN_PROCESO','PLAN',1,NULL,NULL,'2026-12-22 11:15:00-05')",[i,s,r])
   const app = express()
   app.use(express.json())
   const elaborar = (row,config)=>elaborarAltar(row,config,{
@@ -78,6 +78,7 @@ test('Altar de vida del portal a Producción con PostgreSQL y Chromium', {skip:!
   assert.equal(estado,'REVISION')
   assert.equal(informe.length,6)
   assert.match(informe[1].texto,/Jardín de azahar/)
+  assert.match(informe[3].texto,/Luna · enero de 2026\./)
   assert.ok((await db.query('SELECT duracion_ms FROM studio_altares')).rows[0].duracion_ms > 0)
   assert.equal(await procesarAltares(db),0)
   const ruta = '/pdf?version='+version
@@ -94,6 +95,29 @@ test('Altar de vida del portal a Producción con PostgreSQL y Chromium', {skip:!
   const pdf = Buffer.from(await (await api(ruta,'PRODUCTOR')).arrayBuffer())
   assert.equal(pdf.subarray(0,5).toString(),'%PDF-')
   await db.query('RESET ROLE')
+  // El pedido anterior recibe su foto después del cambio. Debe conservar el día.
+  await db.query('BEGIN')
+  const [m2,s2,i2] = Array.from({length:3},()=>randomUUID())
+  await db.query("INSERT INTO mascotas VALUES($1,'Bruno','2026-02-12')",[m2])
+  await db.query("INSERT INTO servicios VALUES($1,$2,'EN_PRODUCCION','2026-07-01',NULL)",[s2,m2])
+  await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'EN_PROCESO','PLAN',1,$4,NULL,'2026-12-22 11:14:59-05')",
+    [i2,s2,r,foto.replace(s,s2).replace(i,i2)])
+  await db.query("UPDATE studio_config SET valor='{}' WHERE clave='agentes'")
+  assert.equal(await procesarAltares(db,elaborar),1)
+  const {rows:[otro]} = await db.query('SELECT version,informe FROM studio_altares WHERE item=$1',[i2])
+  assert.match(otro.informe[3].texto,/Bruno · 12\/02\/2026/)
+  await db.query("UPDATE studio_altares SET estado='APROBADO',aprobado_en=now() WHERE item=$1",[i2])
+  await db.query('SET LOCAL ROLE orbit_backend')
+  const opciones = await (await api('/companeros?version='+version,'PRODUCTOR')).json()
+  assert.deepEqual(opciones,[{id:i2,version:otro.version,nombre:'Bruno',mesAnio:'febrero de 2026',cantidad:1}])
+  const lote = await fetch('http://127.0.0.1:'+server.address().port+'/studio/altares/lote',{
+    method:'POST',headers:{rol:'PRODUCTOR','Content-Type':'application/json'},
+    body:JSON.stringify({items:[{id:i,version},{id:i2,version:otro.version}]})})
+  assert.equal(lote.status,200)
+  assert.equal(Buffer.from(await lote.arrayBuffer()).subarray(0,5).toString(),'%PDF-')
+  assert.deepEqual(Buffer.from(await (await api(ruta)).arrayBuffer()),pdf)
+  assert.equal(await procesarAltares(db,elaborar),0)
+  await db.query('ROLLBACK')
   await db.query("UPDATE studio_config SET valor='{}' WHERE clave='agentes'")
   await db.query('UPDATE servicio_recordatorios SET imagen_cliente_url=$1,imagenes_cliente_urls=array[$1]::text[]',[foto.replace('a.jpg','b.jpg')])
   assert.equal((await api(ruta)).status,409)

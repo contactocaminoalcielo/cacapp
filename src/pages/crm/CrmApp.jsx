@@ -4,7 +4,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, Navigate, useLocation, Link } from 'react-router-dom'
 import {
-  LayoutDashboard, CalendarClock, Building2, Target, LifeBuoy, MessageCircle, Award,
+  LayoutDashboard, CalendarClock, Building2, Target, LifeBuoy, MessageCircle, Award, Wand2,
   FolderOpen, ClipboardList, Settings, ArrowLeft, LogOut, Menu, X, Bell, MapPin, Megaphone, UserPlus,
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
@@ -41,6 +41,7 @@ const MENU = [
   { to: '/crm/hitos',        label: 'Hitos y gracias', icon: Award, badge: 'hitos' },
   { to: '/crm/recursos',     label: 'Recursos y plantillas', icon: FolderOpen },
   { to: '/crm/servicios',    label: 'Servicios (consulta)', icon: ClipboardList },
+  { to: '/studio',           label: 'Orbit Studio',    icon: Wand2 },
   { to: '/crm/ajustes',      label: 'Ajustes',         icon: Settings },
 ]
 

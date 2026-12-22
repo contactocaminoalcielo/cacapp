@@ -1,12 +1,13 @@
 // Configuración de rutas y permisos por rol
 // isTecnico: true → ve TecnicoApp (vista móvil de campo)
-// routes: Set de rutas del AppShell permitidas (solo aplica si isTecnico es false)
+// routes: rutas permitidas. En la aplicación de campo Studio se abre desde el encabezado.
 
 // ADMIN y COORDINADOR comparten exactamente la misma configuración:
 // el coordinador tiene los mismos permisos que el admin (sigue llamándose
 // COORDINADOR). Cualquier ruta nueva que se agregue aquí aplica a ambos.
 const ACCESO_TOTAL = {
   isTecnico:  false,
+  gestionaStudio: true,
   redirectTo: '/',
   routes: new Set([
     '/', '/kanban', '/registro', '/calendario', '/cuarto-frio',
@@ -38,12 +39,12 @@ export const ROLE_CONFIG = {
   TECNICO: {
     isTecnico:  true,
     redirectTo: '/tecnico',
-    routes:     new Set([]),
+    routes:     new Set(['/studio']),
   },
   MENSAJERO: {
     isTecnico:  true,
     redirectTo: '/tecnico',
-    routes:     new Set([]),
+    routes:     new Set(['/studio']),
   },
   PRODUCTOR: {
     isTecnico:  false,
@@ -56,12 +57,12 @@ export const ROLE_CONFIG = {
     // Bandeja de WhatsApp (pedido de David, 21-oct): SOLO la línea de familias,
     // para atender. El backend le fija la línea y le cierra plantillas en Meta,
     // materiales, bloqueo y campañas (BANDEJA_ACOTADA en orbit-backend/src/index.js).
-    routes:     new Set(['/', '/kanban', '/calendario', '/tenjo', '/produccion', '/imagenes', '/nps', '/digitales', '/inventario', '/compras-recordatorios', '/cedulas', '/whatsapp', '/redes']),
+    routes:     new Set(['/', '/kanban', '/calendario', '/tenjo', '/produccion', '/studio', '/imagenes', '/nps', '/digitales', '/inventario', '/compras-recordatorios', '/cedulas', '/whatsapp', '/redes']),
   },
   OPERARIO: {
     isTecnico:  false,
     redirectTo: '/tenjo',
-    routes:     new Set(['/tenjo']),
+    routes:     new Set(['/tenjo', '/studio']),
   },
   // Área comercial (migr. 180): vive en el CRM. Gestión solo para CONSULTAR
   // (allí no tiene permisos de edición: `canEdit` es de coordinación/admin).
@@ -70,7 +71,7 @@ export const ROLE_CONFIG = {
   COMERCIAL: {
     isTecnico:  false,
     redirectTo: '/crm',
-    routes:     new Set(['/crm', '/gestion']),
+    routes:     new Set(['/crm', '/gestion', '/studio']),
   },
 }
 

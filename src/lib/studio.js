@@ -222,10 +222,15 @@ export async function cargarCatalogo() {
 }
 
 /** Lo que está por diseñar: recordatorios con foto, pendientes o en proceso. */
-export async function cargarCola() {
+export async function cargarCola({ soloConsulta = false } = {}) {
+  // El resumen del equipo no necesita enlaces de fotos ni datos de mascotas.
   const { data, error } = await db
     .from('servicio_recordatorios')
-    .select(`
+    .select(soloConsulta ? `
+      id, estado,
+      recordatorios!inner ( nombre, nombre_cliente, solo_nombre ),
+      servicios!inner ( fecha_limite_entrega, estado )
+    ` : `
       id, estado, created_at, imagen_cliente_url, imagenes_cliente_urls,
       recordatorios!inner ( id, nombre, nombre_cliente, categoria, requiere_imagen, solo_nombre, max_fotos ),
       servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, estado,
@@ -317,10 +322,11 @@ export async function cargarPhotobookPrueba(id) {
  *   `disponible: false` = la tabla no existe todavía (falta la migración 257):
  *   la pantalla lo dice y no ofrece generar.
  */
-export async function cargarTrabajos() {
+export async function cargarTrabajos({ soloConsulta = false } = {}) {
   const { data, error } = await db
     .from('studio_trabajos')
-    .select('id, servicio_recordatorio_id, estado, progreso, error, resultado, elegida, created_at')
+    .select(soloConsulta ? 'servicio_recordatorio_id, estado, elegida' :
+      'id, servicio_recordatorio_id, estado, progreso, error, resultado, elegida, created_at')
     .order('created_at', { ascending: false })
     .limit(500)
   if (error) {

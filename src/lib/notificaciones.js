@@ -1,5 +1,6 @@
 // src/lib/notificaciones.js — helpers para el sistema de notificaciones internas
 import { db } from '@/lib/supabase'
+import { compartirLectura } from '@/lib/sondeos'
 
 export const TIPOS = {
   TECNICO_INICIO_RUTA:  'TECNICO_INICIO_RUTA',    // técnico → coordinador
@@ -23,26 +24,30 @@ export async function crearNotificacion({ para_personal_id, de_personal_id, tipo
     servicio_id,
     datos,
   })
+  obtenerNoLeidas.invalidar(para_personal_id)
   if (error) console.error('[notif] Error creando notificación:', error.message)
 }
 
-/** Obtener notificaciones no leídas de un usuario */
-export async function obtenerNoLeidas(personalId) {
+/** La campana y las alertas de Kanban pueden pedir la misma lista a la vez. */
+export const obtenerNoLeidas = compartirLectura(async personalId => {
+  if (!personalId) return []
   const { data } = await db.from('notificaciones')
-    .select('*, servicios(mascotas(nombre,especies(nombre)),planes(nombre))')
+    .select('id, tipo, titulo, mensaje, servicio_id, datos, created_at, servicios(mascotas(nombre))')
     .eq('para_personal_id', personalId)
     .eq('leido', false)
     .order('created_at', { ascending: false })
     .limit(20)
   return data || []
-}
+})
 
 /** Marcar como leída */
 export async function marcarLeida(id) {
   await db.from('notificaciones').update({ leido: true }).eq('id', id)
+  obtenerNoLeidas.invalidar()
 }
 
 /** Marcar todas como leídas para un usuario */
 export async function marcarTodasLeidas(personalId) {
   await db.from('notificaciones').update({ leido: true }).eq('para_personal_id', personalId).eq('leido', false)
+  obtenerNoLeidas.invalidar(personalId)
 }

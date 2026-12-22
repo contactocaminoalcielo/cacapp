@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, Download, RefreshCw } from 'lucide-react'
+import { CheckCircle2, Download, Printer, RefreshCw } from 'lucide-react'
 import { AGENTES } from '@/lib/studio'
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Modal } from '@/components/ui/dialog'
@@ -25,7 +25,7 @@ export function DisenoAltar({ estilo, cambiar, abrirCola, sucio }) {
       <section className="studio-card space-y-4 p-5">
         <div>
           <h2 className="font-serif text-[24px] text-[#0B1D4F]">Altar de vida</h2>
-          <p className="mt-1 text-[13px] text-gray-600">La foto de la familia, el nombre y la fecha de fallecimiento de la ficha son los únicos datos que cambian.</p>
+          <p className="mt-1 text-[13px] text-gray-600">Los altares nuevos muestran la foto, el nombre y solo el mes y el año de fallecimiento. Los pedidos anteriores conservan su fecha original.</p>
         </div>
         <div className="space-y-2">
           {estilos.map(([k,t,nota,img]) => (
@@ -52,9 +52,9 @@ export function DisenoAltar({ estilo, cambiar, abrirCola, sucio }) {
         </div>
         <div className="bg-[#edf0e9] p-5 sm:p-10">
           <img className="mx-auto w-full max-w-[620px] shadow-xl" src={dorso ? reverso : actual[3]}
-            alt={dorso ? 'Reverso original con el logo de Camino al Cielo' : `Frente de muestra de Luna con el diseño ${actual[1]}`} />
+            alt={dorso ? 'Reverso original con el logo de Camino al Cielo' : `Frente de muestra con el diseño ${actual[1]}`} />
         </div>
-        <p className="p-4 text-xs leading-5 text-gray-600">Muestra ficticia · A4 al 100 % · Hasta dos copias de aprox. 88 × 57 mm por hoja. El reverso conserva los puestos invertidos de cédulas.</p>
+        <p className="p-4 text-xs leading-5 text-gray-600">Muestra ficticia · A4 al 100 % · Cada altar mide aprox. 88 × 57 mm. Puedes imprimir dos copias del mismo altar o dos mascotas distintas en una hoja.</p>
       </section>
     </div>
   )
@@ -67,23 +67,95 @@ export const TITULOS = {
 
 const base = '/studio/altares/'
 
-function Descargar({ id, version }) {
+function etiquetaAltar({ nombre, mesAnio, id }) {
+  return [nombre, mesAnio, '#' + String(id).slice(0,8)].filter(Boolean).join(' · ')
+}
+
+function Descargar({ id, version, nombre, mesAnio, cantidad }) {
   const [error,setError] = useState('')
   const [ocupado,setOcupado] = useState(false)
-  async function descargar() {
+  const [lote,setLote] = useState(false)
+  const [opciones,setOpciones] = useState(null)
+  const [seleccion,setSeleccion] = useState('')
+  const [intento,setIntento] = useState(0)
+  const descarga = useRef(null)
+  const segunda = opciones?.find(o => String(o.id) === seleccion)
+
+  useEffect(() => () => descarga.current?.abort(), [])
+  useEffect(() => {
+    if (!lote) return
+    let activo = true
+    orbitApi(base+id+'/companeros?version='+encodeURIComponent(version)).then(lista => {
+      if (activo) setOpciones(lista.filter(o => o.id !== id))
+    }).catch(e => {
+      if (activo) { setError(e.message); setOpciones([]) }
+    })
+    return () => { activo = false }
+  }, [id,version,lote,intento])
+
+  function reiniciar() {
+    setSeleccion(''); setOpciones(null); setError('')
+    setIntento(i => i+1)
+  }
+
+  async function descargar(otra) {
+    const ctrl = new AbortController()
+    descarga.current = ctrl
     setError(''); setOcupado(true)
     try {
-      const blob = await orbitApiBlob(base+id+'/pdf?version='+version)
+      const blob = otra
+        ? await orbitApiBlob(base+'lote', {
+            method:'POST', signal:ctrl.signal,
+            body:{ items:[{id,version}, {id:otra.id,version:otra.version}] },
+          })
+        : await orbitApiBlob(base+id+'/pdf?version='+encodeURIComponent(version), {signal:ctrl.signal})
+      if (ctrl.signal.aborted) return
       if (blob.type !== 'application/pdf') throw Error('No llegó un PDF válido.')
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = 'Altar-'+id+'.pdf'
+      a.download = otra ? 'Altares-'+id+'-'+otra.id+'.pdf' : 'Altar-'+id+'.pdf'
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 30000)
-    } catch (e) { setError(e.message) } finally { setOcupado(false) }
+    } catch (e) {
+      if (ctrl.signal.aborted) return
+      if (otra && e.status === 409) reiniciar()
+      setError(e.message)
+    } finally { setOcupado(false) }
   }
-  return <div>
-    <Button onClick={descargar} disabled={ocupado}><Download size={15}/> Descargar PDF del altar</Button>
+  return <div className="w-full min-w-0 space-y-2 sm:max-w-md">
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" onClick={() => descargar()} disabled={ocupado} className="min-h-11 grow">
+        <Download size={15}/> Descargar PDF del altar
+      </Button>
+      <Button type="button" variant="secondary" aria-expanded={lote} disabled={ocupado} className="min-h-11 grow"
+        onClick={() => { reiniciar(); setLote(!lote) }}>
+        <Printer size={15}/> Imprimir dos mascotas
+      </Button>
+    </div>
+    {lote && <section aria-label="Impresión de dos mascotas" className="space-y-3 rounded-xl border border-blue-100 bg-white p-3 text-sm text-blue-950">
+      <p className="break-words"><strong className="block">Primera mascota</strong>{etiquetaAltar({nombre,mesAnio,id})}</p>
+      {!opciones ? <p role="status">Buscando otros altares aprobados…</p> :
+        opciones.length ? <>
+          <label className="block font-bold">Segunda mascota
+            <select value={seleccion} disabled={ocupado} onChange={e => { setSeleccion(e.target.value); setError('') }}
+              className="mt-1 block min-h-11 w-full rounded-lg border border-blue-200 bg-white px-2 text-base font-normal focus:ring-2 focus:ring-blue-600">
+              <option value="">Elige otro altar aprobado</option>
+              {opciones.map(o => <option key={o.id} value={o.id}>{etiquetaAltar(o)}</option>)}
+            </select>
+          </label>
+          <p>Una copia por mascota en una hoja A4 al 100 %. Para el reverso usa la configuración de cédulas con los puestos invertidos.</p>
+          {(cantidad > 1 || segunda?.cantidad > 1) && <p className="font-medium text-amber-900">El pedido incluye más copias. Imprime las restantes por separado.</p>}
+          <Button type="button" disabled={!segunda || ocupado} className="min-h-11 w-full" onClick={() => descargar(segunda)}>
+            <Download size={15}/> Descargar PDF del lote
+          </Button>
+        </> : <>
+          {!error && <p role="status">Todavía no hay otro altar aprobado para esta hoja.</p>}
+          <Button type="button" variant="secondary" className="min-h-11" disabled={ocupado} onClick={reiniciar}>
+            <RefreshCw size={15}/> Actualizar lista
+          </Button>
+        </>}
+    </section>}
+    {ocupado && <p role="status" className="text-sm">Preparando el PDF…</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </div>
 }
@@ -99,7 +171,7 @@ export function AltarProduccion({ id, foto }) {
     return () => { activo = false }
   },[id,foto,contador])
   return <div className="space-y-2 rounded-xl bg-blue-50 p-3 text-sm text-blue-950">
-    {dato?.estado === 'APROBADO' ? <Descargar {...dato}/> :
+    {dato?.estado === 'APROBADO' ? <Descargar key={dato.id+'-'+dato.version} {...dato}/> :
       <div className="flex items-center justify-between gap-2">
         <span>{error || dato?.motivo || (dato ? 'Orbit Studio · ' + TITULOS[dato.estado] : 'Consultando el altar…')}</span>
         <button type="button" onClick={() => setContador(c => c+1)} className="min-h-11 cursor-pointer font-bold">Actualizar</button>
@@ -229,12 +301,12 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar }) {
             </figure>)}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="max-w-md text-sm text-slate-600">Comprueba nombre, fecha, rostro y orejas. Imprime en A4 al 100 % con los ajustes de cédulas.</p>
+          <p className="max-w-md text-sm text-slate-600">Comprueba el nombre, el mes, el año, el rostro y las orejas. Imprime en A4 al 100 % con los ajustes de cédulas.</p>
           {estado==='REVISION' && <div className="flex flex-wrap gap-2">
             <Button variant="secondary" disabled={ocupado || !original?.url} onClick={()=>setEditar(true)}>Ajustar foto</Button>
             <Button disabled={!prueba?.url || ocupado} onClick={() => accion('aprobar')}><CheckCircle2 size={16}/> Aprobar para imprimir</Button>
           </div>}
-          {estado==='APROBADO' && <Descargar id={id} version={version}/>}
+          {estado==='APROBADO' && <Descargar key={id+'-'+version} {...altar}/>}
         </div>
         <h3 className="text-sm font-bold text-[#0B1D4F]">Control de calidad · {alertas ? alertas===1?'1 aviso':alertas+' avisos':'Sin avisos'}</h3>
         <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

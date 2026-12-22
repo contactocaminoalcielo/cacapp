@@ -1,14 +1,15 @@
 import { createContext, useContext, useState, useEffect } from 'react'
 import { cargarContadores } from '@/lib/lecturasOperativas'
-import { lecturaSerial } from '@/lib/lecturas'
+import { sondearVisible } from '@/lib/sondeos'
 import { useAuth } from '@/contexts/AuthContext'
 import { useChatWa } from '@/contexts/ChatWaContext'
 import { orbitApi } from '@/lib/orbitApi'
 
-const BadgesContext = createContext({ kanban: 0, produccion: 0, imagenes: 0, nps: 0, whatsapp: 0 })
+const inicial = { kanban: 0, produccion: 0, imagenes: 0, nps: 0, whatsapp: 0 }
+const BadgesContext = createContext(inicial)
 
 export function BadgesProvider({ children }) {
-  const [badges, setBadges] = useState({ kanban: 0, produccion: 0, imagenes: 0, nps: 0, whatsapp: 0 })
+  const [badges, setBadges] = useState(inicial)
   const { personalData } = useAuth()
   const { todasConversaciones = [] } = useChatWa() || {}
   // La bandeja de WhatsApp es de coordinación: PRODUCTOR y OPERARIO también
@@ -20,27 +21,23 @@ export function BadgesProvider({ children }) {
   const veVentasPost = ['COORDINADOR', 'ADMIN'].includes(personalData?.rol)
 
   useEffect(() => {
-    let vivo = true
-    const fetchBadges = lecturaSerial(async () => {
-      if (!vivo) return
+    setBadges(inicial)
+    if (!personalData?.id) return
+    return sondearVisible(60_000, async vigente => {
       const datos = { ...(await cargarContadores()) }
-      if (veWhatsapp) {
+      if (vigente() && veWhatsapp) {
         try { datos.redes = (await orbitApi('/redes/pendientes')).total }
         catch { /* Conservar el contador si se pierde la conexión. */ }
       }
       // Si el backend falla, la burbuja se queda como estaba: no tumba las demás.
-      if (veVentasPost) {
+      if (vigente() && veVentasPost) {
         try {
           const r = await orbitApi('/ventas-posteriores-pendientes')
           datos.ventasPosteriores = Number(r?.total) || 0
         } catch (e) { console.warn('[Badges] Ventas posteriores:', e.message) }
       }
-      if (vivo) setBadges(b => ({ ...b, ...datos }))
+      if (vigente()) setBadges(b => ({ ...b, ...datos }))
     })
-    const tick = () => fetchBadges().catch(error => console.error('[Badges] Refresco falló:', error))
-    tick()
-    const id = setInterval(tick, 60000)
-    return () => { vivo = false; clearInterval(id) }
   }, [personalData?.id, veVentasPost, veWhatsapp])
 
   // Mantener el total de TODAS las líneas, como antes. La línea seleccionada

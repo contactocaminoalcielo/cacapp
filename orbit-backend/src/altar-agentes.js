@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { prepararFoto } from './altar-foto.js'
-import { ESTILO_INICIAL, imprimirAltar } from './pdf-plantillas/altar.js'
+import { ESTILO_INICIAL, imprimirAltar, mesAnioAltar } from './pdf-plantillas/altar.js'
 
 const STORAGE = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/, '')
 const RECORTE = process.env.RECORTE_URL || 'http://orbit-recorte:8789'
@@ -112,7 +112,7 @@ export async function elaborarAltar(r, reglas, deps = {}) {
   const foto = 'data:image/jpeg;base64,' + preparada.imagen.toString('base64')
   const completa = !sujeto || !equipo.maquetador.activo
   const {pdf, prueba, medidas:m} = await (deps.imprimir || imprimirAltar)(
-    {nombre:r.nombre.trim(), fecha:r.fecha, cantidad:r.cantidad, foto, estilo:reglas.estilo},
+    {nombre:r.nombre.trim(), fecha:r.fecha, fechaCompleta:r.fecha_completa, cantidad:r.cantidad, foto, estilo:reglas.estilo},
     {sujeto:completa ? null : sujeto, completa, ajustes})
   if (pdf?.subarray(0,5).toString() !== '%PDF-' || !prueba?.length || !m.ppp) throw Error('PDF')
   const informe = []
@@ -137,7 +137,8 @@ export async function elaborarAltar(r, reglas, deps = {}) {
     : segura ? 'Ojos y hocico localizados. Se protegió la silueta de la cabeza.'
     : 'Rostro o bordes inciertos. Comprueba las orejas.'
   evaluar('maquetador', encuadre + revelado, manual || !segura || m.completa)
-  evaluar('redactor', `${r.nombre.trim()} · ${r.fecha.split('-').reverse().join('/')}. Datos de la ficha.`)
+  const fecha = r.fecha_completa ? r.fecha.split('-').reverse().join('/') : mesAnioAltar(r.fecha)
+  evaluar('redactor', `${r.nombre.trim()} · ${fecha}. Datos de la ficha.`)
   const minimo = 150 + Math.round(equipo.revisor.dial * 1.5)
   evaluar('revisor', `${m.ppp} ppp efectivos · mínimo ${minimo} ppp.${m.tamano < 42 ? ' Revisa el tamaño del nombre.' : ''}`, m.ppp < minimo || m.tamano < 42)
   evaluar('preprensa', `A4 · ${r.cantidad} copia(s) · ${Math.ceil(r.cantidad/2)*2} páginas · puestos invertidos.`)

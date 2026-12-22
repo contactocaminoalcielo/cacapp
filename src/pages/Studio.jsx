@@ -11,6 +11,8 @@ import { motion } from 'framer-motion'
 import { AlertTriangle, Bot, HardDrive, ListChecks, Palette, Sparkles } from 'lucide-react'
 import Topbar from '@/components/layout/Topbar'
 import { useAuth } from '@/contexts/AuthContext'
+import { getRoleConfig } from '@/lib/roles'
+import Consulta from './studio/Consulta'
 import { armarPiezas, cargarCatalogo, cargarCola, configInicial, guardarConfig, leerConfig } from '@/lib/studio'
 import Inicio from './studio/Inicio'
 import Agentes from './studio/Agentes'
@@ -27,6 +29,18 @@ const VISTAS = [
 
 export default function Studio() {
   const { personalData } = useAuth()
+  const rol = getRoleConfig(personalData?.rol)
+  if (!rol.routes.has('/studio')) return null
+  if (!rol.gestionaStudio) return (
+    <>
+      {!rol.isTecnico && <Topbar />}
+      <Consulta campo={rol.isTecnico} produccion={rol.routes.has('/produccion')} />
+    </>
+  )
+  return <Taller personalData={personalData} />
+}
+
+function Taller({ personalData }) {
   const [params, setParams] = useSearchParams()
   const vista = VISTAS.some(([k]) => k === params.get('v')) ? params.get('v') : 'inicio'
   const irA = useCallback((v, pieza) => {

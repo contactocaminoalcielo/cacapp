@@ -357,7 +357,7 @@ function InnerApp() {
           <div className="spinner" style={{ borderColor: '#C4A87A', borderTopColor: 'transparent' }} />
         </div>
       }>
-        <TecnicoApp />
+        {config.routes.has('/studio') && location.pathname === '/studio' ? <Studio /> : <TecnicoApp />}
       </Suspense>
     )
   }
