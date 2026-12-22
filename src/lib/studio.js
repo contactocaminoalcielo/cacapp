@@ -339,5 +339,9 @@ export const elegirVersion = (trabajoId, variante) =>
   orbitApi(`/studio/photobook/${trabajoId}/elegir`, { method: 'POST', body: { variante } })
 
 /** Archivos por diseño. El pliego se solicita después de elegir. */
-export const archivoPhotobook = (trabajoId, nombre, signal) =>
-  orbitApiBlob(`/studio/photobook/${trabajoId}/archivo/${nombre}`, { signal })
+export const archivoPhotobook = (trabajoId, nombre, signal) => {
+  // Express acepta la barra final. La CDN trata así la vista privada como
+  // una ruta dinámica y evita reutilizar errores almacenados para el JPG.
+  const sufijo = nombre.endsWith('-lamina.jpg') ? '/' : ''
+  return orbitApiBlob(`/studio/photobook/${trabajoId}/archivo/${nombre}${sufijo}`, { signal })
+}
