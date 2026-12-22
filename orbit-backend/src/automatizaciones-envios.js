@@ -27,6 +27,7 @@
 // Todo el filtrado va en SQL con LIMIT: estas tablas pasan de mil filas.
 import { pool, log } from './db.js'
 import { forzarContacto } from './seguimiento-imagenes.js'
+import { enviarSolicitud } from './imagenes.js'
 import { avisarVetRecogida } from './recogidas-aviso.js'
 import { avisarTecnicoAsignado } from './aviso-tecnico.js'
 import { enviarAvisoPlanta } from './plantas.js'
@@ -55,6 +56,28 @@ const PROPIETARIO = `TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,''
  * Son constantes del código: nada del usuario se interpola aquí.
  */
 const FUENTES = {
+  // Primer contacto (migr. 263). `cerrado`: ya no hay nada que repetir — la familia
+  // respondió, se canceló, o la cadena de contacto ya va por otro número.
+  imagenes_contacto1: `
+    SELECT ct.id, ct.servicio_id,
+           COALESCE(ct.enviado_en, ct.updated_at) AS fecha,
+           ct.estado, ct.ultimo_error AS error, sol.intentos::int AS intentos,
+           m.nombre AS mascota, ${PROPIETARIO} AS destinatario,
+           COALESCE(ct.whatsapp_destino, c.whatsapp) AS destino,
+           ct.message_id AS wamid, ct.estado_meta AS acuse_propio,
+           (CASE WHEN ct.automatico THEN 'Automático' ELSE 'Enviado por una persona' END) AS detalle,
+           jsonb_build_object('solicitud_id', ct.solicitud_id, 'updated_at', ct.updated_at,
+             'cerrado', sol.estado NOT IN ('POR_VALIDAR', 'ENVIADO', 'ERROR')
+               OR s.fecha_imagenes_recibidas IS NOT NULL
+               OR EXISTS (SELECT 1 FROM public.solicitud_imagenes_cadena k
+                           WHERE k.solicitud_id = ct.solicitud_id AND k.estado IN ('ENVIANDO', 'ENVIADO', 'LLEGO'))) AS extra
+      FROM public.solicitud_imagenes_contactos ct
+      JOIN public.solicitudes_imagenes sol ON sol.id = ct.solicitud_id
+      JOIN public.servicios s     ON s.id = ct.servicio_id
+      JOIN public.mascotas m      ON m.id_mascota = s.mascota_id
+      LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id
+     WHERE ct.numero = 1`,
+
   imagenes: `
     SELECT ct.id, ct.servicio_id,
            COALESCE(ct.enviado_en, ct.updated_at) AS fecha,
@@ -462,6 +485,8 @@ function relanzable(clave, r) {
   if (clave === 'evidencia_inicio') return no('Se revisa y envía desde Tenjo → Evidencias')
   // La cadena avanza sola con cada fallo; lo que queda es corregir el número del cliente.
   if (clave === 'cadena_imagenes') return no('La cadena sigue sola · corrige el WhatsApp del cliente')
+  // Va antes del acuse `failed`: aunque ese mensaje no llegara, el caso ya siguió.
+  if (clave === 'imagenes_contacto1' && r.extra?.cerrado) return no('Ya respondió, se cerró o se está intentando por otro número')
   if (r.estado === 'CANCELADO')  return no('Cancelado')
   if (r.acuse === 'failed')      return { relanzable: true }
   if (r.estado === 'ENVIADO') {
@@ -558,6 +583,14 @@ async function destrabar(sql, params) {
 }
 
 const RELANZAR = {
+  // `reintentar`: la solicitud puede estar en ENVIADO con un acuse `failed`.
+  async imagenes_contacto1(f, personal) {
+    const r = await enviarSolicitud({
+      solicitudId: f.extra?.solicitud_id, personalId: personal.id, body: { reintentar: true },
+    })
+    return r.body?.ok ? { ok: true } : { ok: false, status: r.status, error: r.body?.error }
+  },
+
   async imagenes(f, personal) {
     const { solicitud_id, numero } = f.extra || {}
     if (f.estado === 'ENVIANDO' || (f.estado === 'ENVIADO' && f.acuse === 'failed')) {

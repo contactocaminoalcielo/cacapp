@@ -1,6 +1,7 @@
 // Seguimiento automático de la solicitud de imágenes: 2º y 3er contacto.
 // Migración 044. Decisiones David 2026-07-14:
-//   - Contacto 1 = manual (bandeja, sin cambios). Contactos 2 y 3 = automáticos.
+//   - Contactos 2 y 3 = automáticos, aquí. El 1 sale por jobs/contacto1-imagenes.js
+//     (migr. 262) o lo manda una persona desde la bandeja.
 //   - Ancla ÚNICA = fecha de envío del contacto 1: C2 = +3 hábiles, C3 = +15 hábiles.
 //     No es una cadena: recalcular la fecha de un contacto siempre da lo mismo.
 //   - Agotados los 3 sin carga → solicitud SIN_RESPUESTA + alerta para llamar.
@@ -26,6 +27,7 @@ import {
   mensajeRecordatorio, LIMITE_META_CHARS,
 } from './reglas-imagenes.js'
 import { enviarPlantillaGenerica, consultarEstadoMensajeOperativo } from './whatsapp.js'
+import { explicarErrorWa } from './errores-wa.js'
 
 const MOD = 'SOLICITUDES_IMAGENES'
 
@@ -341,9 +343,14 @@ export async function resumenSeguimiento() {
     // `enviado_en` sí es timestamptz: es un instante, va en ISO sin problema.
     const { rows: contactos } = await client.query(
       `SELECT sc.solicitud_id, sc.numero, sc.estado, sc.automatico, sc.enviado_en,
-              sc.programado_para::text AS programado_para, sc.estado_meta, sc.ultimo_error
+              sc.programado_para::text AS programado_para, sc.ultimo_error,
+              -- El acuse real: Meta puede aceptar el mensaje y rechazarlo después.
+              COALESCE(wm.estado, sc.estado_meta) AS estado_meta, wm.error AS acuse_error
        FROM public.solicitud_imagenes_contactos sc
        JOIN public.solicitudes_imagenes sol ON sol.id = sc.solicitud_id
+       -- Solo las abiertas: de las ya recibidas nadie mira el acuse, y son la mayoría.
+       LEFT JOIN public.whatsapp_mensajes wm
+              ON wm.wa_message_id = sc.message_id AND sol.estado <> 'RECIBIDO'
        WHERE sol.estado <> 'CANCELADO'
        ORDER BY sc.numero ASC`
     )
@@ -370,7 +377,10 @@ export async function resumenSeguimiento() {
     )
 
     const porSolicitud = {}
-    for (const c of contactos) {
+    for (const { acuse_error, ...c } of contactos) {
+      if (c.estado === 'ERROR' || c.estado_meta === 'failed') {
+        c.explicacion = explicarErrorWa(acuse_error || c.ultimo_error)
+      }
       (porSolicitud[c.solicitud_id] ||= { contactos: [] }).contactos.push(c)
     }
     for (const p of plan) {

@@ -29,9 +29,13 @@
 # Reportes Grupales (Fase 5) — sincroniza reportes, marca vencidos y genera alertas.
 45 6 * * * root curl -s --max-time 300 -X POST -H "x-job-token: $(grep '^JOB_TOKEN=' /opt/orbit-backend/.env | cut -d= -f2-)" http://127.0.0.1:8787/jobs/grupales >> /var/log/orbit-backend-cron.log 2>&1
 
-# Solicitud de imagenes — prepara los contactos del dia (NO envia; una persona valida).
+# Solicitud de imagenes — prepara los contactos del dia (NO envia).
 # 07:00: la bandeja queda lista al comenzar la jornada. Recupera vencidos no procesados.
 0 7 * * * root curl -s --max-time 300 -X POST -H "x-job-token: $(grep '^JOB_TOKEN=' /opt/orbit-backend/.env | cut -d= -f2-)" http://127.0.0.1:8787/jobs/contactos-imagenes >> /var/log/orbit-backend-cron.log 2>&1
+
+# Primer contacto de imagenes (migr. 263) — envia lo preparado, en dia habil desde
+# IMAGENES_CONTACTO_1.hora_desde (9:00) hasta las 18:00. Se enciende en /automatizaciones.
+3-53/10 7-17 * * 1-5 root curl -s --max-time 300 -X POST -H "x-job-token: $(grep '^JOB_TOKEN=' /opt/orbit-backend/.env | cut -d= -f2-)" http://127.0.0.1:8787/jobs/contacto1-imagenes >> /var/log/orbit-backend-cron.log 2>&1
 
 # Seguimiento de imagenes — 2o contacto (+3 dias habiles) y 3er contacto (+15) desde
 # el envio del 1o; cierra SIN_RESPUESTA + alerta tras el 3o. SOLO dias habiles (L-V):

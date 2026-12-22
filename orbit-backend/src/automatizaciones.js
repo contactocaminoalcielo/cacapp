@@ -28,9 +28,28 @@ import { pool, log } from './db.js'
  */
 export const FLUJOS = [
   {
+    clave: 'imagenes_contacto1',
+    nombre: 'Solicitud de imágenes (primer contacto)',
+    descripcion: 'Le manda a la familia el enlace para subir las fotos, al siguiente día hábil del ingreso. La lista se arma a las 7:00 y sale desde las 9:00: en ese rato se puede cancelar la que no deba salir. Los números incluyen también lo que manda una persona desde Seguimiento de imágenes.',
+    quien: 'A la familia',
+    cron: 'Cada 10 min, 9:00 a 18:00, lunes a viernes (sin festivos)',
+    interruptor: { modulo: 'IMAGENES_CONTACTO_1', clave: 'activo' },
+    // Al encender, `arranque_desde` = hoy: las viejas sin enviar no salen de golpe.
+    arranqueAlEncender: true,
+    plantillaCfg: { modulo: 'SOLICITUDES_IMAGENES', clave: 'plantilla_nombre' },
+    sql: {
+      tabla: 'public.solicitud_imagenes_contactos',
+      fecha: 'enviado_en',
+      filtro: 'numero = 1',
+      ok: "estado = 'ENVIADO'",
+      error: "estado = 'ERROR'",
+      pendiente: "estado = 'ENVIANDO'",
+    },
+  },
+  {
     clave: 'imagenes',
     nombre: 'Solicitud de imágenes (2º y 3er contacto)',
-    descripcion: 'Le insiste a la familia que no ha subido las fotos. El 1er contacto lo manda una persona desde la bandeja; estos dos salen solos.',
+    descripcion: 'Le insiste a la familia que no ha subido las fotos. El primer contacto va en su propia tarjeta.',
     quien: 'A la familia',
     cron: '10:30, lunes a viernes',
     interruptor: { modulo: 'SOLICITUDES_IMAGENES', clave: 'seguimiento_activo' },
@@ -38,7 +57,7 @@ export const FLUJOS = [
     sql: {
       tabla: 'public.solicitud_imagenes_contactos',
       fecha: 'enviado_en',
-      // El 1º es manual: mezclarlo inflaría el conteo de lo automático.
+      // El 1º tiene su propia tarjeta (migr. 263).
       filtro: "numero >= 2",
       ok: "estado = 'ENVIADO'",
       error: "estado = 'ERROR'",

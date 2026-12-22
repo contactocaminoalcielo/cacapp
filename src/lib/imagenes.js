@@ -8,7 +8,7 @@ import { FECHA_CORTE } from '@/lib/constants'
 import { sniffMime, extDeMime, MIMES_IMAGEN_OK } from '@/lib/imageUtils'
 
 export const ESTADO_SOLICITUD = {
-  POR_VALIDAR:   { label: 'Por validar',   color: '#9A5500', bg: '#FFF3DC', border: '#FFD980' },
+  POR_VALIDAR:   { label: 'Por enviar',   color: '#9A5500', bg: '#FFF3DC', border: '#FFD980' },
   ENVIADO:       { label: 'Enviado',       color: '#3B6FBF', bg: '#EEF3FB', border: '#C5D8F5' },
   RECIBIDO:      { label: 'Recibido',      color: '#1D8A55', bg: '#E8F3EB', border: '#A0D4B0' },
   ERROR:         { label: 'Error',         color: '#C03030', bg: '#FEE8E8', border: '#FCA5A5' },
@@ -59,6 +59,28 @@ export function etapaContacto(contactos = []) {
 }
 
 /**
+ * ¿Qué pasó con el enlace? Resume el acuse REAL de WhatsApp, no solo «Enviado»:
+ * Meta puede aceptar un mensaje y rechazarlo segundos después.
+ * Manda el mejor resultado de los tres contactos: si el 2º le llegó, le llegó.
+ * null = todavía no se ha intentado.
+ */
+export function entregaEnlace(contactos = []) {
+  if (!contactos.length) return null
+  const con = m => contactos.find(c => c.estado === 'ENVIADO' && c.estado_meta === m)
+  const leido = con('read'), llego = con('delivered')
+  if (leido) return { tipo: 'LEIDO', texto: 'Leído',    color: '#1D8A55', fecha: leido.enviado_en }
+  if (llego) return { tipo: 'LLEGO', texto: 'Le llegó', color: '#1D8A55', fecha: llego.enviado_en }
+  const ultimo = contactos.reduce((a, b) => (b.numero > a.numero ? b : a))
+  const detalle = ultimo.explicacion
+    ? `${ultimo.explicacion.titulo} ${ultimo.explicacion.hacer || ''}`.trim() : ultimo.ultimo_error
+  if (ultimo.estado === 'ENVIANDO') return { tipo: 'ENVIANDO', texto: 'Enviando…', color: '#3B6FBF' }
+  if (ultimo.estado === 'ERROR')    return { tipo: 'ERROR', texto: 'No se envió', color: '#C03030', detalle }
+  if (ultimo.estado_meta === 'failed')
+    return { tipo: 'NO_LLEGO', texto: 'No le llegó', color: '#C03030', fecha: ultimo.enviado_en, detalle }
+  return { tipo: 'SIN_CONFIRMAR', texto: 'Enviado, sin confirmar entrega', color: '#6B7280', fecha: ultimo.enviado_en }
+}
+
+/**
  * Etapa de contacto por servicio: { servicio_id → etapaContacto() }.
  * `fotosOk` (servicios.fecha_imagenes_recibidas) manda sobre todo: si el cliente
  * ya cargó, no hay nada que perseguir y la etiqueta sobra — quien llama decide.
@@ -93,7 +115,7 @@ export async function obtenerSolicitudes() {
       id, estado, codigo, enlace, whatsapp_destino, linea_wa, solo_adicional,
       fecha_solicitud, fecha_programada, fecha_envio, fecha_recepcion,
       message_id, contact_id, intentos, ultimo_error,
-      seguimiento_pausado, motivo_cierre, fecha_cierre,
+      seguimiento_pausado, motivo_cierre, fecha_cierre, wa_alterno,
       servicios!inner (
         id, fecha_ingreso, codigo_fotos,
         mascotas ( nombre, especies ( nombre ), clientes ( nombre, apellido, whatsapp ) ),
@@ -136,12 +158,12 @@ export function cancelarSolicitud(solicitudId) {
   return orbitApi('/imagenes/cancelar', { method: 'POST', body: { solicitud_id: solicitudId } })
 }
 
-// ─── Seguimiento automático: 2º y 3er contacto (migración 044) ───────────────
+// ─── Seguimiento: contactos con su acuse + estado del envío automático (migr. 044/262) ──
 // Las fechas de los contactos son días HÁBILES (con festivos): las calcula la DB.
 // El navegador nunca las recalcula — solo pinta lo que el backend le da.
 export async function obtenerSeguimiento() {
   const r = await orbitApi('/imagenes/seguimiento')
-  return r?.seguimiento || {}
+  return { seguimiento: r?.seguimiento || {}, auto: r?.auto || null }
 }
 
 /** Adelanta el 2º/3er contacto sin esperar al cron (lo decide una persona). */

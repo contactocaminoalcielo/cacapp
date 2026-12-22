@@ -78,7 +78,8 @@ async function lockClave(client, clave) {
 // Idempotente: si ya está ENVIADO no reenvía; si está RECIBIDO/CANCELADO rechaza.
 // El envío real solo ocurre con plantilla aprobada (config usar_plantilla=true);
 // mientras no exista, deja la solicitud intacta en POR_VALIDAR — NO simula éxito.
-export async function enviarSolicitud({ solicitudId, personalId, body = {} }) {
+// `automatico`: lo manda el job del primer contacto (migr. 263), que ya reservó el turno.
+export async function enviarSolicitud({ solicitudId, personalId, body = {}, automatico = false }) {
   if (!uuidOrNull(solicitudId)) return { status: 422, body: { ok: false, error: 'solicitud inválida' } }
   const actorId = uuidOrNull(personalId)
   const client = await pool.connect()
@@ -207,7 +208,7 @@ export async function enviarSolicitud({ solicitudId, personalId, body = {} }) {
         solicitudId, servicioId: sol.servicio_id, plantilla: plantilla.nombre,
         idioma: plantilla.idioma, destino: sol.whatsapp, mensaje,
         messageId: envioOk.messageId, contactId: envioOk.contactId, estadoMeta,
-        error: null, actorId,
+        error: null, actorId, automatico,
       })
       await client.query('COMMIT')
       log('[imagenes/enviar]', solicitudId, 'ENVIADO', envioOk.messageId)
@@ -224,7 +225,7 @@ export async function enviarSolicitud({ solicitudId, personalId, body = {} }) {
         solicitudId, servicioId: sol.servicio_id, plantilla: plantilla.nombre,
         idioma: plantilla.idioma, destino: sol.whatsapp, mensaje,
         messageId: envioOk?.messageId || null, contactId: envioOk?.contactId || null,
-        estadoMeta, error: envioErr, actorId,
+        estadoMeta, error: envioErr, actorId, automatico,
       })
       await client.query('COMMIT')
       log('[imagenes/enviar]', solicitudId, 'ERROR', envioErr)
@@ -236,14 +237,14 @@ export async function enviarSolicitud({ solicitudId, personalId, body = {} }) {
   } finally { client.release() }
 }
 
-// Deja constancia del contacto 1 (el que autoriza una persona) en la bitácora de
+// Deja constancia del contacto 1 (automático o autorizado por una persona) en la bitácora de
 // contactos. Su `enviado_en` es el ANCLA desde la que se calculan el 2º (+3 días
 // hábiles) y el 3er contacto (+15). Si el envío falló, queda ERROR y sin ancla:
 // la cadencia no arranca sobre un mensaje que nunca salió. Un reintento exitoso
 // pisa la fila y fija el ancla real. Migración 044.
 async function registrarContacto1(client, {
   solicitudId, servicioId, plantilla, idioma, destino, mensaje,
-  messageId, contactId, estadoMeta, error, actorId,
+  messageId, contactId, estadoMeta, error, actorId, automatico = false,
 }) {
   const ok = !error
   await client.query(
@@ -251,17 +252,18 @@ async function registrarContacto1(client, {
        (solicitud_id, servicio_id, numero, estado, automatico, plantilla, idioma,
         whatsapp_destino, mensaje, message_id, contact_id, estado_meta, ultimo_error,
         programado_para, enviado_en, autorizado_por)
-     VALUES ($1, $2, 1, $3, false, $4, $5, $6, $7, $8, $9, $10, $11,
+     VALUES ($1, $2, 1, $3, $13, $4, $5, $6, $7, $8, $9, $10, $11,
              public.fn_hoy_bogota(), CASE WHEN $3 = 'ENVIADO' THEN now() END, $12)
      ON CONFLICT (solicitud_id, numero) DO UPDATE
-       SET estado = EXCLUDED.estado, plantilla = EXCLUDED.plantilla, idioma = EXCLUDED.idioma,
+       SET estado = EXCLUDED.estado, automatico = EXCLUDED.automatico,
+           plantilla = EXCLUDED.plantilla, idioma = EXCLUDED.idioma,
            whatsapp_destino = EXCLUDED.whatsapp_destino, mensaje = EXCLUDED.mensaje,
            message_id = EXCLUDED.message_id, contact_id = EXCLUDED.contact_id,
            estado_meta = EXCLUDED.estado_meta, ultimo_error = EXCLUDED.ultimo_error,
            enviado_en = COALESCE(EXCLUDED.enviado_en, solicitud_imagenes_contactos.enviado_en),
            autorizado_por = COALESCE(EXCLUDED.autorizado_por, solicitud_imagenes_contactos.autorizado_por)`,
     [solicitudId, servicioId, ok ? 'ENVIADO' : 'ERROR', plantilla, idioma, destino,
-     mensaje, messageId, contactId, estadoMeta, error, actorId]
+     mensaje, messageId, contactId, estadoMeta, error, actorId, automatico]
   )
 }
 

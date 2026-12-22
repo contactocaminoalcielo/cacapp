@@ -8,6 +8,7 @@ contacto por contacto de cada uno con el acuse real de Meta y el botón de relan
 
 | clave | qué manda | tabla que lo registra | interruptor (`config_operativa`) |
 |---|---|---|---|
+| `imagenes_contacto1` | enlace para subir las fotos, primer contacto (migr. 263) | `solicitud_imagenes_contactos` (`numero = 1`) | `IMAGENES_CONTACTO_1.activo` |
 | `imagenes` | 2º y 3er contacto de solicitud de imágenes | `solicitud_imagenes_contactos` (`numero >= 2`) | `SOLICITUDES_IMAGENES.seguimiento_activo` |
 | `aviso_vet` | hora del técnico a la clínica aliada | `recogidas.aviso_vet_*` | `AVISO_VET_RECOGIDA.activo` |
 | `aviso_cliente` | hora a la familia por wa.me (lo manda una persona) | `recogidas.aviso_cliente_*` | — |
@@ -22,6 +23,16 @@ contacto por contacto de cada uno con el acuse real de Meta y el botón de relan
 `oferta_posterior` usa `arranqueAlEncender` (como condolencias): al encenderla, `arranque_desde` pasa
 a ser ese día. Su relanzamiento NO reenvía una oferta que Meta sí entregó. Detalle en
 [VENTAS_POSTERIORES.md](VENTAS_POSTERIORES.md).
+
+`imagenes_contacto1` (David, 2026-12-22) usa `arranqueAlEncender`. `/jobs/contactos-imagenes`
+prepara las solicitudes a las 7:00 y `/jobs/contacto1-imagenes` las envía cada 10 min, en día
+hábil, desde `hora_desde` (9) hasta las 18:00. Reserva el contacto 1 (`ENVIANDO`) ANTES de ir a
+Meta: si el proceso se cae, a los 30 min queda en ERROR «Envío interrumpido» y solo lo repite una
+persona. Se reintenta solo (3 veces en total, con 1 h de por medio) lo que Meta contestó que
+rechazaba; nunca un corte de red. Vive en su propio módulo de config porque
+`SOLICITUDES_IMAGENES.arranque_desde` ya es el del 2º y 3er contacto. El acuse real se ve en
+`/imagenes` («Le llegó», «No le llegó»). `?dry=1` cuenta lo que saldría sin enviar, aunque esté
+apagado. Prueba: `tests/integracion/contacto1-imagenes/prueba.mjs`.
 
 `aviso_tiempos` (REPORTE ORBIT 2026-11-20) también usa `arranqueAlEncender`. Lo dispara
 `cuarto_frio.fecha_ingreso_real` (NUNCA `fecha_ingreso`, que es la creación del servicio):

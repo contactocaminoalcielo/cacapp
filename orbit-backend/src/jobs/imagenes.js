@@ -1,6 +1,7 @@
 // Job diario: prepara los CONTACTOS que requieren solicitar imágenes.
-// NO envía nada — solo deja solicitudes en POR_VALIDAR para que una persona
-// valide y autorice el envío en la bandeja (SeguimientoImagenes).
+// NO envía nada — deja las solicitudes en POR_VALIDAR. Con el envío automático
+// encendido (migr. 262) las manda jobs/contacto1-imagenes.js; apagado, una persona
+// desde la bandeja (SeguimientoImagenes).
 //
 // Regla de selección (David 2026-06-19), base = servicios.fecha_ingreso:
 //   - Tomado el día anterior (o antes, si recuperar_vencidos: no se pierde nada).
@@ -19,6 +20,7 @@
 //     si tiene o acepta un adicional físico (planes_entrega_solo_adicional).
 import { pool, log } from '../db.js'
 import { cargarConfigImagenes, construirEnlace } from '../reglas-imagenes.js'
+import { cargarReglasContacto1 } from './contacto1-imagenes.js'
 
 const REQ_IMG_SR = `
   SELECT 1 FROM public.servicio_recordatorios sr
@@ -146,12 +148,17 @@ export async function jobContactosImagenes() {
     // Avisar a coordinadores (best-effort) si hay contactos nuevos por validar.
     if (creados > 0) {
       try {
+        const auto = await cargarReglasContacto1()
         await client.query(
           `INSERT INTO public.notificaciones (para_personal_id, tipo, titulo, mensaje, datos)
-           SELECT p.id, 'IMAGENES_POR_VALIDAR', 'Solicitudes de imágenes por validar', $1, '{}'::jsonb
+           SELECT p.id, 'IMAGENES_POR_VALIDAR', $2, $1, '{}'::jsonb
            FROM public.personal p JOIN public.roles_personal r ON r.id = p.rol_principal_id
            WHERE r.nombre IN ('COORDINADOR','ADMIN') AND p.activo`,
-          [`${creados} contacto(s) listos en Seguimiento de imágenes → revísalos y autoriza el envío.`]
+          auto.activo
+            ? [`${creados} enlace(s) de imágenes salen solos en día hábil desde las ${auto.hora}:00. Si alguno no debe salir, cancélalo antes en Seguimiento de imágenes.`,
+               'Solicitudes de imágenes por enviar']
+            : [`${creados} contacto(s) listos en Seguimiento de imágenes → revísalos y autoriza el envío.`,
+               'Solicitudes de imágenes por validar']
         )
       } catch (e) { log('[imagenes/job] aviso no enviado:', e.message) }
     }

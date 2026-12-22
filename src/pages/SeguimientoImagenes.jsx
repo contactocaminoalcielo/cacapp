@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import Topbar from '@/components/layout/Topbar'
 import { StatCard } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -10,21 +11,25 @@ import { LINEAS_WHATSAPP } from '@/lib/whatsapp'
 import {
   ESTADO_SOLICITUD, obtenerSolicitudes, enviarSolicitud, reintentarSolicitud,
   cancelarSolicitud, prepararContactos, obtenerSeguimiento, forzarContacto, pausarSeguimiento,
-  etapaContacto, waVigente,
+  etapaContacto, waVigente, entregaEnlace,
 } from '@/lib/imagenes'
 import {
   MessageCircle, RefreshCw, Send, Copy, Check, X, RotateCw, AlertTriangle, Link2,
-  Pause, Play, PhoneCall, Clock, Filter,
+  Pause, Play, PhoneCall, Clock, Filter, Zap,
 } from 'lucide-react'
 
 const FILTROS = [
   { key: 'todos',         label: 'Todos' },
-  { key: 'POR_VALIDAR',   label: 'Por validar' },
+  { key: 'POR_VALIDAR',   label: 'Por enviar' },
   { key: 'ENVIADO',       label: 'Enviados' },
   { key: 'RECIBIDO',      label: 'Recibidos' },
   { key: 'SIN_RESPUESTA', label: 'Sin respuesta' },
   { key: 'ERROR',         label: 'Error' },
 ]
+// No es un estado de la solicitud: sigue ENVIADO, pero WhatsApp avisó que no se entregó.
+const NO_LLEGO = { key: 'NO_LLEGO', label: 'No le llegó' }
+
+const horaTexto = h => (h < 12 ? `${h}:00 a. m.` : h === 12 ? '12:00 m.' : `${h - 12}:00 p. m.`)
 
 const ENVIABLE = new Set(['POR_VALIDAR', 'ERROR'])
 
@@ -76,8 +81,8 @@ function fechaCorta(v) {
   return d ? d.toLocaleDateString('es-CO', { day: '2-digit', month: 'short' }) : '-'
 }
 
-// Un punto por contacto (1 manual · 2 y 3 automáticos). El color dice qué pasó:
-// verde = salió y Meta lo aceptó · rojo = falló · azul = en curso · gris = aún no.
+// Un punto por contacto. El color dice qué pasó: verde = salió · rojo = falló o no
+// le llegó · azul = en curso · gris = aún no.
 const PUNTO = {
   ENVIADO:  { bg: '#E8F3EB', color: '#1D8A55', border: '#A0D4B0' },
   ERROR:    { bg: '#FEE8E8', color: '#C03030', border: '#FCA5A5' },
@@ -85,13 +90,17 @@ const PUNTO = {
   PENDIENTE:{ bg: '#F3F4F6', color: '#9CA3AF', border: '#E5E7EB' },
 }
 
+const ACUSE = { sent: 'enviado', delivered: 'le llegó', read: 'leído' }
+
 function tituloContacto(c, numero) {
   if (!c) return `Contacto ${numero}: aún no enviado`
   const cuando = c.enviado_en ? new Date(c.enviado_en).toLocaleDateString('es-CO', { day: '2-digit', month: 'short' }) : '—'
   const como   = c.automatico ? 'automático' : 'manual'
-  if (c.estado === 'ERROR') return `Contacto ${numero} (${como}): ERROR — ${c.ultimo_error || 'sin detalle'}`
+  const motivo = c.explicacion?.titulo || c.ultimo_error || 'sin detalle'
+  if (c.estado === 'ERROR') return `Contacto ${numero} (${como}): ERROR — ${motivo}`
+  if (c.estado_meta === 'failed') return `Contacto ${numero} (${como}): salió ${cuando}, pero no le llegó — ${motivo}`
   if (c.estado === 'ENVIANDO') return `Contacto ${numero}: envío en curso`
-  const meta = c.estado_meta ? ` · Meta: ${c.estado_meta}` : ''
+  const meta = c.estado_meta ? ` · WhatsApp: ${ACUSE[c.estado_meta] || c.estado_meta}` : ''
   return `Contacto ${numero} (${como}): enviado ${cuando}${meta}`
 }
 
@@ -99,6 +108,7 @@ export default function SeguimientoImagenes() {
   const { confirm, alert: showAlert } = useConfirm()
   const [solicitudes, setSolicitudes] = useState([])
   const [seguimiento, setSeguimiento] = useState({})   // { solicitud_id: { contactos[], proximo } }
+  const [auto,     setAuto]     = useState(null)   // envío automático del 1er contacto { activo, arranque, hora }
   const [loading,  setLoading]  = useState(true)
   const [error,    setError]    = useState(null)
   const [filtro,   setFiltro]   = useState('POR_VALIDAR')
@@ -118,10 +128,11 @@ export default function SeguimientoImagenes() {
         obtenerSolicitudes(),
         // El seguimiento es accesorio: si el backend no responde, la bandeja
         // sigue funcionando (solo se queda sin la columna de contactos).
-        obtenerSeguimiento().catch(() => ({})),
+        obtenerSeguimiento().catch(() => ({ seguimiento: {}, auto: null })),
       ])
       setSolicitudes(sols)
-      setSeguimiento(seg)
+      setSeguimiento(seg.seguimiento)
+      setAuto(seg.auto)
       setError(null)
     } catch (e) { setError(e.message) }
     finally { setLoading(false) }
@@ -133,7 +144,23 @@ export default function SeguimientoImagenes() {
     return c
   }, [solicitudes])
 
-  const filtradasPorEstado = filtro === 'todos' ? solicitudes : solicitudes.filter(s => s.estado === filtro)
+  // Lo que figura «Enviado» pero nunca se entregó: antes no se veía en esta pantalla.
+  const noLlegaron = useMemo(() => new Set(
+    solicitudes
+      .filter(s => s.estado === 'ENVIADO' && !s.wa_alterno
+        && entregaEnlace(seguimiento[s.id]?.contactos)?.tipo === 'NO_LLEGO')
+      .map(s => s.id)
+  ), [solicitudes, seguimiento])
+
+  // Las anteriores al encendido no salen solas: hay que enviarlas o cancelarlas a mano.
+  const saleSola = s => !!(auto?.activo && auto.arranque && s.estado === 'POR_VALIDAR'
+    && !s.seguimiento_pausado && String(s.fecha_solicitud) >= auto.arranque)
+  const viejasPorEnviar = auto?.activo
+    ? solicitudes.filter(s => s.estado === 'POR_VALIDAR' && !saleSola(s)).length : 0
+
+  const filtradasPorEstado = filtro === 'todos' ? solicitudes
+    : filtro === NO_LLEGO.key ? solicitudes.filter(s => noLlegaron.has(s.id))
+    : solicitudes.filter(s => s.estado === filtro)
   const filtradas = useMemo(() => filtradasPorEstado.filter(s => {
     const svc = s.servicios || {}
     const m = svc.mascotas || {}
@@ -248,7 +275,7 @@ export default function SeguimientoImagenes() {
     setBusy('preparar'); setInfo(null)
     try {
       const r = await prepararContactos()
-      setInfo(`Preparación lista: ${r.creados || 0} contacto(s) nuevo(s) por validar (de ${r.candidatos || 0} candidatos).`)
+      setInfo(`Preparación lista: ${r.creados || 0} contacto(s) nuevo(s) por enviar (de ${r.candidatos || 0} candidatos).`)
     } catch (e) { await showAlert(e.message, { title: 'No se pudo preparar' }) }
     finally { setBusy(null); await cargar() }
   }
@@ -300,7 +327,7 @@ export default function SeguimientoImagenes() {
           <button onClick={preparar} disabled={!!busy}
             className="text-[12px] font-semibold px-3 py-1.5 rounded-lg border transition-colors hover:bg-surface2 disabled:opacity-50"
             style={{ borderColor: 'rgba(30,80,40,0.2)', color: '#3D5A27' }}
-            title="Buscar servicios del día que requieren imágenes y dejarlos por validar">
+            title="Buscar servicios del día que requieren imágenes y dejarlos por enviar">
             {busy === 'preparar' ? 'Preparando…' : 'Preparar contactos'}
           </button>
           <button className="text-ink3 hover:text-primary-dark p-1.5 rounded-lg hover:bg-surface2" onClick={cargar}>
@@ -310,8 +337,30 @@ export default function SeguimientoImagenes() {
       } />
       <div className="p-7 space-y-6">
 
-        {/* Alerta de pendientes por validar */}
-        {conteo.POR_VALIDAR > 0 && (
+        {/* Envío automático del primer contacto: encendido / apagado (migr. 263) */}
+        {auto && (
+          <div className="rounded-xl p-3.5 border flex items-start gap-3"
+            style={auto.activo ? { background: '#F0FDF4', borderColor: '#86EFAC' } : { background: '#F9FAFB', borderColor: '#E5E7EB' }}>
+            <Zap size={16} className="mt-0.5 flex-shrink-0" style={{ color: auto.activo ? '#16A34A' : '#9CA3AF' }} />
+            <div className="flex-1 text-[13px] leading-snug" style={{ color: auto.activo ? '#166534' : '#4B5563' }}>
+              <strong>Envío automático {auto.activo ? 'encendido' : 'apagado'}.</strong>{' '}
+              {auto.activo
+                ? `El enlace sale solo desde las ${horaTexto(auto.hora)} en días hábiles. Si alguno no debe salir, cancélalo antes de esa hora.`
+                : 'Los enlaces solo salen cuando alguien los envía desde aquí.'}
+              {viejasPorEnviar > 0 && (
+                <div className="mt-1 font-semibold" style={{ color: '#9A5500' }}>
+                  {viejasPorEnviar} de las que están por enviar no salen solas (son anteriores al encendido o están pausadas): envíalas o cancélalas.
+                </div>
+              )}
+            </div>
+            <Link to="/automatizaciones" className="text-[12px] font-semibold hover:underline whitespace-nowrap" style={{ color: '#1A5CD8' }}>
+              {auto.activo ? 'Ver envíos' : 'Encender'}
+            </Link>
+          </div>
+        )}
+
+        {/* Alerta de pendientes por validar (solo con el automático apagado) */}
+        {!auto?.activo && conteo.POR_VALIDAR > 0 && (
           <div className="rounded-xl p-3.5 border flex items-center gap-3"
             style={{ background: '#FFF7E6', borderColor: '#FFD980' }}>
             <AlertTriangle size={16} style={{ color: '#9A5500' }} />
@@ -352,22 +401,25 @@ export default function SeguimientoImagenes() {
         )}
 
         {/* Stats */}
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-          <StatCard label="Por validar"   value={conteo.POR_VALIDAR}   valueColor="#9A5500" />
+        <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+          <StatCard label="Por enviar"   value={conteo.POR_VALIDAR}   valueColor="#9A5500" />
           <StatCard label="Enviados"      value={conteo.ENVIADO}       valueColor="#3B6FBF" />
           <StatCard label="Recibidos"     value={conteo.RECIBIDO}      valueColor="#1D8A55" />
           <StatCard label="Sin respuesta" value={conteo.SIN_RESPUESTA} valueColor="#B45309" />
+          <StatCard label="No le llegó"   value={noLlegaron.size}      valueColor="#C03030" />
           <StatCard label="Con error"     value={conteo.ERROR}         valueColor="#C03030" />
         </div>
 
         {/* Filtros + acción masiva */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex gap-1 bg-surface2 rounded-[10px] p-1 border w-fit" style={{ borderColor: 'rgba(30,80,40,0.1)' }}>
-            {FILTROS.map(f => (
+            {[...FILTROS, NO_LLEGO].map(f => (
               <button key={f.key}
                 className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-all ${filtro === f.key ? 'bg-primary-dark text-white' : 'text-ink2 hover:bg-surface3'}`}
                 onClick={() => { setFiltro(f.key); setSel(new Set()) }}>
                 {f.label}
+                {f.key === NO_LLEGO.key && noLlegaron.size > 0 && ` (${noLlegaron.size})`}
+                {f.key === 'ERROR' && conteo.ERROR > 0 && ` (${conteo.ERROR})`}
               </button>
             ))}
           </div>
@@ -433,6 +485,8 @@ export default function SeguimientoImagenes() {
                 const enviable = ENVIABLE.has(s.estado)
                 const trabajando = busy === s.id
                 const seg = seguimiento[s.id] || {}
+                const entrega = ['ENVIADO', 'SIN_RESPUESTA'].includes(s.estado) ? entregaEnlace(seg.contactos) : null
+                const fallo = s.estado === 'ERROR' ? entregaEnlace(seg.contactos)?.detalle || s.ultimo_error : null
                 // Se puede adelantar el siguiente contacto mientras la solicitud siga
                 // viva (enviada, sin carga del cliente) y no esté pausada.
                 const puedeAdelantar = s.estado === 'ENVIADO' && !s.seguimiento_pausado && seg.proximo && wa
@@ -504,9 +558,23 @@ export default function SeguimientoImagenes() {
                         style={{ background: est.bg, color: est.color, borderColor: est.border }}>
                         {est.label || s.estado}
                       </span>
-                      {s.estado === 'ERROR' && s.ultimo_error && (
-                        <div className="text-[9px] text-danger mt-1 max-w-[180px] truncate" title={s.ultimo_error}>
-                          {s.ultimo_error}
+                      {s.estado === 'POR_VALIDAR' && auto?.activo && (
+                        <div className="text-[10px] mt-1" style={{ color: saleSola(s) ? '#166534' : '#9A5500' }}>
+                          {saleSola(s) ? 'Sale solo' : 'No sale solo'}
+                        </div>
+                      )}
+                      {fallo && (
+                        <div className="text-[10px] text-danger mt-1 max-w-[220px] whitespace-normal leading-snug" title={s.ultimo_error}>
+                          {fallo}
+                        </div>
+                      )}
+                      {entrega && (
+                        <div className="text-[10px] font-semibold mt-1" style={{ color: entrega.color }}>
+                          {entrega.texto}
+                          {entrega.fecha && <span className="font-normal text-ink3"> · {new Date(entrega.fecha).toLocaleString('es-CO', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>}
+                          {entrega.detalle && (
+                            <div className="font-normal max-w-[220px] whitespace-normal leading-snug">{entrega.detalle}</div>
+                          )}
                         </div>
                       )}
                       {s.estado === 'ENVIADO' && s.intentos > 0 && (
@@ -517,7 +585,7 @@ export default function SeguimientoImagenes() {
                       )}
                     </Td>
 
-                    {/* Seguimiento: 1 (manual) · 2 (+3 hábiles) · 3 (+15 hábiles) */}
+                    {/* Seguimiento: 1 · 2 (+3 hábiles) · 3 (+15 hábiles) */}
                     <Td>
                       {s.estado === 'POR_VALIDAR' ? (
                         <span className="text-ink3 text-[11px]">—</span>
@@ -526,7 +594,7 @@ export default function SeguimientoImagenes() {
                           <div className="flex items-center gap-1">
                             {[1, 2, 3].map(n => {
                               const c  = (seg.contactos || []).find(x => x.numero === n)
-                              const st = PUNTO[c?.estado || 'PENDIENTE'] || PUNTO.PENDIENTE
+                              const st = PUNTO[c?.estado_meta === 'failed' ? 'ERROR' : c?.estado || 'PENDIENTE'] || PUNTO.PENDIENTE
                               return (
                                 <span key={n} title={tituloContacto(c, n)}
                                   className="inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-bold cursor-default"

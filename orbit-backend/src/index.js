@@ -13,6 +13,7 @@ import { jobReportesGrupales } from './jobs/grupales.js'
 import { marcarGenerado, enviarReporte, desvincularServicioDeGrupal, agregarServicioAReporteGrupal, historialEnvios } from './grupales.js'
 import { resumenPendientes, redactarMensaje, alertaVencimientos } from './grupales-ia.js'
 import { jobContactosImagenes } from './jobs/imagenes.js'
+import { jobContacto1Imagenes, cargarReglasContacto1 } from './jobs/contacto1-imagenes.js'
 import { enviarSolicitud, cancelarSolicitud, datosPortal, recibirImagenesPortal } from './imagenes.js'
 import { jobSeguimientoImagenes } from './jobs/seguimiento-imagenes.js'
 import { jobCadenaContactoImagenes } from './cadena-contacto-imagenes.js'
@@ -1421,6 +1422,17 @@ app.post('/jobs/contactos-imagenes', requireJob, async (_req, res) => {
   }
 })
 
+// ── Job: envío automático del primer contacto (migr. 263) ──
+// ?dry=1 → cuenta a quién le tocaría, sin enviar ni escribir.
+app.post('/jobs/contacto1-imagenes', requireJob, async (req, res) => {
+  try {
+    res.json(await jobContacto1Imagenes({ dryRun: req.query.dry === '1' }))
+  } catch (e) {
+    log('[contacto1-imagenes/job] ERROR', e.message)
+    res.status(500).json({ error: e.message })
+  }
+})
+
 // ── Job: cadencia automática del 2º y 3er contacto (migración 044) ──
 // ?dry=1 → simula (no envía, no cierra): sirve para ver a quién le tocaría hoy.
 app.post('/jobs/seguimiento-imagenes', requireJob, async (req, res) => {
@@ -1841,7 +1853,8 @@ app.post('/imagenes/cancelar', requireAuth, requireRol('COORDINADOR', 'ADMIN'), 
 // Bitácora de contactos + fecha del próximo (días hábiles calculados en la DB).
 app.get('/imagenes/seguimiento', requireAuth, requireRol('COORDINADOR', 'ADMIN'), async (_req, res) => {
   try {
-    res.json({ ok: true, seguimiento: await resumenSeguimiento() })
+    const [seguimiento, auto] = await Promise.all([resumenSeguimiento(), cargarReglasContacto1()])
+    res.json({ ok: true, seguimiento, auto })
   } catch (e) {
     log('[imagenes/seguimiento] ERROR', e.message)
     res.status(500).json({ ok: false, error: e.message })
