@@ -38,6 +38,7 @@ import { enviarAvisoTiempos } from './aviso-tiempos.js'
 import { enviarAvisoCapsula, revisarRelanzamiento } from './aviso-capsula.js'
 import { enviarAutomatico } from './digitales.js'
 import { enviarReporte } from './grupales.js'
+import { enviarCertificadoIndividual } from './certificados-auto.js'
 import { explicarErrorWa } from './errores-wa.js'
 
 const TOPE_FILAS = 400
@@ -339,12 +340,29 @@ const FUENTES = {
       LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id
       LEFT JOIN public.personal p ON p.id = e.enviado_por`,
 
+  // Certificados individuales (migr. 261): una fila por intento.
+  certificados_individuales: `
+    SELECT k.id, k.servicio_id, k.created_at AS fecha, k.estado, k.error, NULL::int AS intentos,
+           m.nombre AS mascota, ${PROPIETARIO} AS destinatario,
+           COALESCE(k.destino, c.whatsapp) AS destino,
+           k.message_id AS wamid, NULL::text AS acuse_propio,
+           (CASE WHEN k.automatico THEN 'Automático' ELSE 'Enviado por una persona' END
+             || CASE WHEN k.es_reenvio THEN ' · reenvío' ELSE '' END) AS detalle,
+           jsonb_build_object('updated_at', k.updated_at, 'resuelto', k.estado <> 'ENVIADO' AND EXISTS (
+             SELECT 1 FROM public.certificados_individuales_envios k2
+              WHERE k2.servicio_id = k.servicio_id AND k2.estado = 'ENVIADO' AND k2.created_at > k.created_at)) AS extra
+      FROM public.certificados_individuales_envios k
+      JOIN public.servicios s     ON s.id = k.servicio_id
+      JOIN public.mascotas m      ON m.id_mascota = s.mascota_id
+      LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id`,
+
   grupales: `
     SELECT e.id, e.servicio_id, e.created_at AS fecha, e.estado, e.error, NULL::int AS intentos,
            i.mascota_nombre AS mascota, i.propietario_nombre AS destinatario,
            COALESCE(e.destino, i.canal_destino) AS destino,
            e.message_id AS wamid, NULL::text AS acuse_propio,
            ('Lote ' || COALESCE(lg.numero_lote, '?')
+             || CASE WHEN e.automatico THEN ' · automático' ELSE '' END
              || CASE WHEN e.es_reenvio THEN ' · reenvío' ELSE '' END) AS detalle,
            jsonb_build_object('reporte_id', e.reporte_id, 'item_id', e.item_id,
              'resuelto', i.estado IN ('ENVIADO','REENVIADO') AND e.estado <> 'ENVIADO') AS extra
@@ -672,6 +690,15 @@ const RELANZAR = {
     }
     const r = await enviarAutomatico({ servicioId: f.servicio_id, personalId: personal.id })
     return r.status === 200 ? { ok: true } : { ok: false, status: r.status, error: r.body?.error || 'No se pudo enviar' }
+  },
+
+  async certificados_individuales(f, personal) {
+    // Solo es «reenvío» si el anterior salió y Meta no lo entregó.
+    const r = await enviarCertificadoIndividual({
+      servicioId: f.servicio_id, personalId: personal.id,
+      reenvio: f.estado === 'ENVIADO' && f.acuse === 'failed',
+    })
+    return r.body.ok ? { ok: true } : { ok: false, status: r.status, error: r.body.error }
   },
 
   async grupales(f, personal) {

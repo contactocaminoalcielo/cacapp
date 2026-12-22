@@ -420,7 +420,7 @@ export async function marcarGenerado({ reporteId, personalId, body = {} }) {
  * - Una mascota de la Alcaldía (migr. 199) recibe SOLO su certificado propio
  *   (`pdf_urls[itemId]` o el guardado en su ítem); el del lote nunca le sale.
  */
-export async function enviarReporte({ reporteId, personalId, body = {} }) {
+export async function enviarReporte({ reporteId, personalId, body = {}, automatico = false }) {
   const actorId = uuidOrNull(personalId)
   const pool0 = pool
   const { rows: repRows } = await pool0.query(`SELECT * FROM public.reportes_grupales WHERE id=$1`, [reporteId])
@@ -463,6 +463,17 @@ export async function enviarReporte({ reporteId, personalId, body = {} }) {
       continue
     }
 
+    // Candado (migr. 261): el automático y una persona pueden coincidir. Se reclama
+    // ANTES de ir a Meta. Una reclama vieja es un envío que se cayó a mitad: no se
+    // sabe si salió, y solo una persona puede retomarlo.
+    const { rowCount: reclamado } = await pool0.query(
+      `UPDATE public.reportes_grupales_items SET reclamado_en = now()
+        WHERE id = $1
+          AND (reclamado_en IS NULL OR (NOT $2::boolean AND reclamado_en < now() - interval '10 minutes'))
+          AND ($3::boolean OR estado NOT IN ('ENVIADO', 'REENVIADO'))`,
+      [item.id, automatico, !!body.reenvio])
+    if (!reclamado) { resumen.omitidos.push({ mascota: item.mascota_nombre, motivo: 'Ya se envió o se está enviando' }); continue }
+
     const mensaje = body.mensajes?.[item.id] || mensajeReporte(item, lote)
 
     // Envío (red, fuera de transacción) → luego se persiste atómicamente
@@ -499,14 +510,14 @@ export async function enviarReporte({ reporteId, personalId, body = {} }) {
         await client.query(
           `INSERT INTO public.reportes_grupales_envios
              (item_id, reporte_id, servicio_id, canal, destino, pdf_url, message_id, contact_id,
-              estado, es_reenvio, motivo_reenvio, enviado_por)
-           VALUES ($1,$2,$3,$11,$4,$5,$6,$7,'ENVIADO',$8,$9,$10)`,
+              estado, es_reenvio, motivo_reenvio, enviado_por, automatico)
+           VALUES ($1,$2,$3,$11,$4,$5,$6,$7,'ENVIADO',$8,$9,$10,$12)`,
           [item.id, reporteId, item.servicio_id, item.canal_destino, pdfItem,
            envioOk.messageId, envioOk.contactId, !!body.reenvio, body.reenvio ? body.motivo.trim() : null, actorId,
-           canalOperativo]
+           canalOperativo, automatico]
         )
         await client.query(
-          `UPDATE public.reportes_grupales_items SET estado=$2, enviado_en=now() WHERE id=$1`,
+          `UPDATE public.reportes_grupales_items SET estado=$2, enviado_en=now(), reclamado_en=NULL WHERE id=$1`,
           [item.id, body.reenvio ? 'REENVIADO' : 'ENVIADO']
         )
         await evento(client, { reporteId, itemId: item.id, servicioId: item.servicio_id,
@@ -529,13 +540,13 @@ export async function enviarReporte({ reporteId, personalId, body = {} }) {
       } else {
         await client.query(
           `INSERT INTO public.reportes_grupales_envios
-             (item_id, reporte_id, servicio_id, canal, destino, pdf_url, estado, error, es_reenvio, motivo_reenvio, enviado_por)
-           VALUES ($1,$2,$3,$10,$4,$5,'ERROR',$6,$7,$8,$9)`,
+             (item_id, reporte_id, servicio_id, canal, destino, pdf_url, estado, error, es_reenvio, motivo_reenvio, enviado_por, automatico)
+           VALUES ($1,$2,$3,$10,$4,$5,'ERROR',$6,$7,$8,$9,$11)`,
           [item.id, reporteId, item.servicio_id, item.canal_destino, pdfItem, envioErr,
            !!body.reenvio, body.reenvio ? body.motivo?.trim() : null, actorId,
-           canalOperativo]
+           canalOperativo, automatico]
         )
-        await client.query(`UPDATE public.reportes_grupales_items SET estado='ERROR' WHERE id=$1`, [item.id])
+        await client.query(`UPDATE public.reportes_grupales_items SET estado='ERROR', reclamado_en=NULL WHERE id=$1`, [item.id])
         await evento(client, { reporteId, itemId: item.id, servicioId: item.servicio_id,
           tipo: 'ERROR', detalle: { error: envioErr, actor_raw: personalId || null }, actor: actorId })
         resumen.errores.push({ mascota: item.mascota_nombre, error: envioErr })
@@ -553,7 +564,7 @@ export async function enviarReporte({ reporteId, personalId, body = {} }) {
 }
 
 /**
- * Historial de envíos de certificados grupales con el acuse de Meta cruzado
+ * Historial de envíos de certificados grupales e individuales (migr. 261) con el acuse de Meta cruzado
  * (Certificados › Historial). «Enviado» NO es «le llegó»: el acuse llega por el
  * webhook a whatsapp_mensajes (sent → delivered → read, o failed), igual que en
  * Automatizaciones. `soloAlcaldia` deja solo las mascotas del proyecto de la
@@ -562,15 +573,28 @@ export async function enviarReporte({ reporteId, personalId, body = {} }) {
 export async function historialEnvios({ soloAlcaldia = false, limite = 200 } = {}) {
   const tope = Math.min(Math.max(parseInt(limite) || 200, 1), 500)
   const { rows } = await pool.query(
-    `SELECT e.id, e.created_at, e.estado, e.error, e.es_reenvio, e.motivo_reenvio,
-            e.pdf_url, e.message_id, e.destino,
-            i.mascota_nombre, i.propietario_nombre, i.es_alcaldia,
-            rg.tipo_proceso, lg.numero_lote,
+    `WITH e AS (
+       SELECT e.id, e.created_at, e.estado, e.error, e.es_reenvio, e.motivo_reenvio,
+              e.pdf_url, e.message_id, e.destino, e.automatico, e.enviado_por, false AS individual,
+              i.mascota_nombre, i.propietario_nombre, i.es_alcaldia, rg.tipo_proceso, lg.numero_lote
+         FROM public.reportes_grupales_envios e
+         JOIN public.reportes_grupales_items i ON i.id = e.item_id
+         JOIN public.reportes_grupales rg      ON rg.id = e.reporte_id
+         LEFT JOIN public.lotes_grupales lg    ON lg.id = rg.lote_id
+       UNION ALL
+       SELECT k.id, k.created_at, k.estado, k.error, k.es_reenvio, NULL,
+              k.pdf_url, k.message_id, k.destino, k.automatico, k.enviado_por, true,
+              m.nombre, TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')), false, p.tipo_proceso, NULL
+         FROM public.certificados_individuales_envios k
+         JOIN public.servicios s     ON s.id = k.servicio_id
+         JOIN public.planes p        ON p.id = s.plan_id
+         JOIN public.mascotas m      ON m.id_mascota = s.mascota_id
+         LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id
+     )
+     SELECT e.*, pe.nombre AS enviado_por_nombre,
             wm.estado AS acuse, wm.estado_en AS acuse_en, wm.error AS acuse_error
-       FROM public.reportes_grupales_envios e
-       JOIN public.reportes_grupales_items i ON i.id = e.item_id
-       JOIN public.reportes_grupales rg      ON rg.id = e.reporte_id
-       LEFT JOIN public.lotes_grupales lg    ON lg.id = rg.lote_id
+       FROM e
+       LEFT JOIN public.personal pe ON pe.id = e.enviado_por
        LEFT JOIN LATERAL (
          SELECT m.estado, m.estado_en, m.error
            FROM public.whatsapp_mensajes m
@@ -578,7 +602,7 @@ export async function historialEnvios({ soloAlcaldia = false, limite = 200 } = {
           ORDER BY m.estado_en DESC NULLS LAST
           LIMIT 1
        ) wm ON true
-      WHERE ($1::boolean = false OR i.es_alcaldia)
+      WHERE ($1::boolean = false OR e.es_alcaldia)
       ORDER BY e.created_at DESC
       LIMIT $2`,
     [soloAlcaldia === true, tope]

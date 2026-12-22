@@ -25,6 +25,7 @@ import { listarEnvios, relanzarEnvio } from './automatizaciones-envios.js'
 import { jobEncuestaEntrega } from './jobs/encuesta-entrega.js'
 import { datosPortalOpinion, guardarComentarioOpinion, marcarAtendido } from './encuesta-entrega.js'
 import { jobCondolencias } from './jobs/condolencias.js'
+import { jobCertificados, enviarCertificadoIndividual, leerPdf as leerCertificadoPdf } from './certificados-auto.js'
 import { listarCondolencias, excluirCondolencia, reincluirCondolencia } from './condolencias.js'
 import { jobOfertaPosterior } from './jobs/oferta-posterior.js'
 import { jobAvisoTiempos } from './aviso-tiempos.js'
@@ -1498,6 +1499,44 @@ app.post('/jobs/encuesta-entrega', requireJob, async (req, res) => {
   } catch (e) {
     log('[encuesta/job] ERROR', e.message)
     res.status(500).json({ error: e.message })
+  }
+})
+
+// ── Certificados automáticos, grupales e individuales (migración 261) ──
+// Job cada 10 min de 8:00 a 20:00. ?dry=1 → solo cuenta, sin escribir ni enviar.
+app.post('/jobs/certificados', requireJob, async (req, res) => {
+  try {
+    res.json(await jobCertificados({ dryRun: req.query.dry === '1' }))
+  } catch (e) {
+    log('[certificados/job] ERROR', e.message)
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// El botón «Enviar» / «Reenviar» de Certificados › Individuales.
+app.post('/certificados/individual/:servicioId/enviar', requireAuth, requireRol('COORDINADOR', 'ADMIN'), async (req, res) => {
+  try {
+    const r = await enviarCertificadoIndividual({
+      servicioId: req.params.servicioId, personalId: req.personal.id, reenvio: req.body?.reenvio === true,
+    })
+    res.status(r.status).json(r.body)
+  } catch (e) {
+    log('[certificados/individual] ERROR', e.message)
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Sin sesión a propósito: de aquí baja Meta el PDF. El uuid no se puede adivinar.
+app.get('/certificados/pdf/:id', async (req, res) => {
+  try {
+    const pdf = await leerCertificadoPdf(req.params.id)
+    if (!pdf) return res.status(404).json({ error: 'No encontrado' })
+    res.set('Content-Type', 'application/pdf').set('X-Robots-Tag', 'noindex')
+      .set('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(pdf.nombre)}`)
+      .send(pdf.archivo)
+  } catch (e) {
+    log('[certificados/pdf] ERROR', e.message)
+    res.status(500).json({ error: 'No se pudo leer el certificado' })
   }
 })
 

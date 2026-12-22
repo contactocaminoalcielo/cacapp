@@ -10,13 +10,13 @@ import { FECHA_CORTE } from '@/lib/constants'
 import { petEmoji, fmtDateTime, parseDate, hoyLocalISO } from '@/lib/utils'
 import {
   generarHTMLIndividual, certificableIndividual, fechaProcesoIndividual, imprimirCertificado, registrarCertificado,
-  marcarEnviadoWA, generarYSubirPDF,
 } from '@/lib/certificados'
 import {
   obtenerReportes, generarReporte, enviarReporte, sincronizar, resumenIA,
   obtenerHistorial, ESTADO_ITEM, ESTADO_REPORTE,
 } from '@/lib/reportesGrupales'
-import { enviarWhatsApp, obtenerLineasWA, LINEAS_WHATSAPP } from '@/lib/whatsapp'
+import { obtenerLineasWA, LINEAS_WHATSAPP } from '@/lib/whatsapp'
+import { orbitApi } from '@/lib/orbitApi'
 import ControlGrupal from '@/components/ControlGrupal'
 import LotesTab from '@/components/LotesTab'
 import {
@@ -609,26 +609,13 @@ export default function Certificados() {
     finally { setSaving(false) }
   }
 
-  // Un certificado individual por WhatsApp. Sin `saving` ni recarga: lo usan el
+  // Un certificado individual por WhatsApp. Lo arma, envía y registra el servidor:
+  // la misma función del envío automático, así ninguno repite lo del otro. Sin `saving` ni recarga: lo usan el
   // botón de la fila y «Enviar a todos».
   async function enviarIndividual(item) {
-    const html = generarHTMLIndividual({ traslado: item.traslado })
-    const cfg = TIPO_CFG[item.tipo] || {}
-    const pdfUrl = await generarYSubirPDF(html, `cert_individual_${item.mascota}`)
-    const mensaje = `Hola ${item.cliente.split(' ')[0]}, le compartimos el certificado de ${cfg.label?.toLowerCase() || 'proceso individual'} de *${item.mascota}*. — Camino al Cielo 🕊️`
-    await enviarWhatsApp({
-      telefono: item.whatsapp,
-      nombre: item.cliente,
-      mensaje,
-      pdfUrl,
-      pdfFilename: `Certificado ${item.mascota}.pdf`,
-      tipoDocumento: 'CERTIFICADO',
-      mascota: item.mascota,
+    await orbitApi(`/certificados/individual/${item.servicio_id}/enviar`, {
+      method: 'POST', body: { reenvio: !!item.cert?.enviado_whatsapp },
     })
-    let certId = item.cert?.id
-    if (!certId) certId = await registrarCertificado({ servicioId: item.servicio_id, tipo: item.tipo, generadoPor: personalData?.id || null })
-    const marcado = certId ? await marcarEnviadoWA(certId) : false
-    if (!marcado) throw new Error('El WhatsApp sí salió, pero no quedó marcado como enviado. No lo envíes otra vez.')
   }
 
   async function handleEnviarWAIndividual(item) {
@@ -642,7 +629,7 @@ export default function Certificados() {
   }
 
   // Como «Enviar a todos» de un lote grupal, para los individuales de un día de
-  // proceso. Van uno por uno (cada PDF se arma en el navegador) y cada uno queda
+  // proceso. Van uno por uno y cada uno queda
   // marcado en cuanto sale: un fallo no frena a los demás ni hace repetir lo enviado.
   async function handleEnviarTodosIndividuales(dia, items) {
     if (!items.length) return
@@ -970,11 +957,16 @@ export default function Certificados() {
                         <span className="flex items-center gap-1.5 flex-wrap">{e.mascota_nombre || '-'}{e.es_alcaldia && <ChipAlcaldia />}</span>
                       </td>
                       <td className="px-4 py-3 text-gray-600">{e.propietario_nombre || '-'}</td>
-                      <td className="px-4 py-3 text-gray-500">{e.numero_lote || '-'}</td>
+                      <td className="px-4 py-3 text-gray-500">{e.individual ? 'Individual' : (e.numero_lote || '-')}</td>
                       <td className="px-4 py-3">
                         {e.estado === 'ENVIADO'
                           ? <span className="flex items-center gap-1 text-green-700 font-medium text-[11px]"><CheckCircle2 size={11} /> {e.es_reenvio ? 'Reenviado' : 'Enviado'}</span>
-                          : <span className="flex items-center gap-1 text-red-600 font-medium text-[11px]"><XCircle size={11} /> Error</span>}
+                          : e.estado === 'ENVIANDO'
+                            ? <span className="text-amber-700 font-medium text-[11px]">Enviando…</span>
+                            : <span className="flex items-center gap-1 text-red-600 font-medium text-[11px]"><XCircle size={11} /> Error</span>}
+                        {(e.automatico || e.enviado_por_nombre) && (
+                          <span className="block text-[10px] text-gray-500">{e.automatico ? 'Automático' : `Por ${e.enviado_por_nombre}`}</span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         {e.estado === 'ENVIADO'

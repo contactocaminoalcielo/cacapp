@@ -114,3 +114,9 @@
 # Los de modo PROPONER quedan en "Por enviar" del CRM; solo los AUTOMATICO salen
 # solos. Idempotente: UNIQUE(regla, aliado, periodo). 08:10, en horario de la clinica.
 10 8 * * * root curl -s --max-time 300 -X POST -H "x-job-token: $(grep '^JOB_TOKEN=' /opt/orbit-backend/.env | cut -d= -f2-)" http://127.0.0.1:8787/jobs/crm-hitos >> /var/log/orbit-backend-cron.log 2>&1
+
+# Certificados automaticos (migr. 261) - cada 10 min, 8:00 a 19:50. Grupales desde
+# las 14:00 del dia que corresponde; individuales 1 h despues de finalizar el
+# proceso en Tenjo. Envia solo encendido (/automatizaciones). Idempotente: reclama
+# antes de ir a Meta y nunca repite lo que ya mando una persona.
+*/10 8-19 * * * root curl -s --max-time 580 -X POST -H "x-job-token: $(grep '^JOB_TOKEN=' /opt/orbit-backend/.env | cut -d= -f2-)" http://127.0.0.1:8787/jobs/certificados >> /var/log/orbit-backend-cron.log 2>&1
