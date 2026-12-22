@@ -35,6 +35,7 @@ export default function Studio() {
   }, [setParams])
 
   const [config, setConfig]   = useState(configInicial)
+  const [pruebaId, setPruebaId] = useState(null)
   const [origen, setOrigen]   = useState('servidor')
   const [errorConfig, setErrorConfig] = useState('')
   const [catalogo, setCatalogo] = useState([])
@@ -54,7 +55,7 @@ export default function Studio() {
 
   useEffect(() => {
     leerConfig()
-      .then(r => { setConfig(r.config); setOrigen(r.origen) })
+      .then(r => { setConfig(r.config); setOrigen(r.origen); setPruebaId(r.pruebaId || null) })
       .catch(e => setErrorConfig(e.message || 'No se pudo leer la configuración'))
     cargarDatos()
   }, [cargarDatos])
@@ -129,7 +130,7 @@ export default function Studio() {
         )}
         {vista === 'agentes' && <Agentes valor={config.agentes} onGuardar={v => guardar('agentes', v)} />}
         {vista === 'disenos' && <Disenos valor={config.disenos} piezas={piezas} pieza={params.get('pieza')} irA={irA} onGuardar={v => guardar('disenos', v)} />}
-        {vista === 'cola' && <Cola cola={cola} inicial={params.get('pieza')} cargando={cargando} error={errorCola} recargar={cargarDatos} />}
+        {vista === 'cola' && <Cola cola={cola} inicial={params.get('pieza')} pruebaId={pruebaId} cargando={cargando} error={errorCola} recargar={cargarDatos} />}
       </div>
     </>
   )

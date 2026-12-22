@@ -2,7 +2,7 @@
 // con foto, pendientes o en proceso. El estado físico sigue en Producción.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Camera, CameraOff, Eye, Loader2, RefreshCw, RotateCcw, Wand2 } from 'lucide-react'
-import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, generarPhotobook, FOTOS_PHOTOBOOK, TRABAJO_VIVO } from '@/lib/studio'
+import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, cargarPhotobookPrueba, generarPhotobook, FOTOS_PHOTOBOOK, TRABAJO_VIVO } from '@/lib/studio'
 import { orbitApi } from '@/lib/orbitApi'
 import { RevisarAltar, TITULOS } from './Altar'
 import { Modal } from '@/components/ui/dialog'
@@ -35,10 +35,10 @@ function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
       <div className="flex items-center justify-end gap-2">
         {trabajo.elegida ? <Etiqueta tono="verde">Elegida la {trabajo.elegida}</Etiqueta> : <Etiqueta tono="oro">Por escoger</Etiqueta>}
         <Button size="sm" variant={trabajo.elegida ? 'secondary' : 'primary'} onClick={alVer}><Eye size={13} /> Ver versiones</Button>
-        <button type="button" onClick={alGenerar} disabled={pidiendo} title="Volver a generar" aria-label="Volver a generar el photobook"
+        {alGenerar && <button type="button" onClick={alGenerar} disabled={pidiendo} title="Volver a generar" aria-label="Volver a generar el photobook"
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50">
           <RotateCcw size={13} />
-        </button>
+        </button>}
       </div>
     )
   if (nFotos < FOTOS_PHOTOBOOK)
@@ -132,8 +132,20 @@ function IndicadoresAltar({altares}) {
   </section>
 }
 
-export default function Cola({ cola, inicial, cargando, error, recargar }) {
+export default function Cola({ cola, inicial, pruebaId, cargando, error, recargar }) {
   const [filtro, setFiltro] = useState(['altar', 'photobook'].includes(inicial) ? inicial : 'todas')
+  const [prueba, setPrueba] = useState(null)
+  const [errorPrueba, setErrorPrueba] = useState(false)
+  useEffect(() => {
+    if (!pruebaId || cargando) return
+    let vigente = true
+    cargarPhotobookPrueba(pruebaId).then(f => {
+      if (vigente) { setPrueba(f); setErrorPrueba(false) }
+    }).catch(() => {
+      if (vigente) { setPrueba(null); setErrorPrueba(true) }
+    })
+    return () => { vigente = false }
+  }, [pruebaId, cargando])
   const [altares, setAltares] = useState({})
   const [errorMotor, setErrorMotor] = useState('')
   const [id, setId] = useState(null)
@@ -207,6 +219,8 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
   }, [cola, filtro])
 
   const listas = cola.filter(tieneFotos).length
+  const mostrarPrueba = pruebaId && ['todas', 'photobook'].includes(filtro) && !cola.some(f => f.id === pruebaId)
+  const trabajoPrueba = trabajos.porItem[pruebaId]
 
   return (
     <div className="space-y-4">
@@ -248,6 +262,23 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
           <span className="ml-auto text-[12px] font-semibold text-gray-500">{listas} de {cola.length} ya tienen fotos</span>
         )}
       </div>
+
+      {mostrarPrueba && errorPrueba && <p role="alert" className="text-sm text-amber-800">No se pudo cargar la prueba del photobook. Pulsa Actualizar.</p>}
+      {mostrarPrueba && prueba?.id === pruebaId && (
+        <section aria-label="Prueba de photobook" className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#C0D0F0] bg-[#F4F7FF] p-5">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Etiqueta tono="azul">Prueba de photobook</Etiqueta>
+              <span className="text-xs text-gray-600">{FOTOS_PHOTOBOOK} fotos recibidas el {fecha(prueba.servicios.fecha_imagenes_recibidas)}</span>
+            </div>
+            <h3 className="mt-2 font-serif text-xl text-[#0B1D4F]">{prueba.servicios.mascotas.nombre}</h3>
+            <p className="mt-1 text-[13px] text-gray-600">Los diseños se guardan en Studio. El pedido sigue listo en Producción y no se envía nada a la familia.</p>
+          </div>
+          <Diseno fila={prueba} trabajo={trabajoPrueba} disponible={trabajos.disponible} pidiendo={pidiendo === pruebaId}
+            alGenerar={trabajoPrueba?.estado === 'LISTO' ? null : () => generar(prueba)}
+            alVer={() => setViendo({ trabajo: trabajoPrueba, mascota: prueba.servicios.mascotas.nombre })} />
+        </section>
+      )}
 
       {filtro==='altar' && !errorMotor && <IndicadoresAltar altares={altares}/>}
       {filtro==='altar' && filas.length>0 && <ul className="grid gap-2 md:hidden">

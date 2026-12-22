@@ -198,7 +198,8 @@ export async function leerConfig() {
   }
   const guardado = Object.fromEntries((data || []).map(f => [f.clave, f.valor]))
   const actualizado = (data || []).map(f => f.updated_at).sort().pop() || null
-  return { config: fusionar(configInicial(), guardado), origen: 'servidor', actualizado }
+  return { config: fusionar(configInicial(), guardado), origen: 'servidor', actualizado,
+    pruebaId: guardado.photobook_prueba?.sr_id || null }
 }
 
 export async function guardarConfig(clave, valor, personalId = null) {
@@ -289,6 +290,26 @@ export const tieneFotos = f => !!(f.imagen_cliente_url || f.imagenes_cliente_url
 // versiones del libro. Aquí solo se pide, se mira cómo va y se escoge.
 export const FOTOS_PHOTOBOOK = 29
 export const TRABAJO_VIVO = ['EN_COLA', 'GENERANDO']
+
+// Coordinación puede fijar una pieza terminada para probar la generación.
+// Se lee por separado y nunca suma un pendiente ni modifica Producción.
+export async function cargarPhotobookPrueba(id) {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)) return null
+  const { data, error } = await db.from('servicio_recordatorios')
+    .select(`id, imagenes_cliente_urls,
+      recordatorios!inner ( nombre, nombre_cliente, requiere_imagen, solo_nombre ),
+      servicios!inner ( estado, fecha_imagenes_recibidas, mascotas ( nombre ) )`)
+    .eq('id', id)
+    .eq('estado', 'LISTO')
+    .neq('origen', 'REMOVIDO')
+    .maybeSingle()
+  if (error) throw error
+  if (!data || data.servicios?.estado === 'CANCELADO' || !data.servicios?.fecha_imagenes_recibidas ||
+      !data.servicios.mascotas?.nombre?.trim() || !data.recordatorios?.requiere_imagen ||
+      data.recordatorios.solo_nombre || piezaDeFila(data) !== 'photobook' ||
+      data.imagenes_cliente_urls?.length !== FOTOS_PHOTOBOOK || !data.imagenes_cliente_urls.every(Boolean)) return null
+  return data
+}
 
 /**
  * El último trabajo de cada recordatorio.
