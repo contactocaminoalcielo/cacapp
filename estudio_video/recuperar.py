@@ -3,7 +3,7 @@ import numpy as np
 from PIL import ImageOps
 from motor import photo
 from morfologia import base
-from vision_local import SPECIES, detect
+from vision_local import SPECIES, detect, segunda_lectura
 from rostro import landmarks,measure
 
 def coincide(a,b,solo_apoyo=False):
@@ -21,27 +21,37 @@ def recuperar(folder,p):
     if expected not in (15,16):return
     role='felino' if expected==15 else 'canino'
     model=base(role,p.get('breed'))
+    # Sin inventar una raza ni guardar una variante en la biblioteca. Solo se
+    # permite un borrador privado basado en tres rostros independientes.
+    sin_raza=role=='canino' and not (p.get('breed') or '').strip()
+    if sin_raza:model=dict(base='Canino sin raza registrada',french=False,shape=[1.,1.,1.,0.])
     if not model:return
     d=p['direction']
-    threshold=max(2,p.get('policy',{}).get('refs',2))
+    threshold=max(3 if sin_raza else 2,p.get('policy',{}).get('refs',2))
     support=set()
     faces={}
     for i,(f,e) in enumerate(zip(p['photos'],d['evidence'])):
-        if (f['hash'] in support or e.get('animals')!=1 or not e.get('match') or
+        if f['hash'] in support:continue
+        im=None
+        if e.get('animals')==0 or (e.get('match') and e.get('confidence',0)<.70):
+            im=photo(folder/f'{i}.img')
+            e=segunda_lectura(im,expected,e)
+        if (e.get('animals')!=1 or not e.get('match') or
             e.get('confidence',0)<.5 or not e.get('box')):continue
-        im=photo(folder/f'{i}.img')
+        if im is None:im=photo(folder/f'{i}.img')
         other=detect(ImageOps.mirror(im),expected)
         if (not other.get('match') or other.get('animals')!=1 or other.get('confidence',0)<.67 or
             not coincide(e['box'],other['box'],e.get('people') and other.get('people'))):continue
         support.add(f['hash'])
         # Una toma con personas no aporta colores ni medidas. Un segundo animal invalida la toma.
-        if e.get('people') or other.get('people') or 'rgb' not in e or e['confidence']<.72:continue
+        if e.get('people') or other.get('people') or e.get('portrait') or e['confidence']<.72:continue
+        if 'rgb' not in e and not e.get('second'):continue
         pose=landmarks(im,e['box'])
         traits=measure(*pose) if pose else None
         if traits is None or pose[1].min()<.72:continue
         ratio,color,contrast=traits
         if model['french'] and ratio>.57:continue
-        faces[f['hash']]=(i,ratio,color,e)
+        faces[f['hash']]=(i,ratio,color,dict(e,rgb=e.get('rgb',color)))
     if len(support)<threshold or not faces:return
     if threshold>2 and len(faces)<threshold:return
     colors=np.array([t[2] for t in faces.values()])
@@ -50,6 +60,14 @@ def recuperar(folder,p):
     if np.ptp(ratios)>.41 or np.max(np.ptp(tones,axis=0))>.45:return
     i,ratio,color,e=max(faces.values(),key=lambda t:t[3]['confidence'])
     shape=list(model['shape'])
+    if sin_raza:
+        if np.ptp(ratios)>.24 or np.max(np.ptp(tones,axis=0))>.32:return
+        ratio=float(np.median(ratios))
+        color=np.median(colors,axis=0)
+        model['french']=ratio<.45
+        shape[0]=round(float(np.clip(1-.22*(ratio-.8),.88,1.14)),3)
+        shape[1]=round(float(np.clip(.64+.43*ratio,.74,1.18)),3)
+        p['warnings'].append('Sin raza registrada. Proporciones estimadas de las fotos. Solo borrador privado.')
     # Anotación humana de esta referencia en un montaje privado, nunca de otra familia.
     reviewed=p.get('reviewedEars') or {}
     if (model['base']=='Criollo' and reviewed.get('source')==p['photos'][i]['hash'] and

@@ -6,7 +6,9 @@ import {pool} from '../src/db.js'
 import {google} from '../src/cine-google.js'
 import {sql,idFor,read,validate,download} from '../src/cine-cola.js'
 import {sql as sqlShort,identify} from './rules.mjs'
+import {cierreDiario} from './balance.mjs'
 import {motivos,revision,fuentes,huella,originalesValidos,candidatas} from './reglas.mjs'
+const cerrar=cierreDiario({read,sql,idFor,sqlShort,identify})
 
 const canal=process.env.CANAL
 const youtube=google('/privado',await fs.readFile('/keys/google'))
@@ -48,7 +50,7 @@ async function datos(d){
 }
 async function vigente(d,o){
   const actual=(await servicio(d.servicio_id)).find(x=>x.tipo===d.tipo)
-  if(!actual||actual.permiso!==d.permiso)throw Error('permiso')
+  if(!actual||actual.permiso!==d.permiso||actual.visibilidad!==d.visibilidad)throw Error('permiso')
   const ahora=await datos(actual)
   if(!ahora||ahora.corte!==o.corte||revision(actual,ahora.sel,ahora.r,ahora.job)||await archivo(ahora.file)!==o.r.digest)
     throw Error('cambio')
@@ -82,6 +84,7 @@ async function control(d,o){
     }
     if(!originalesValidos(bytes,hashes))return motivos.fuente
     const check=await analizar({file,kind:d.tipo,photos,species:d.especie||''})
+    o.segundas=check.segundas||0
     return check.ok===true?null:check.issue||motivos.tecnico
   }finally{await fs.rm(dir,{recursive:true,force:true})}
 }
@@ -101,11 +104,12 @@ async function guardar(d,o,url,uploadStarted){
     await db.query('SELECT id FROM public.servicios WHERE id=$1 FOR UPDATE',[d.servicio_id])
     await db.query('SELECT id FROM public.servicio_recordatorios WHERE id=$1 FOR UPDATE',[d.item])
     const actual=(await servicio(d.servicio_id,db)).find(x=>x.tipo===d.tipo)
-    if(!actual||actual.permiso!==d.permiso||actual.item!==d.item||actual.mascota!==d.mascota||actual.fecha!==d.fecha||
+    if(!actual||actual.permiso!==d.permiso||actual.visibilidad!==d.visibilidad||actual.item!==d.item||actual.mascota!==d.mascota||actual.fecha!==d.fecha||
         actual.especie!==d.especie||JSON.stringify(actual.imagenes_cliente_urls)!==JSON.stringify(d.imagenes_cliente_urls)||
         actual.imagen_cliente_url!==d.imagen_cliente_url)throw Error('cambio')
-    const evidencia={agente:'calidad-v1',digest:o.r.digest,aprobado:true,permiso:d.permiso}
+    const evidencia={agente:'calidad-v1',digest:o.r.digest,aprobado:true,permiso:d.permiso,segundas:o.segundas||0}
     if(url){
+      evidencia.visibilidad=d.visibilidad
       // Conservar solo las mediciones del corte verificado al retirar el temporal.
       evidencia.renderSeconds=o.r.renderSeconds
       evidencia.renderAt=d.tipo==='SHORT'?o.r.at:o.r.updated
@@ -117,7 +121,7 @@ async function guardar(d,o,url,uploadStarted){
         publicado_auto=true,aprobado_en=now(),publicado_en=now(),updated_at=now(),control_auto=excluded.control_auto
        WHERE p.estado='PENDIENTE' AND p.url_publica IS NULL`,[d.servicio_id,d.tipo,d.mascota,url,evidencia])
       if(!r.rowCount)throw Error('ocupado')
-      await estado(d,o.corte,'PUBLICADO','YouTube oculto verificado. Entrega pendiente de confirmación.',db)
+      await estado(d,o.corte,'PUBLICADO','YouTube '+(d.visibilidad==='public'?'público':'oculto')+' verificado. Entrega pendiente de confirmación.',db)
     }else{
       const r=await db.query(`UPDATE public.piezas_digitales SET estado='APROBADO',aprobado_en=now(),aprobado_por=NULL,
        control_auto=control_auto||$2::jsonb,updated_at=now() WHERE id=$1 AND estado='GENERADO' AND control_auto=$3::jsonb
@@ -134,7 +138,7 @@ async function procesar(d){
   const o=await datos(d)
   if(!o||d.anterior===o.corte)return
   const anotar=(s,t)=>estado(d,o.corte,s,t)
-  if(d.tipo!=='MEMORIAL'&&!d.permiso)return anotar('PRIVADO',motivos.privado)
+  if(d.tipo!=='MEMORIAL'&&(!d.permiso||!['public','unlisted'].includes(d.visibilidad)))return anotar('PRIVADO',motivos.privado)
   let subiendo=false
   try{
     const motivo=await control(d,o)
@@ -147,7 +151,7 @@ async function procesar(d){
     const uploadStarted=Date.now()
     const enlace=await youtube.publish(auth,o.file,d.mascota,canal,false,async id=>{
       await pool.query("UPDATE public.calidad_digital SET externo=$3 WHERE servicio_id=$1 AND tipo=$2 AND estado='SUBIENDO'",[d.servicio_id,d.tipo,id])
-    },()=>vigente(d,o))
+    },()=>vigente(d,o),d.visibilidad)
     await vigente(d,o)
     await guardar(d,o,enlace,uploadStarted)
   }catch{
@@ -158,6 +162,7 @@ async function ciclo(){
   const db=await pool.connect()
   try{
     if(!(await db.query("SELECT pg_try_advisory_lock(hashtext('calidad-digital-v1')) ok")).rows[0].ok)return
+    await cerrar(db).catch(()=>console.error('Cierre de digitales pendiente'))
     await db.query("UPDATE public.calidad_digital SET estado='VERIFICAR',detalle='Carga interrumpida. Consultar YouTube Studio.' WHERE estado='SUBIENDO'")
     for(const d of await servicio())try{await procesar(d)}catch{console.error('Revisión pendiente',d.tipo)}
   }finally{await db.query("SELECT pg_advisory_unlock(hashtext('calidad-digital-v1'))");db.release()}

@@ -14,8 +14,8 @@
 // termina en el login en vez de en la política que iba a leer.
 export const URL_POLITICA = '/#/privacidad'
 
-export const VERSION = '1.3'
-export const VIGENTE_DESDE = '2026-12-18'
+export const VERSION = '1.4'
+export const VIGENTE_DESDE = '2026-12-22'
 
 export const RESPONSABLE = {
   razon:     'MARTEN´S INVERSIONES S.A.S',
@@ -117,7 +117,7 @@ export const SECCIONES = [
   {
     t: 'Publicación de los memoriales',
     p: [
-      'Si su pedido incluye película o Short, podrá autorizar su carga en el canal de YouTube de Camino al Cielo como video oculto. Cualquier persona que reciba el enlace podrá verlo y reenviarlo. Puede elegir no subirlo y solicitar una entrega privada. Esta decisión es independiente de Instagram.',
+      'Si su pedido incluye película o Short, podrá autorizar su publicación en el canal de YouTube de Camino al Cielo con la visibilidad que haya elegido en el portal. Un video público muestra las fotos, el nombre de la mascota y las dedicatorias a cualquier persona y puede aparecer en búsquedas o recomendaciones. Un video oculto se puede ver y reenviar con el enlace. Puede solicitar entrega privada sin subirlo a YouTube. Su decisión es independiente de Instagram.',
       'Un control automatizado revisa los archivos antes de publicarlos. Si hay dudas, el equipo los revisa en privado. Puede retirar su autorización por nuestros canales de atención.',
       'Elaboramos el memorial con la fotografía que usted nos envía. Solo si usted lo autoriza ' +
       'en el portal de fotos, podremos compartirlo públicamente en Instagram en @memorialcaminoalcielo ' +

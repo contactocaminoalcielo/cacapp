@@ -34,7 +34,7 @@ async function snapshot() {
     return source.value.jobs
   }
   const board = buildBoard({ ...primary.value, VIDEO: jobs(cine,'películas'), SHORT: jobs(shorts,'Shorts') })
-  return { ...board, missing }
+  return { ...board, missing, ultimo:primary.value.ultimo }
 }
 
 function Detail({ item }) {
@@ -50,6 +50,10 @@ function Detail({ item }) {
       </span>
     </div>
     <p className="text-slate-700 break-words">{note}</p>
+    {item.visibilidad && <p className="text-slate-600">YouTube · {item.visibilidad==='public'?'Público':'Oculto'}</p>}
+    {(item.ajustada || item.recuperada || item.segundas) && <p className="text-teal-800">
+      {[item.ajustada && 'Foto ajustada',item.recuperada && 'Fallo recuperado',item.segundas && 'Segunda lectura visual'].filter(Boolean).join(' · ')}
+    </p>}
     {generated > 0 && <div className="text-slate-600">
       <p>Generado · {when(generated)}</p>
       <p>Producción · {duration(render) || 'Sin medición'}</p>
@@ -65,6 +69,32 @@ function Detail({ item }) {
       {tipo === 'MEMORIAL' ? 'Ver en Instagram' : 'Ver en YouTube'} <ExternalLink size={13} />
     </a>}
   </div>
+}
+
+function Cierre({data}) {
+  if (!data?.grupos || !data.piloto || !Number.isFinite(data.fin)) return null
+  const filas=Object.keys(types).map(tipo=>[tipo,data.grupos[tipo]])
+  if(filas.some(([,g])=>!g))return null
+  const total=clave=>filas.reduce((n,[,g])=>n+g[clave],0)
+  const generados=total('generados'), intentos=generados+total('fallidos')
+  const ia=data.piloto
+  return <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700" aria-label="Informe automático">
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <h3 className="font-semibold text-[#0B1D4F]">Cierre automático · {when(data.fin)} · Bogotá</h3>
+      <span>{intentos ? generados+' de '+intentos+' generados ('+(generados*100/intentos).toLocaleString('es-CO',{maximumFractionDigits:1})+' %)' : 'Sin intentos registrados'} · Meta 95 %</span>
+    </div>
+    <div className="overflow-x-auto mt-2">
+      <table className="w-full text-right whitespace-nowrap text-xs sm:text-sm tabular-nums">
+        <thead className="text-slate-600"><tr>{['Producto','Generados','Fallos','Privados','En revisión','Publicación auto.','Tiempo medio'].map(t=><th key={t} className="p-2 first:text-left font-medium">{t}</th>)}</tr></thead>
+        <tbody>{filas.map(([tipo,g])=><tr className="border-t border-slate-100" key={tipo}>
+          <th className="text-left p-2 font-semibold">{types[tipo]}</th>
+          {[g.generados,g.fallidos,g.privados,g.revision,g.automaticos,g.medidos?duration(g.segundos/g.medidos):'—'].map((v,i)=><td key={i} className={'p-2 '+(i===1&&v?'font-semibold text-red-700':'')}>{v}</td>)}
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <p className="mt-2 text-xs leading-5">Fotos ajustadas · {total('ajustes')}　Recuperaciones · {total('recuperados')}　Piezas aprobadas tras segunda lectura · {total('segundas')}</p>
+    <p className="text-xs leading-5">Piloto de Claude · {ia.confirmados} de {ia.intentos} revisiones confirmadas · {ia.tokens} tokens registrados. El porcentaje mide generación y los tiempos usan los cortes con medición.</p>
+  </section>
 }
 
 function Night({ board, select, pressed }) {
@@ -151,6 +181,7 @@ export default function ControlDigitales({ services, openOrder }) {
     </p>}
     {board && <>
       <Night board={board} pressed={scope === 'night'} select={() => show(scope === 'night' ? 'all' : 'night')} />
+      <Cierre data={board.ultimo}/>
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden scroll-mt-20" ref={list}>
         <div className="p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center gap-2 justify-between">

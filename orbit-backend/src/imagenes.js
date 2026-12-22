@@ -491,7 +491,7 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
       finalidades: ['SERVICIO', ...(permiteIG?[FINALIDAD]:[]), ...youtube],
       notas: [permiteIG ? 'Memorial público en @memorialcaminoalcielo, solo mascota.'
         : payload.autorizacion.modalidad_memorial === 'PRIVADO' ? 'Memorial privado elegido por la familia.' : '',
-        youtube.length ? 'YouTube oculto · '+youtube.join(', ') : ''].filter(Boolean).join(' ') || null,
+        youtube.length ? (youtube[0].endsWith('_PUBLICO')?'YouTube público · ':'YouTube oculto · ')+youtube.join(', ') : ''].filter(Boolean).join(' ') || null,
     })
 
     // Ofertas: se re-resuelven contra la DB. Del payload solo se toma el

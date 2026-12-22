@@ -57,7 +57,7 @@ const vigente = `p.servicio_id=s.id AND p.tipo='MEMORIAL' AND p.plataforma='INST
      AND EXISTS(SELECT 1 FROM public.config_operativa a WHERE a.modulo='DIGITALES' AND a.clave='calidad_desde'
        AND s.created_at >= (a.valor #>> '{}')::timestamptz)
      AND EXISTS(SELECT 1 FROM public.autorizaciones_datos a WHERE a.id::text=p.control_auto->>'permiso'
-       AND a.servicio_id=s.id AND a.cliente_id=m.cliente_id AND a.politica_version='1.3')))
+       AND a.servicio_id=s.id AND a.cliente_id=m.cliente_id AND a.politica_version IN ('1.3','1.4'))))
   AND p.archivo_path IS NOT NULL AND p.url_publica IS NULL AND p.ig_permalink IS NULL AND p.publicado_en IS NULL
   AND s.fecha_imagenes_recibidas IS NOT NULL
   AND EXISTS (SELECT 1 FROM public.servicio_recordatorios sr

@@ -25,6 +25,35 @@ def detector():
 def inspect(path,expected):
     return detect(photo(path),expected)
 
+def segunda_lectura(im,expected,first):
+    """Una duda de contraste se puede resolver con dos vistas consistentes.
+    Las alertas de personas, varias mascotas y especie distinta se mantienen."""
+    from PIL import ImageOps
+    if (expected not in (15,16) or first.get('people') or first.get('portrait')
+            or first.get('animals') not in (0,1)
+            or first['animals']==1 and not first.get('match')
+            or first.get('confidence',0)>=.70):
+        return first
+    # Limitar memoria incluso con fotos de alta resolución. Sin recortar bordes.
+    small=im.copy() if max(im.size)<=800 else im.resize(tuple(max(1,round(800*x/max(im.size))) for x in im.size))
+    other=detect(ImageOps.mirror(small),expected)
+    if other.get('people'):return dict(first,people=True)
+    if not other.get('match') or other.get('confidence',0)<.82:return first
+    enhanced=detect(ImageOps.autocontrast(small,cutoff=1),expected)
+    if enhanced.get('people'):return dict(first,people=True)
+    if not enhanced.get('match') or enhanced.get('confidence',0)<.82:return first
+    def same(a,b):
+        x,y,r,s=a
+        u,v,w,h=b
+        overlap=max(0,min(r,w)-max(x,u))*max(0,min(s,h)-max(y,v))
+        return overlap/max(1e-6,(r-x)*(s-y)+(w-u)*(h-v)-overlap)>=.72
+    x,y,r,s=other['box']
+    if not same(enhanced['box'],[1-r,y,1-x,s]):return first
+    if first.get('box') and not same(enhanced['box'],first['box']):return first
+    # Conservar pelaje y marcas del original. El contraste artificial no aporta color.
+    return dict(first,animals=1,match=True,box=enhanced['box'],second=True,
+                confidence=min(other['confidence'],enhanced['confidence']))
+
 def detect(im,expected):
     net,grid=detector()
     ratio=640/max(im.size)
