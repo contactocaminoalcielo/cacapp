@@ -1,5 +1,6 @@
 import {fotoUnica,fechaLarga} from '../memorial/datos.mjs'
 import {hash,visiblePet} from '../src/cine-cola.js'
+import {permisoDigital} from '../src/difusion-digital.js'
 
 export const motivos={
   privado:'Sin permiso para YouTube. Conservar en revisión privada.',
@@ -45,14 +46,7 @@ SELECT s.id servicio_id, sr.id item, t.tipo, m.nombre mascota, esp.nombre especi
        to_char(s.fecha_ingreso,'YYYY-MM-DD') fecha,sr.imagen_cliente_url,sr.imagenes_cliente_urls,
        p.id,p.generado_por,p.generado_en,p.mascota_nombre,p.fecha_texto,p.ajuste_foto,p.control_auto,p.archivo_path,
        q.estado previa,q.corte anterior,q.actualizado,
-       (SELECT a.id FROM public.autorizaciones_datos a WHERE a.servicio_id=s.id AND a.cliente_id=m.cliente_id
-         AND a.origen='PORTAL_FOTOS' AND a.accion='AUTORIZA' AND a.medio='PORTAL_WEB' AND a.politica_version='1.3'
-         AND a.created_at>=(cfg.valor #>> '{}')::timestamptz
-         AND (CASE WHEN t.tipo='MEMORIAL' THEN 'MEMORIAL_INSTAGRAM' ELSE t.tipo||'_YOUTUBE' END)=ANY(a.finalidades)
-         AND NOT EXISTS (SELECT 1 FROM public.autorizaciones_datos b WHERE b.id<>a.id AND b.created_at>=a.created_at AND
-          ((b.servicio_id=s.id AND (b.accion='REVOCA' OR b.origen='PORTAL_FOTOS')) OR
-           (b.servicio_id IS NULL AND b.cliente_id=m.cliente_id AND b.accion='REVOCA')))
-         ORDER BY a.created_at DESC LIMIT 1) permiso
+       permiso_actual.id permiso, permiso_actual.visibilidad
 FROM public.config_operativa cfg
 JOIN public.config_operativa mapa ON mapa.modulo='DIGITALES' AND mapa.clave='recordatorios_tipo'
 CROSS JOIN (VALUES ('MEMORIAL'),('VIDEO'),('SHORT')) t(tipo)
@@ -62,6 +56,7 @@ JOIN public.mascotas m ON m.id_mascota=s.mascota_id
 LEFT JOIN public.especies esp ON esp.id=m.especie_id
 LEFT JOIN public.piezas_digitales p ON p.servicio_id=s.id AND p.tipo=t.tipo
 LEFT JOIN public.calidad_digital q ON q.servicio_id=s.id AND q.tipo=t.tipo
+${permisoDigital({servicio:'s.id',cliente:'m.cliente_id',tipo:'t.tipo',alta:'s.created_at',desde:"(cfg.valor #>> '{}')::timestamptz"})}
 WHERE cfg.modulo='DIGITALES' AND cfg.clave='calidad_desde'
   AND s.created_at>=(cfg.valor #>> '{}')::timestamptz AND s.created_at<=now()
   AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND s.fecha_imagenes_recibidas IS NOT NULL

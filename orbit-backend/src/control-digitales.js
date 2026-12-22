@@ -1,3 +1,4 @@
+import {permisoDigital} from './difusion-digital.js'
 // Solo metadatos. Mantener las finalidades y el corte de calidad alineados con
 // calidad/reglas.mjs. Este informe no otorga permisos ni modifica la cola.
 export const controlSQL = `
@@ -32,6 +33,9 @@ SELECT d.servicio,d.tipo,d.mascota,d.alta,d.fotos,d.proceso,d.duplicado,d.enviad
   coalesce(d.control_auto->>'colaNocturna'='true',false) reserva,
   d.control_auto->'renderSeconds' AS segundos,d.control_auto->'renderAt' AS terminado,
   d.control_auto->'uploadSeconds' AS subida,
+  coalesce(d.control_auto->'foto'->>'aplicado'='true',false) AS ajustada,
+  d.control_auto->'foto'->>'reintento' IS NOT NULL AS recuperada,
+  coalesce(d.control_auto->>'segundas','0')<>'0' AS segundas,
   CASE WHEN d.estado='PUBLICADO' THEN coalesce(nullif(d.ig_permalink,''),d.url_publica) END enlace,
   CASE WHEN d.estado='PUBLICADO' THEN
     CASE WHEN d.publicado_por IS NOT NULL OR d.aprobado_por IS NOT NULL OR d.publicado_auto=false THEN 'manual'
@@ -41,22 +45,23 @@ SELECT d.servicio,d.tipo,d.mascota,d.alta,d.fotos,d.proceso,d.duplicado,d.enviad
                 ELSE d.calidad='PUBLICADO' AND d.externo IS NOT NULL END) THEN 'auto'
       ELSE 'desconocido' END
   END origen,
-  EXISTS (
-    SELECT 1 FROM public.autorizaciones_datos a WHERE a.servicio_id=d.servicio AND a.cliente_id=d.cliente_id
-      AND a.origen='PORTAL_FOTOS' AND a.accion='AUTORIZA' AND a.medio='PORTAL_WEB'
-      AND a.politica_version='1.3' AND a.created_at>=d.desde
-      AND (CASE WHEN d.tipo='MEMORIAL' THEN 'MEMORIAL_INSTAGRAM' ELSE d.tipo||'_YOUTUBE' END)=ANY(a.finalidades)
-      AND NOT EXISTS (SELECT 1 FROM public.autorizaciones_datos b WHERE b.id<>a.id AND b.created_at>=a.created_at AND
-        ((b.servicio_id=d.servicio AND (b.accion='REVOCA' OR b.origen='PORTAL_FOTOS')) OR
-        (b.servicio_id IS NULL AND b.cliente_id=d.cliente_id AND b.accion='REVOCA')))
-  ) permiso
+  permiso_actual.id IS NOT NULL permiso,
+  CASE WHEN d.estado='PUBLICADO' THEN d.control_auto->>'visibilidad'
+    ELSE permiso_actual.visibilidad END visibilidad
 FROM actividad d
+${permisoDigital({servicio:'d.servicio',cliente:'d.cliente_id',tipo:'d.tipo',alta:'d.alta',desde:'d.desde'})}
 WHERE (d.estado_servicio<>'ENTREGADO' AND NOT d.enviado AND
         (d.proceso OR d.alta>=d.desde OR d.estado IS NOT NULL OR d.calidad IS NOT NULL))
    OR greatest(d.generado_en,d.publicado_en,d.actualizado,d.updated_at)>=now()-interval '7 days'
 ORDER BY d.alta DESC,d.servicio,d.tipo`
 
+let ultimo=null,consultar=0
 export async function controlDigitales(pool) {
   const { rows } = await pool.query(controlSQL)
-  return { now: Date.now(), items: rows }
+  if(Date.now()>=consultar){
+    consultar=Date.now()+60000
+    const result=await pool.query("SELECT valor FROM public.config_operativa WHERE modulo='BALANCE_DIGITALES' ORDER BY clave DESC LIMIT 1")
+    ultimo=result.rows[0]?.valor||null
+  }
+  return { now: Date.now(), items: rows, ultimo }
 }

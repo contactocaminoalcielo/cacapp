@@ -2,7 +2,8 @@
 import sys, json, subprocess, re
 from pathlib import Path
 sys.path.insert(0,'/app/estudio_video')
-from vision_local import inspect, SPECIES
+from vision_local import inspect, SPECIES, segunda_lectura
+from motor import photo
 from PIL import Image,ImageOps
 import numpy as np
 import cv2 as cv
@@ -37,13 +38,17 @@ def check(data):
             if cv.Laplacian(img,cv.CV_64F).var()<16 or img.std()<12:return 'Comprobar nitidez y exposición'
             if cv.QRCodeDetector().detect(img)[0]:return 'Posible código visible en la imagen'
         r=inspect(Path(file),expected)
+        if not r['people'] and not r['portrait'] and r.get('confidence',0)<.70:
+            r=segunda_lectura(photo(Path(file)),expected,r)
+            if r.get('second'):data['segundas']=data.get('segundas',0)+1
         if r['people']:return 'Posible persona en la foto '+str(i+1)
         if r['portrait'] or not r['match'] or r.get('confidence',0)<.70:return 'Revisar especie, encuadre o número de mascotas en la foto '+str(i+1)
     return None
 
 if __name__=='__main__':
     try:
-        issue=check(json.load(sys.stdin))
-        print(json.dumps({'ok':issue is None,'issue':issue}))
+        data=json.load(sys.stdin)
+        issue=check(data)
+        print(json.dumps({'ok':issue is None,'issue':issue,'segundas':data.get('segundas',0)}))
     except Exception as e:
         print(json.dumps({'ok':False,'issue':'Control técnico incompleto ('+type(e).__name__+')'}))

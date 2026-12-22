@@ -180,8 +180,10 @@ export default function FotosCliente({ codigo: codigoProp }) {
   // La aceptación anterior no ampara un texto distinto.
   const tiposYT = ['VIDEO','SHORT'].filter(t => items.some(it=>it.youtube_tipo===t && !declinados.has(it.id)))
   const mediosYT = tiposYT.map(t=>t==='VIDEO'?'la película':'el Short').join(' y ')
-  const aceptaYT = !!mediosYT && !sinYoutube
-  useEffect(() => { setAutorizo(false) }, [ofreceIG,mediosYT])
+  const ofrecePublico=!!mediosYT && tiposYT.every(t=>items.some(it=>it.youtube_tipo===t && it.youtube_publico && !declinados.has(it.id)))
+  const aceptaYT=!!mediosYT && !sinYoutube
+  const publicoYT=aceptaYT && ofrecePublico
+  useEffect(() => { setAutorizo(false) }, [ofreceIG,mediosYT,ofrecePublico])
   // Una oferta está resuelta si dijo que no, o si dijo que sí y ya subió lo suyo.
   function ofertaResuelta(of) {
     const r = ofertaResp[of.id]
@@ -391,7 +393,8 @@ export default function FotosCliente({ codigo: codigoProp }) {
           aceptada: autorizo, politica_version: POLITICA_VERSION,
           memorial_instagram: autorizo && ofreceIG && !privado,
           modalidad_memorial: ofreceIG ? (privado ? 'PRIVADO' : 'INSTAGRAM') : null,
-          youtube_oculto: aceptaYT, piezas_youtube: aceptaYT ? tiposYT : [],
+          youtube_oculto: aceptaYT && !publicoYT, youtube_publico: publicoYT,
+          piezas_youtube: aceptaYT ? tiposYT : [],
         },
         ofertas: ofertasPayload.length ? ofertasPayload : undefined,
         // Solo ids y cantidades: el precio de la segunda planta lo pone el backend.
@@ -580,18 +583,22 @@ export default function FotosCliente({ codigo: codigoProp }) {
                     </div>
                   )}
                   {mediosYT && <div className="mb-3 text-sm leading-5 text-[#2A2620]">
-                    <p aria-live="polite" className="font-semibold">{sinYoutube?'Entrega privada sin YouTube':'YouTube oculto · opcional'}</p>
-                    <p>Podemos subir {mediosYT} al canal de Camino al Cielo. Cualquiera con el enlace podrá ver y compartir el video. Puedes retirar el permiso o pedir entrega privada.</p>
+                    <p aria-live="polite" className="font-semibold">{sinYoutube?'Entrega privada sin YouTube':ofrecePublico?'YouTube público · opcional':'YouTube oculto · opcional'}</p>
+                    {sinYoutube ? <p>Recibirás {mediosYT} de forma privada.</p> : <p>
+                      Con tu autorización, subiremos {mediosYT} al canal de Camino al Cielo. {ofrecePublico
+                        ? 'Cualquier persona podrá encontrar y compartir las fotos, el nombre de tu mascota y las dedicatorias.'
+                        : 'Cualquiera con el enlace podrá verlo y compartirlo.'} Puedes retirar tu permiso cuando quieras.
+                    </p>}
                     <button type="button" className="cac-foco min-h-11 font-semibold text-[#2F5D45] underline underline-offset-4"
                       onClick={()=>{setAutorizo(false);setSinYoutube(v=>!v)}}>
-                      {sinYoutube?'Permitir YouTube oculto':'Prefiero que no se suba a YouTube'}
+                      {sinYoutube?(ofrecePublico?'Permitir YouTube público':'Permitir YouTube oculto'):'Prefiero entrega privada sin YouTube'}
                     </button>
                   </div>}
                   <CasillaDatos tono="portal" checked={autorizo} onChange={setAutorizo}
                     textoTitular={!ofreceIG && !mediosYT ? undefined :
                       'Autorizo a Camino al Cielo a tratar mis datos para prestar el servicio' +
                       (ofreceIG && !privado ? ', a publicar el memorial de mi mascota sin personas ni datos familiares en Instagram público (@memorialcaminoalcielo)' : '') +
-                      (aceptaYT ? ', a subir '+mediosYT+' a YouTube en modo oculto' : '') + ', conforme a la'} />
+                      (aceptaYT ? ', a subir '+mediosYT+' a YouTube en modo '+(publicoYT?'público':'oculto') : '') + ', conforme a la'} />
                 </motion.div>
               )}
             </div>

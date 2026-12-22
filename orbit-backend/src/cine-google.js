@@ -64,12 +64,14 @@ export function google(dir,key){
     if((await channel(access_token)).id!==id)fail('El canal conectado cambió.')
     return headers(access_token)
   }
-  async function publish(auth,file,name,channelId,kids,progress,beforePut){
+  async function publish(auth,file,name,channelId,kids,progress,beforePut,privacy='unlisted'){
+    if(!['public','unlisted'].includes(privacy) || (privacy==='public' && typeof beforePut!=='function'))
+      fail('Falta confirmar la visibilidad autorizada para YouTube.')
     const size=String((await fs.stat(file)).size)
     const start=await send('https://www.googleapis.com/upload/youtube/v3/videos?part=snippet,status&uploadType=resumable&notifySubscribers=false',{
       method:'POST',headers:{...auth,'Content-Type':'application/json','X-Upload-Content-Type':'video/mp4','X-Upload-Content-Length':size},
       body:JSON.stringify({snippet:{title:('En memoria de '+name).replace(/[<>]/g,'').slice(0,100),description:'Camino al Cielo'},
-        status:{privacyStatus:'unlisted',selfDeclaredMadeForKids:kids}})})
+        status:{privacyStatus:privacy,selfDeclaredMadeForKids:kids}})})
     const location=new URL(start.headers.get('location'))
     if(location.protocol!=='https:'||!['www.googleapis.com','youtube.googleapis.com','upload.youtube.com'].includes(location.host))
       fail('Destino de carga inesperado.')
@@ -81,7 +83,7 @@ export function google(dir,key){
     for(let i=0;i<60;i++){
       const {items}=await (await send(api+'/videos?part=status,snippet&id='+id,{headers:auth})).json()
       const item=items?.[0]
-      if(!item||item.snippet.channelId!==channelId||item.status.privacyStatus!=='unlisted')fail('Revisa canal y visibilidad en YouTube Studio.')
+      if(!item||item.id!==id||item.snippet.channelId!==channelId||item.status.privacyStatus!==privacy)fail('Revisa canal y visibilidad en YouTube Studio.')
       if(item.status.uploadStatus==='processed')return 'https://www.youtube.com/watch?v='+id
       if(['failed','rejected','deleted'].includes(item.status.uploadStatus))break
       await sleep(10000)

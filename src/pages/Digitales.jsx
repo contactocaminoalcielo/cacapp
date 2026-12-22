@@ -538,7 +538,7 @@ export default function Digitales() {
         {data.ig_configurado && tab === 'pipeline' && !loading && (
           <div className="mb-4 flex items-center gap-2 rounded-xl px-4 py-2.5 text-[13px] bg-teal-50 text-teal-800">
             <Instagram size={15} className="shrink-0" />
-            Calidad revisa los pedidos nuevos. Con permiso, publica el memorial en Instagram y los videos ocultos en YouTube. Tú confirmas el WhatsApp.
+            Calidad revisa los pedidos nuevos y publica con la autorización y visibilidad que eligió la familia para cada canal. Tú confirmas el WhatsApp.
           </div>
         )}
         {!data.ig_configurado && tab === 'pipeline' && !loading && (

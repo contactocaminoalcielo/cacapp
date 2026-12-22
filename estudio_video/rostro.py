@@ -132,6 +132,17 @@ def compare_render(p,folder):
     try:
         result=landmarks(image,[0,0,1,1])
         traits=measure(*result) if result else None
+        if not traits:
+            # Una segunda caja, localizada por el detector, sobre la misma portada.
+            from vision_local import detect, SPECIES
+            species=SPECIES.get((p.get('species') or '').lower().strip())
+            animal=detect(image,species) if species else {}
+            if animal.get('people'):
+                p['privateOnly']=True
+                p['warnings'].append('Posible persona en la portada.')
+            elif animal.get('match') and animal.get('confidence',0)>=.80:
+                detail=landmarks(image,animal['box'])
+                traits=measure(*detail) if detail else None
     except Exception:traits=None
     reason=''
     if not traits:reason='No se pudieron distinguir ojos y nariz en el personaje 3D.'

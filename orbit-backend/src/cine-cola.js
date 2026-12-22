@@ -262,6 +262,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
       const state=job?.mediaReleased==='caducado'?'caducado':job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
       return {id,service:p.service,eligible:eligible(p,start),review:reviews.find(e=>e.cut===job?.cut),name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
         choice:result?.style||job?.choice,progress:result?.progress||0,seconds:result?.seconds,
+        at:result?.updated,renderSeconds:result?.renderSeconds,
         verifiedPet:visiblePet(job,result,p.especie),
         policyVersion:result?.policyVersion,team:result?.team,model:result?.model,quality:result?.quality,digest:job?.mediaReleased?null:result?.digest,expires:job?.mediaReleased?null:expires(job,result),template:result?.template,privateOnly:result?.privateOnly,
         warnings:result?.warnings||[],error:result?.error||issues.get(id),
