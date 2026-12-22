@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Bell } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { obtenerNoLeidas, marcarLeida, marcarTodasLeidas } from '@/lib/notificaciones'
+import { sondearVisible } from '@/lib/sondeos'
 
 const PAGE_META = {
   '/redes':        { title: 'Redes sociales', sub: 'Instagram, Facebook y reseñas de Google' },
@@ -83,18 +84,22 @@ export default function Topbar({ actions }) {
   const [notifs, setNotifs]     = useState([])
   const [abierto, setAbierto]   = useState(false)
   const dropRef                 = useRef(null)
+  const lecturasMarcadas = useRef(0)
 
   const dateStr = new Date().toLocaleDateString('es-CO', {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
   })
 
-  // Cargar notificaciones cada 30s
+  // Descartar respuestas anteriores a una marca de lectura o cambio de sesión.
   useEffect(() => {
+    setNotifs([])
+    setAbierto(false)
     if (!personalData?.id) return
-    const cargar = () => obtenerNoLeidas(personalData.id).then(setNotifs)
-    cargar()
-    const iv = setInterval(cargar, 30_000)
-    return () => clearInterval(iv)
+    return sondearVisible(30_000, async vigente => {
+      const version = lecturasMarcadas.current
+      const lista = await obtenerNoLeidas(personalData.id)
+      if (vigente() && version === lecturasMarcadas.current) setNotifs(lista)
+    })
   }, [personalData?.id])
 
   // Cerrar al hacer click fuera
@@ -106,6 +111,7 @@ export default function Topbar({ actions }) {
 
   async function onClickNotif(n) {
     await marcarLeida(n.id)
+    lecturasMarcadas.current++
     if (n.tipo === 'REDES') { setAbierto(false); navigate('/redes') }
     setNotifs(prev => prev.filter(x => x.id !== n.id))
   }
@@ -113,6 +119,7 @@ export default function Topbar({ actions }) {
   async function leerTodas() {
     if (!personalData?.id) return
     await marcarTodasLeidas(personalData.id)
+    lecturasMarcadas.current++
     setNotifs([])
   }
 

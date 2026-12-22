@@ -21,7 +21,7 @@ await new Promise(resolve => servidor.listen(0, '127.0.0.1', resolve))
 const base = `http://127.0.0.1:${servidor.address().port}`
 let browser
 try {
-  browser = await chromium.launch({ headless: true })
+  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
   const contexto = await browser.newContext({ serviceWorkers: 'block' })
   await contexto.routeWebSocket('**/*', ws => ws.close())
   const pagina = await contexto.newPage()
@@ -47,6 +47,12 @@ try {
     if (url.pathname.endsWith('/auth/v1/token')) data = { access_token: jwt, refresh_token: 'prueba', expires_in: 3600, token_type: 'bearer', user: usuario }
     else if (url.pathname.endsWith('/auth/v1/user')) data = usuario
     else if (url.pathname.endsWith('/rest/v1/personal')) data = [{ id: usuario.id, auth_user_id: usuario.id, nombre: 'Prueba', apellido: 'Auditoria', email: usuario.email, rol_principal_id: rolPerfil, activo: true }]
+    else if (url.pathname.endsWith('/rest/v1/v_kanban') && url.searchParams.get('limit') === '10') {
+      data = [{ servicio_id: 'prueba', mascota: 'RECIENTE_PRUEBA', cliente: 'Cliente local', estado: 'LISTO', plan: 'Prueba', fecha_ingreso: '2026-12-21' }]
+    }
+    // Servicios y compras sin servicio son dos consultas independientes.
+    // La familia de prueba tiene una sola entrega disponible, sin compra.
+    else if (rolPerfil === 2 && url.pathname.endsWith('/rest/v1/entregas') && url.searchParams.get('compra_id') === 'not.is.null') data = []
     else if (rolPerfil === 2 && url.pathname.endsWith('/rest/v1/entregas')) {
       const disponible = url.searchParams.get('estado') === 'eq.DISPONIBLE'
       data = (disponible ? ['LUNA_PRUEBA'] : ['SIMÓN_PRUEBA', 'TOBY_PRUEBA']).map((nombre, i) => ({
@@ -75,7 +81,11 @@ try {
   await pagina.getByRole('button', { name: 'Reintentar', exact: true }).click()
   await pagina.getByRole('heading', { name: 'No pudimos conectar' }).waitFor({ state: 'hidden' })
   await pagina.waitForFunction(() => !document.querySelector('input[type=password]'))
-  await pagina.waitForTimeout(800)
+  await pagina.getByText('RECIENTE_PRUEBA', { exact: true }).waitFor()
+  const lecturasInicio = peticiones.filter(p => p.path.endsWith('/v_kanban'))
+  assert.ok(lecturasInicio.some(p => p.select === 'estado,fecha_ingreso,valor_total,valor_pagado,saldo_pendiente'))
+  assert.ok(lecturasInicio.every(p => p.select !== '*'))
+  assert.ok(peticiones.some(p => p.path.endsWith('/v_alertas') && p.select === 'mascota,cliente,nivel_alerta,dias_para_vencer'))
   for (const ruta of ['/kanban', '/produccion', '/cuarto-frio', '/calendario', '/finanzas', '/tenjo']) {
     await pagina.evaluate(r => { location.hash = r }, ruta)
     await pagina.waitForTimeout(800)

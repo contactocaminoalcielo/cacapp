@@ -1617,11 +1617,26 @@ export default function Kanban() {
     // tablero. Nunca lanza (devuelve false si falla).
     cargarPlantasCompets().then(setPlantasCompets)
     try {
-      let rows = await dbTodo(() => db
-        .from('v_kanban').select('*')
-        .gte('fecha_ingreso', FECHA_CORTE)
-        .order('fecha_ingreso', { ascending: false })
-        .order('servicio_id'))
+      // Estas lecturas paginadas ya tienen su propio filtro de fecha. No
+      // dependen de los ids del tablero. Empezar las tres juntas evita una
+      // segunda espera larga antes de poder mostrar las tarjetas.
+      let [rows, tels, recogRows, recibosRows] = await Promise.all([
+        dbTodo(() => db.from('v_kanban').select('*')
+          .gte('fecha_ingreso', FECHA_CORTE)
+          .order('fecha_ingreso', { ascending: false })
+          .order('servicio_id')),
+        dbTodo(() => db.from('servicios')
+          .select('id, metodo_pago, registrado_por, mascotas(peso_kg, clientes(whatsapp, telefono, telefono2))')
+          .gte('fecha_ingreso', FECHA_CORTE).order('id')),
+        // Los avisos pendientes deben seguir visibles cuando su notificación expire.
+        dbTodo(() => db.from('recogidas')
+          .select('servicio_id, hora_programada, hora_llegada, tipo_lugar, aviso_vet_enviado_en, aviso_cliente_enviado_en, novedad_tipo, novedad_motivo, novedad_reportada_en, novedad_avisada_en, servicios!inner(fecha_ingreso)')
+          .gte('servicios.fecha_ingreso', FECHA_CORTE).order('id')),
+        // Proyectar el indicador como texto evita descargar el formulario completo.
+        dbTodo(() => db.from('recibos_tecnico')
+          .select('servicio_id, rec_basicos:datos_form->>entrega_rec_basicos, servicios!inner(fecha_ingreso)')
+          .gte('servicios.fecha_ingreso', FECHA_CORTE).order('id')),
+      ])
 
       // v_kanban solo expone un número (cliente_wa); traemos los teléfonos
       // alternos del cliente (telefono / telefono2) para mostrarlos en la tarjeta.
@@ -1631,35 +1646,12 @@ export default function Kanban() {
       if (ids.length) {
         // El resumen conserva todos los estados/tipos, sin bajar cada copia de
         // un mismo recordatorio. Todas las lecturas paginadas tienen orden único.
-        const [tels, items, cfRows, recogRows, recibosRows, recolectaCat, mediosRows, pqrRows, sinRespRows, restosRows] = await Promise.all([
-          dbTodo(() => db.from('servicios')
-            // `registrado_por` viaja aquí y no en `v_kanban`: la vista no lo
-            // expone y esta consulta ya recorre los mismos servicios, así que
-            // el filtro "Registró" no cuesta ni una consulta más.
-            .select('id, metodo_pago, registrado_por, mascotas(peso_kg, clientes(whatsapp, telefono, telefono2))')
-            .gte('fecha_ingreso', FECHA_CORTE).order('id')),
+        const [items, cfRows, recolectaCat, mediosRows, pqrRows, sinRespRows, restosRows] = await Promise.all([
           cargarItemsKanban(ids),
           // Nevera solo mientras hay custodia física (fecha_salida IS NULL)
           dbTodo(() => db.from('cuarto_frio')
             .select('servicio_id, nevera_codigo, servicios!inner(fecha_ingreso)')
             .is('fecha_salida', null)
-            .gte('servicios.fecha_ingreso', FECHA_CORTE).order('id')),
-          // hora_programada = llegada ESTIMADA al iniciar ruta;
-          // hora_llegada    = llegada REAL sellada por el técnico al llegar al sitio
-          // `aviso_vet_enviado_en` y `aviso_cliente_enviado_en` vienen para poder
-          // pintar "cliente sin avisar" en la tarjeta: el pendiente no puede vivir
-          // solo en la notificación, que se auto-expira a los DIAS_EXPIRA_ALERTA y
-          // se llevaba consigo la única señal de que la familia nunca supo la hora.
-          dbTodo(() => db.from('recogidas')
-            .select('servicio_id, hora_programada, hora_llegada, tipo_lugar, aviso_vet_enviado_en, aviso_cliente_enviado_en, novedad_tipo, novedad_motivo, novedad_reportada_en, novedad_avisada_en, servicios!inner(fecha_ingreso)')
-            .gte('servicios.fecha_ingreso', FECHA_CORTE).order('id')),
-          // Existe recibo generado (mismo criterio del gate de la app del técnico).
-          // `datos_form->>entrega_rec_basicos` se PROYECTA en el servidor: el jsonb
-          // completo pesa 556 bytes de media y son 1.322 recibos — bajarlo entero
-          // serían ~735 KB en cada refresco del tablero para leer un booleano.
-          // Llega como texto ('true'/'false'), no como booleano: `->>` devuelve text.
-          dbTodo(() => db.from('recibos_tecnico')
-            .select('servicio_id, rec_basicos:datos_form->>entrega_rec_basicos, servicios!inner(fecha_ingreso)')
             .gte('servicios.fecha_ingreso', FECHA_CORTE).order('id')),
           // Catálogo de lo que recoge el TÉCNICO en el sitio (huella, mechón,
           // cápsula…): 5 filas. Sirve para saber cuáles de los ítems pendientes

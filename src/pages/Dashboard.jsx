@@ -42,6 +42,7 @@ export default function Dashboard() {
   const esProductor = personalData?.rol === 'PRODUCTOR'
 
   const [servicios, setServicios] = useState([])
+  const [recientes, setRecientes] = useState([])
   const [alertas,   setAlertas]   = useState([])
   const [npsPromedio, setNpsPromedio] = useState(null)
   const [loading,   setLoading]   = useState(true)
@@ -69,13 +70,21 @@ export default function Dashboard() {
       const hoy = new Date()
       const primerMes = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-01`
 
+      // Los indicadores recorren todo el periodo. Solo las diez filas visibles
+      // necesitan datos del cliente, el plan y el cálculo de días hábiles.
       const kanbanQ = () => {
-        let q = db.from('v_kanban').select('*').gte('fecha_ingreso', FECHA_CORTE)
+        const campos = esProductor ? 'estado' : 'estado,fecha_ingreso,valor_total,valor_pagado,saldo_pendiente'
+        let q = db.from('v_kanban').select(campos).gte('fecha_ingreso', FECHA_CORTE)
           .order('fecha_ingreso', { ascending: false }).order('servicio_id')
         return esProductor ? q.in('estado', ESTADOS_PROD) : q
       }
+      let recientesQ = db.from('v_kanban')
+        .select('servicio_id,especie,mascota,cliente,plan,estado,fecha_ingreso,fecha_limite_entrega,dias_para_vencer')
+        .gte('fecha_ingreso', FECHA_CORTE)
+        .order('fecha_ingreso', { ascending: false }).order('servicio_id').limit(10)
+      if (esProductor) recientesQ = recientesQ.in('estado', ESTADOS_ACTIVOS_PROD)
       const alertasQ = () => {
-        let q = db.from('v_alertas').select('*')
+        let q = db.from('v_alertas').select('mascota,cliente,nivel_alerta,dias_para_vencer')
         .in('nivel_alerta', ['VENCIDO','HOY','URGENTE'])
         .gte('fecha_ingreso', FECHA_CORTE)
         .order('dias_para_vencer', { ascending: true }).order('servicio_id')
@@ -86,9 +95,13 @@ export default function Dashboard() {
         .not('nps', 'is', null)
         .gte('fecha_realizada', primerMes)
 
-      const [kanban, alts, { data: nps, error: npsError }] = await Promise.all([dbTodo(kanbanQ), dbTodo(alertasQ), npsQ])
+      const [kanban, alts, ultimos, { data: nps, error: npsError }] = await Promise.all([
+        dbTodo(kanbanQ), dbTodo(alertasQ), recientesQ, esProductor ? {} : npsQ,
+      ])
+      if (ultimos.error) throw ultimos.error
       if (npsError) throw npsError
       setServicios(kanban || [])
+      setRecientes(ultimos.data || [])
       setAlertas(alts || [])
       if (nps?.length > 0) {
         // Ya no es un promedio 1-5: la encuesta es Bueno/Regular/Malo y `nps`
@@ -123,8 +136,8 @@ export default function Dashboard() {
   )
 
   return esProductor
-    ? <DashboardProductor servicios={servicios} alertas={alertas} navigate={navigate} />
-    : <DashboardGeneral   servicios={servicios} alertas={alertas} npsPromedio={npsPromedio} navigate={navigate} />
+    ? <DashboardProductor servicios={servicios} recientes={recientes} alertas={alertas} navigate={navigate} />
+    : <DashboardGeneral   servicios={servicios} recientes={recientes} alertas={alertas} npsPromedio={npsPromedio} navigate={navigate} />
 }
 
 // ─── Tendencia numérica ───────────────────────────────────────────────────────
@@ -140,13 +153,12 @@ function Tendencia({ pct }) {
 }
 
 // ─── Dashboard general (coordinador / admin) ──────────────────────────────────
-function DashboardGeneral({ servicios, alertas, npsPromedio, navigate }) {
+function DashboardGeneral({ servicios, recientes, alertas, npsPromedio, navigate }) {
   const activos      = servicios.filter(s => ESTADOS_TODOS.includes(s.estado))
   const enProduccion = servicios.filter(s => ['EN_PROCESO','EN_PRODUCCION'].includes(s.estado))
   const listos       = servicios.filter(s => s.estado === 'LISTO')
   const entregados   = servicios.filter(s => s.estado === 'ENTREGADO')
   const enCuartoFrio = servicios.filter(s => s.estado === 'EN_CUARTO_FRIO')
-  const recientes    = servicios.slice(0, 10)
   const totalActivos = activos.length || 1
 
   // Finanzas del mes actual vs mes anterior
@@ -280,14 +292,13 @@ function DashboardGeneral({ servicios, alertas, npsPromedio, navigate }) {
 }
 
 // ─── Dashboard productor ──────────────────────────────────────────────────────
-function DashboardProductor({ servicios, alertas, navigate }) {
+function DashboardProductor({ servicios, recientes, alertas, navigate }) {
   const pendientes   = servicios.filter(s => s.estado === 'EN_CUARTO_FRIO')
   const enProceso    = servicios.filter(s => s.estado === 'EN_PROCESO')
   const enProduccion = servicios.filter(s => s.estado === 'EN_PRODUCCION')
   const listos       = servicios.filter(s => s.estado === 'LISTO')
   const enEntrega    = servicios.filter(s => s.estado === 'EN_ENTREGA')
   const activosProd  = servicios.filter(s => ESTADOS_ACTIVOS_PROD.includes(s.estado))
-  const recientes    = activosProd.slice(0, 10)
   const totalActivos = activosProd.length || 1
 
   return (
