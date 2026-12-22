@@ -2,6 +2,8 @@ import { randomUUID, createHash } from 'node:crypto'
 import { pool, log } from './db.js'
 import { elaborarAltar, fuenteAltar, reglasAltar } from './altar-agentes.js'
 import { ajustesValidos } from './altar-foto.js'
+import { mesAnioAltar } from './pdf-plantillas/altar.js'
+import { imprimirLote } from './altar-lote.js'
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
 
@@ -11,6 +13,8 @@ async function pedidos(db, id = null, archivo = null, soloConFoto = false) {
   const {rows} = await db.query(`
     SELECT sr.id, sr.servicio_id AS servicio, m.id_mascota AS mascota, m.nombre,
            to_char(m.fecha_fallecimiento,'YYYY-MM-DD') AS fecha,
+           -- El pedido determina el formato, aunque la foto o la aprobación lleguen después.
+           coalesce(sr.created_at < timestamptz '2026-12-22 11:15:00-05',true) AS fecha_completa,
            coalesce(sr.cantidad,1)::int AS cantidad,
            array(SELECT DISTINCT u FROM unnest(array_append(sr.imagenes_cliente_urls,sr.imagen_cliente_url)) u
                  WHERE nullif(u,'') IS NOT NULL ORDER BY u) AS fotos,
@@ -28,13 +32,13 @@ async function pedidos(db, id = null, archivo = null, soloConFoto = false) {
       JOIN public.servicios s ON s.id=sr.servicio_id
       JOIN public.mascotas m ON m.id_mascota=s.mascota_id
       LEFT JOIN LATERAL (SELECT * FROM public.studio_altares WHERE item=sr.id ORDER BY numero DESC LIMIT 1) a ON true
-     WHERE ($1::uuid IS NULL OR sr.id=$1)
+     WHERE ($1::uuid[] IS NULL OR sr.id=ANY($1::uuid[]))
        ${soloConFoto ? 'AND (sr.imagen_cliente_url IS NOT NULL OR cardinality(sr.imagenes_cliente_urls)>0)' : ''}
        AND sr.estado IN ('PENDIENTE','EN_PROCESO') AND sr.origen IS DISTINCT FROM 'REMOVIDO'
        AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND s.fecha_ingreso >= DATE '2026-06-09'
        AND r.requiere_imagen IS TRUE AND r.solo_nombre IS NOT TRUE AND r.max_fotos>0
        AND (r.nombre ~* '\\maltar\\M' OR r.nombre_cliente ~* '\\maltar\\M')
-     ORDER BY (a.estado='EN_COLA') DESC NULLS LAST, s.fecha_limite_entrega NULLS LAST, sr.id`,[id])
+     ORDER BY (a.estado='EN_COLA') DESC NULLS LAST, s.fecha_limite_entrega NULLS LAST, sr.id`,[id === null ? null : [id].flat()])
   return rows.map(r => {
     const reglas = reglasAltar(r.config,r.diseno)
     const clave = createHash('sha256').update(JSON.stringify([r.fotos,reglas.estilo])).digest('hex')
@@ -52,8 +56,13 @@ async function pedidos(db, id = null, archivo = null, soloConFoto = false) {
   })
 }
 
+function etiqueta({id,version,nombre,fecha,cantidad}) {
+  return {id, version, nombre, mesAnio:mesAnioAltar(fecha), cantidad}
+}
+
 function resumen({r, vigente, estado, reglas}) {
   return {id:r.id, estado, version:vigente ? r.version : null,
+    ...(estado==='APROBADO' ? etiqueta(r) : {}),
     estilo:reglas.estilo, referencia:vigente && r.referencia, encuadre:vigente ? r.encuadre : null,
     ajustes:r.ajustes,
     motivo:vigente ? r.motivo : null, informe:vigente ? r.informe : []}
@@ -158,6 +167,49 @@ export function rutasAltares(app, auth, rol, db = pool) {
     }
   })
   app.get(base+'/:id', auth, produccion, ruta('detalle',(p,req,res) => res.json(resumen(p))))
+  app.get(base+'/:id/companeros',auth,produccion,async (req,res) => {
+    res.set('Cache-Control','private, no-store')
+    if (!uuid.test(req.params.id) || typeof req.query.version!=='string' || !uuid.test(req.query.version))
+      return res.status(400).json({error:'Identificador o versión de altar inválidos.'})
+    try {
+      const aprobados = (await pedidos(db,null,null,true)).filter(p => p.estado==='APROBADO' && p.vigente)
+      const primero = aprobados.find(p => p.r.id===req.params.id.toLowerCase())
+      if (!primero || primero.r.version!==req.query.version.toLowerCase())
+        return res.status(409).json({error:'Cambió el primer altar. Actualiza la lista.'})
+      return res.json(aprobados.filter(p => p.r.mascota!==primero.r.mascota).map(p => etiqueta(p.r)))
+    } catch (e) {
+      log('[studio/altar] compañeros',e.code || e.name)
+      return res.status(503).json({error:'No se pudieron consultar los altares aprobados.'})
+    }
+  })
+  let componiendo = false
+  app.post(base+'/lote',auth,produccion,async (req,res) => {
+    res.set('Cache-Control','private, no-store')
+    const items = req.body?.items
+    const valido = v => typeof v==='string' && uuid.test(v)
+    if (!Array.isArray(items) || items.length!==2 || !items.every(i => valido(i?.id) && valido(i?.version)) ||
+        items[0].id.toLowerCase()===items[1].id.toLowerCase())
+      return res.status(400).json({error:'Selecciona dos altares distintos con sus versiones.'})
+    if (componiendo) return res.status(503).json({error:'Se está preparando otra hoja. Inténtalo en unos segundos.'})
+    componiendo = true
+    try {
+      // Una sola lectura de las dos versiones. No se regenera ni se cambia la cola.
+      const ids = items.map(i => i.id.toLowerCase())
+      const actuales = await pedidos(db,ids,'pdf')
+      const par = ids.map(id => actuales.find(p => p.r.id===id))
+      if (par.some((p,i) => !p?.vigente || p.estado!=='APROBADO' || !p.r.binario ||
+          p.r.version!==items[i].version.toLowerCase()))
+        return res.status(409).json({error:'Alguno de los altares cambió o ya no está aprobado. Actualiza la lista.'})
+      if (par[0].r.mascota===par[1].r.mascota)
+        return res.status(409).json({error:'Elige dos mascotas distintas.'})
+      const pdf = await imprimirLote(par.map(p => p.r.binario))
+      res.set('Content-Disposition','attachment; filename="altares-2.pdf"')
+      return res.type('application/pdf').send(pdf)
+    } catch (e) {
+      log('[studio/altar] lote',e.code || e.name)
+      return res.status(503).json({error:'No se pudo preparar la hoja. Las descargas individuales siguen disponibles.'})
+    } finally { componiendo = false }
+  })
   app.post(base+'/:id/generar',auth,coord,ruta('generar',async (p,req,res) => {
     if (!p.r.fotos.length || ['APROBADO','GENERANDO','EN_COLA'].includes(p.estado) ||
         (req.body?.version || null) !== resumen(p).version)

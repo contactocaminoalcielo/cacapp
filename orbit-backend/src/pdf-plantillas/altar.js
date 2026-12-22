@@ -7,6 +7,16 @@ import { puestoReverso } from '../cedula-arte.js'
 
 export const ESTILO_INICIAL = 'azahar'
 
+const mesAnio = new Intl.DateTimeFormat('es-CO', { month:'long', year:'numeric', timeZone:'UTC' })
+export function mesAnioAltar(fecha) {
+  const dia = new Date(fecha + 'T12:00:00Z')
+  return Number.isFinite(+dia) ? mesAnio.format(dia) : null
+}
+
+function fechaAltar({fecha, fechaCompleta}) {
+  return fechaCompleta ? fechaLarga(fecha) : mesAnioAltar(fecha)
+}
+
 // Rectángulos de recorte de Altar.ai, en puntos desde la esquina superior izquierda.
 export const PUESTOS = [[88.060,24.597,337.211,188.094], [86.726,198.261,335.516,359.927]]
 const fondos = new Map()
@@ -93,14 +103,14 @@ const horizonte = `<svg viewBox="0 0 880 576" class="ornamento" xmlns="http://ww
      M703 468Q705 477 714 479Q705 481 703 490Q701 481 692 479Q701 477 703 468" fill="#aa864b"/>
 </svg>`
 
-function frente({ foto, nombre, fecha, estilo }) {
+function frente({ foto, nombre, fecha, fechaCompleta, estilo }) {
   const detalles = estilo === 'herbario' ? herbario + '<div class="leyenda">En memoria de</div>'
     : estilo === 'horizonte' ? horizonte : estilo === 'azahar' ? azahar : adorno
   return `<img class="base papel" src="${fondo('papel')}">
     <div class="arco"><img class="foto" ${foto ? `src="${foto}"` : ''}></div>
     ${detalles}
     <div class="nombre"><span>${esc(nombre)}</span></div>
-    <div class="fecha">${esc(fechaLarga(fecha))}</div>`
+    <div class="fecha">${esc(fechaAltar({fecha, fechaCompleta}))}</div>`
 }
 
 function tarjeta(i, contenido) {
@@ -215,7 +225,7 @@ export async function imprimirAltar(datos, encuadre = { completa:false }) {
       })
       const ventana = calcularEncuadre(dimensiones,datos.estilo || ESTILO_INICIAL,encuadre)
       medidas = await page.evaluate(ajustar, {encuadre:ventana, nombre:datos.nombre,
-        fecha:fechaLarga(datos.fecha), cantidad:datos.cantidad})
+        fecha:fechaAltar(datos), cantidad:datos.cantidad})
       const elemento = await page.$('.puesto')
       prueba = Buffer.from(await elemento.screenshot({type:'jpeg',quality:92}))
     },

@@ -99,7 +99,10 @@ test('A4, orden invertido para una copia, varias hojas y texto escapado', () => 
     const html = htmlAltar({...r,estilo,foto:'data:image/png;base64,AA',nombre:'Ámbar <sol>'})
     assert.equal(html.match(/<section>/g).length,2)
     assert.match(html,/Ámbar &lt;sol&gt;/)
-    assert.match(html,/29 de febrero de 2024/)
+    assert.match(html,/<div class="fecha">febrero de 2024<\/div>/)
+    assert.doesNotMatch(html,/29 de febrero/)
+    const anterior = htmlAltar({...r,estilo,fechaCompleta:true,foto:''})
+    assert.match(anterior,/<div class="fecha">29 de febrero de 2024<\/div>/)
     assert.match(html,/top:24.597pt[\s\S]*top:198.261pt/)
     assert.equal(html.match(/class="base papel"/g).length,1)
   }
