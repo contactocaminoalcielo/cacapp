@@ -64,4 +64,18 @@ test('permisos breves, un solo motor, sin informes desactualizados ni renders si
     await send('SHORT',[])
     assert.equal(await coordinar(args),'MEMORIAL')
     assert.equal(hechos,1)
+    const photobook={...pedido('PHOTOBOOK'),id:'privado'}
+    assert.equal(await coordinar({...args,memoriales:async()=>[photobook]}),'PHOTOBOOK')
+    assert.equal((await actual()).id,undefined)
+    assert.equal(hechos,2)
   })
+
+test('el photobook se agrupa con la mascota y requiere diez minutos libres',()=>{
+  const p=pedido('PHOTOBOOK')
+  assert.equal(elegir([p],null,hora('21:59:59')),undefined)
+  assert.equal(elegir([p],null,noche),p)
+  assert.equal(elegir([p],null,hora('05:50:00')),p)
+  assert.equal(elegir([p],null,hora('05:50:01')),undefined)
+  assert.equal(elegir([p,pedido('MEMORIAL')],null,noche).tipo,'MEMORIAL')
+  assert.equal(elegir([p,pedido('VIDEO',loteB,0)],loteA,noche),p)
+})

@@ -6,6 +6,7 @@
 import { fotoUnica, fechaLarga } from '../memorial/datos.mjs'
 import { normalizarAjuste } from '../memorial/encuadre.mjs'
 import { coordinar, lote, restantes } from '../memorial/noche.mjs'
+import { photobooksNocturnos, ejecutarPhotobook } from './photobook/index.js'
 import { candidatosSQL, corte, iniciarCola } from '../memorial/cola.mjs'
 import { spawn } from 'node:child_process'
 import os from 'node:os'
@@ -681,7 +682,11 @@ async function ejecutarMemorial(p){
 }
 
 export async function siguienteMemorial(){
-  return coordinar({memoriales:memorialesNocturnos,ejecutar:ejecutarMemorial,log})
+  return coordinar({
+    memoriales: async () => [...await memorialesNocturnos(), ...await photobooksNocturnos()],
+    ejecutar: p => p.tipo === 'PHOTOBOOK' ? ejecutarPhotobook(p) : ejecutarMemorial(p),
+    log,
+  })
 }
 
 export async function recuperarRendersHuerfanos() {

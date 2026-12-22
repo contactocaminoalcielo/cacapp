@@ -7,7 +7,7 @@ import { cargarCola, cargarTrabajos, PIEZAS, piezaDeFila } from '@/lib/studio'
 import { ArtePieza, Etiqueta } from './ui'
 
 const piezas = PIEZAS.filter(p => p.etapa === 'disponible')
-const estado = { EN_COLA: 'En cola', GENERANDO: 'Generando', ERROR: 'Por revisar' }
+const estado = { EN_COLA: 'En cola nocturna', GENERANDO: 'Generando', ERROR: 'Por revisar' }
 const fecha = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short' })
 
 function avance(f, trabajos) {

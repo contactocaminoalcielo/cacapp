@@ -6,8 +6,9 @@ import {once} from 'node:events'
 import {createHash} from 'node:crypto'
 
 const reloj=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
-const orden=['VIDEO','SHORT','MEMORIAL']
-const margen={VIDEO:45,SHORT:31,MEMORIAL:13}
+const orden=['VIDEO','SHORT','MEMORIAL','PHOTOBOOK']
+const margen={VIDEO:45,SHORT:31,MEMORIAL:13,PHOTOBOOK:10}
+export const MARGEN_PHOTOBOOK = margen.PHOTOBOOK * 60
 export const lote=id=>createHash('sha256').update(id).digest('hex')
 export function restantes(now){
   const [h,m,s]=reloj.format(now).split(':').map(Number)
@@ -75,10 +76,11 @@ export async function coordinar({dir='/turnos',avisos='/avisos',memoriales,ejecu
       if(!p)return
       const {lote,tipo}=p
       const turno={lote,tipo,at:t,hasta:t+Math.min(30000,(restantes(t)-margen[tipo]*60)*1000)}
-      if(tipo!=='MEMORIAL')turno.id=p.id
+      const externo=tipo==='VIDEO'||tipo==='SHORT'
+      if(externo)turno.id=p.id
       await writeFile(dir+'/turno.tmp',JSON.stringify(turno),{mode:0o644})
       await rename(dir+'/turno.tmp',dir+'/turno.json')
-      if(tipo!=='MEMORIAL')return tipo
+      if(externo)return tipo
       if(await ejecutar(p))return tipo
       // Una foto inválida o un retiro no detiene a las demás familias.
       pendientes.splice(pendientes.indexOf(p),1)

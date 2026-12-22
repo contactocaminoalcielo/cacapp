@@ -116,7 +116,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
 
           <p className="mt-4 flex gap-2 rounded-xl bg-[#F4F7FF] px-3 py-2.5 text-[12px] leading-relaxed text-[#2A4A8C]">
             <Info size={15} className="mt-0.5 shrink-0" />
-            <span>{config.agentes.general.autopiloto ? 'Orbit prepara el altar con su foto y los tres photobooks cuando la familia confirma el envío de 29 fotos.' : 'Piloto en pausa. Genera los pedidos desde la cola.'} Allí verás la prueba y el informe de los agentes.</span>
+            <span>{config.agentes.general.autopiloto ? 'Orbit prepara el altar al recibir la foto y programa el photobook cuando la familia confirma las 29 fotos.' : 'Piloto en pausa. Programa los pedidos desde la cola.'} Los tres diseños se generan de 10 p. m. a 6 a. m. de Bogotá.</span>
           </p>
         </section>
 

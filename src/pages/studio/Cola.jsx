@@ -2,7 +2,7 @@
 // con foto, pendientes o en proceso. El estado físico sigue en Producción.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Camera, CameraOff, Eye, Loader2, RefreshCw, RotateCcw, Wand2 } from 'lucide-react'
-import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, cargarPhotobookPrueba, generarPhotobook, FOTOS_PHOTOBOOK, TRABAJO_VIVO } from '@/lib/studio'
+import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, cargarPhotobookPrueba, generarPhotobook, FOTOS_PHOTOBOOK } from '@/lib/studio'
 import { orbitApi } from '@/lib/orbitApi'
 import { RevisarAltar, TITULOS } from './Altar'
 import { Modal } from '@/components/ui/dialog'
@@ -24,7 +24,8 @@ const ESTADO = { PENDIENTE: 'Pendiente', EN_PROCESO: 'En proceso' }
 function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
   const nFotos = (fila.imagenes_cliente_urls || []).length
   if (!disponible) return <Etiqueta>Sin generar</Etiqueta>
-  if (trabajo && TRABAJO_VIVO.includes(trabajo.estado))
+  if (trabajo?.estado === 'EN_COLA') return <Etiqueta tono="azul">En cola nocturna</Etiqueta>
+  if (trabajo?.estado === 'GENERANDO')
     return (
       <span className="inline-flex items-center justify-end gap-1.5 text-[12px] font-semibold text-[#1A5CD8]" role="status">
         <Loader2 size={13} className="shrink-0 animate-spin" /> {trabajo.progreso || 'Generando'}
@@ -46,7 +47,7 @@ function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
   return (
     <div className="flex flex-col items-end gap-1">
       <Button size="sm" onClick={alGenerar} disabled={pidiendo}>
-        {pidiendo ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />} {nFotos > FOTOS_PHOTOBOOK ? 'Seleccionar 29' : trabajo?.estado === 'ERROR' ? 'Reintentar' : 'Generar 3 diseños'}
+        {pidiendo ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />} {nFotos > FOTOS_PHOTOBOOK ? 'Seleccionar 29' : trabajo?.estado === 'ERROR' ? 'Reprogramar' : 'Programar 3 diseños'}
       </Button>
       {trabajo?.estado === 'ERROR' && <span className="max-w-[230px] text-right text-[11.5px] leading-snug text-red-600">{trabajo.error}</span>}
     </div>
@@ -80,7 +81,7 @@ function Seleccion({ fila, onClose, alGenerar }) {
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         <span role="status" className="text-sm">{elegidas.length} de 29 marcadas</span>
         <Button variant="secondary" onClick={() => setElegidas([])}>Desmarcar todas</Button>
-        <Button disabled={!llena} onClick={() => alGenerar([...elegidas].sort((a, b) => a - b))}>Generar 3 diseños</Button>
+        <Button disabled={!llena} onClick={() => alGenerar([...elegidas].sort((a, b) => a - b))}>Programar 3 diseños</Button>
       </div>
     </Modal>
   )
@@ -181,7 +182,7 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
   useEffect(() => { leerTrabajos() }, [leerTrabajos, cola])
 
   // Mientras haya algo generándose se vuelve a mirar cada 4 s; si no, nada.
-  const hayVivos = Object.values(trabajos.porItem).some(t => TRABAJO_VIVO.includes(t.estado))
+  const hayVivos = Object.values(trabajos.porItem).some(t => t.estado === 'GENERANDO')
   useEffect(() => {
     if (!hayVivos) return
     const t = setInterval(leerTrabajos, 4000)
@@ -228,7 +229,7 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
         <div>
           <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">Por diseñar</h2>
           <p className="mt-1 max-w-xl text-[13px] text-gray-600">
-            Elige uno de los tres photobooks de 29 fotos para descargar el pliego con guías de corte. Aquí también puedes revisar y aprobar el altar de vida.
+            Orbit genera los tres diseños de 29 fotos entre las 10 p. m. y las 6 a. m. de Bogotá. Elige uno para descargar el PDF de dos páginas con guías de corte.
           </p>
         </div>
         <Button variant="secondary" onClick={recargar} disabled={cargando}>

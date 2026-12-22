@@ -65,7 +65,7 @@ export default function Agentes({ valor, onGuardar }) {
           texto="Para los altares, mantenla activa hasta verificar una impresión física. Si la desactivas, solo se aprueban automáticamente pruebas sin avisos y sin encuadre manual. El equipo sigue eligiendo el photobook."
           activo={borrador.general.aprobacion_humana} onChange={v => general('aprobacion_humana', v)} />
         <Regla icono={Rocket} color="#7C4DDB" titulo="Piloto automático"
-          texto="Preparar el altar al recibir su foto y los tres photobooks al confirmar un envío de 29 fotos."
+          texto="Preparar el altar al recibir su foto y programar los tres diseños del photobook para el turno nocturno al confirmar las 29 fotos."
           activo={borrador.general.autopiloto} onChange={v => general('autopiloto', v)} />
       </section>
 

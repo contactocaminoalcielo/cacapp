@@ -6,7 +6,7 @@ Todos los roles pueden entrar a Orbit Studio. El acceso está en Producción en 
 
 En **Studio → Agentes**, el piloto automático es compartido con el altar. Respeta el valor guardado y viene activo si no hay una preferencia. Cuando la familia confirma el formulario con 29 fotos de un photobook, el pedido queda en la cola una sola vez. El disparador actúa al pasar la fecha de recepción de vacía a informada. Activarlo no procesa pedidos antiguos.
 
-En **Studio → Cola → Photobook** se pueden generar manualmente los pedidos anteriores y reintentar una generación fallida. Con menos de 29 fotos, completa el pedido en Producción. Si hay más de 29, revisa la selección antes de generar. Cada posición elegida se usa una vez, incluso si la familia seleccionó dos veces la misma toma.
+En **Studio → Cola → Photobook** puedes programar los pedidos anteriores y reintentar una generación fallida. Tanto los pedidos automáticos como los manuales esperan el turno de 22:00 a 06:00 de Bogotá. Con menos de 29 fotos, completa el pedido en Producción. Si hay más de 29, revisa la selección antes de programar. Cada posición elegida se usa una vez, incluso si la familia seleccionó dos veces la misma toma.
 
 1. Abre **Ver versiones** para comparar B · Mi fotoaventura, C · Pasaporte de aventuras y H3 · Luz de bosque.
 2. Amplía las láminas para revisar el nombre, los rostros, las fotos con margen y las alertas de baja resolución.
@@ -22,7 +22,8 @@ Orbit no imprime ni envía archivos. Las plantillas de producción conservan med
 - En desarrollo se necesita `pdftoppm` en PATH o en `STUDIO_PDFTOPPM`. El límite de cada render se ajusta con `STUDIO_RENDER_MS` y su valor inicial es 180000 ms.
 - El almacenamiento del portal se configura en `STORAGE_PUBLIC_BASE`. Solo se aceptan objetos de `fotos-clientes` del servicio y recordatorio, o de su oferta aceptada.
 - Si se activa el Curador, el backend usa la integración existente con Claude y `CLAUDE_KEY`. Envía miniaturas, nombre y especie a la API y registra el consumo de Studio. Se pueden configurar `STUDIO_MODELO_RAPIDO`, `STUDIO_MODELO_EQUILIBRADO` y `STUDIO_MODELO_MAXIMO`. Con el Curador apagado o una lectura fallida, Orbit usa un encuadre centrado y avisa al personal.
-- La cola procesa un pedido por vez en la instancia del backend. Consulta los nuevos envíos cada 15 segundos. La tabla conserva los pedidos automáticos pendientes al reiniciar. Un trabajo interrumpido aparece con error para reintentarlo desde la cola.
+- El coordinador nocturno comprueba la cola cada 15 segundos. Ordena los trabajos por servicio y comparte el bloqueo de renderizado con los videos, los shorts y los memoriales. Solo inicia un photobook si quedan al menos diez minutos de turno. Los demás esperan la noche siguiente. Los pedidos en cola sobreviven al reinicio y los interrumpidos quedan para revisión.
+- Al abrir las versiones de un pedido nuevo, se muestran el tiempo de generación sin la espera en cola y el tamaño total de los tres pliegos y sus vistas. El campo `resultado.metricas` separa preparación de fotos, análisis y composición.
 
 ## Comprobaciones
 

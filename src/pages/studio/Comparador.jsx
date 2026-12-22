@@ -134,6 +134,13 @@ export default function Comparador({ trabajo, mascota, onClose, alCambiar }) {
           {r.guias_corte === 3 && ' El PDF tiene 2 páginas, una por cada cara del pliego. Imprime al 100 % a doble cara, con giro por el borde largo. Sigue las tres guías de la primera cara.'}
         </p>
 
+        {r.metricas && (
+          <p className="text-xs text-slate-600">
+            Generación de los tres diseños · {Math.floor(r.metricas.duracion_ms / 60000)} min {Math.floor(r.metricas.duracion_ms / 1000) % 60} s
+            {' · '}{(r.metricas.bytes / 1e6).toLocaleString('es-CO', { maximumFractionDigits: 1 })} MB en PDF y vistas
+          </p>
+        )}
+
         {r.avisos?.length > 0 && (
           <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[12.5px] text-amber-900">
             <AlertTriangle size={15} className="mt-0.5 shrink-0" />
