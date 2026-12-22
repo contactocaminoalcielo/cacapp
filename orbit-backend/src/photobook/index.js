@@ -13,7 +13,7 @@ const MOD = '[photobook]'
 const DIR = process.env.STUDIO_DATA_DIR || path.join(process.env.MEMORIAL_DATA_DIR || '/data/memoriales', '..', 'studio')
 const ES_PHOTOBOOK = /photo\s*book|fotolibro|foto aventura|álbum|album/i   // el mismo patrón de src/lib/studio.js
 // Los trabajos antiguos A/B se pueden consultar y elegir mientras sigan disponibles.
-const formatos = { 'lamina.jpg': 'image/jpeg', 'libro.pdf': 'application/pdf', 'pliego.pdf': 'application/pdf' }
+const formatos = { 'lamina.jpg': 'image/jpeg', 'pliego.pdf': 'application/pdf' }
 const disponibles = ['A', ...variantes]
 const ARCHIVOS = new Map(disponibles.flatMap(v =>
   Object.entries(formatos).map(([tipo, mime]) => [v + '-' + tipo, mime])))
@@ -241,9 +241,12 @@ export async function generarPhotobook(req, res) {
   }
 }
 
-/** GET /studio/photobook/:id/archivo/:nombre  → lámina, libro o pliego elegido */
+/** GET /studio/photobook/:id/archivo/:nombre → lámina o pliego elegido */
 export async function archivoPhotobook(req, res) {
-  const { id, nombre } = req.params
+  const { id } = req.params
+  // Las pestañas abiertas con el cliente anterior también deben pasar por
+  // la elección y recibir únicamente el pliego de imprenta.
+  const nombre = req.params.nombre.replace(/-libro\.pdf$/, '-pliego.pdf')
   if (!UUID.test(id) || !ARCHIVOS.has(nombre)) return res.status(404).json({ error: 'No existe' })
   const ruta = path.join(carpeta(id), nombre)
   if (nombre.endsWith('-pliego.pdf')) {

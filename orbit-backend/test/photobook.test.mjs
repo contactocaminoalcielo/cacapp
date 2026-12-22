@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { PassThrough } from 'node:stream'
+import { text as texto } from 'node:stream/consumers'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
@@ -19,6 +21,41 @@ test('Solo acepta imágenes del pedido o de su oferta en el portal', () => {
     's1/r1/%2e%2e/01.jpg', 's1/r1/01.jpg?otro', 's1/r1/01.txt'])
     assert.equal(esFotoDelPedido(base + ruta, item), false)
   assert.equal(esFotoDelPedido('https://otro.invalid/s1/r1/01.jpg', item), false)
+})
+
+test('La URL anterior y la actual requieren elección y entregan el mismo pliego', async t => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  const anterior = process.env.STUDIO_DATA_DIR
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'prueba-descarga-'))
+  t.after(async () => {
+    if (anterior === undefined) delete process.env.STUDIO_DATA_DIR
+    else process.env.STUDIO_DATA_DIR = anterior
+    await rm(tmp, { recursive: true, force: true })
+  })
+  process.env.STUDIO_DATA_DIR = tmp
+  const { archivoPhotobook } = await import('../src/photobook/index.js')
+  const { pool } = await import('../src/db.js')
+  let elegida = null
+  t.mock.method(pool, 'query', async (sql, args) => {
+    assert.match(sql, /elegida = \$2/)
+    return { rows: args[0] === id && args[1] === elegida ? [{}] : [] }
+  })
+  await mkdir(path.join(tmp, id))
+  await writeFile(path.join(tmp, id, 'B-libro.pdf'), 'lectura')
+  await writeFile(path.join(tmp, id, 'B-pliego.pdf'), 'imprenta')
+  for (const nombre of ['B-libro.pdf', 'B-pliego.pdf']) {
+    const req = { params: { id, nombre }, query: { descargar: true } }
+    const res = new PassThrough()
+    res.status = code => ({ json: () => code })
+    res.setHeader = (k, v) => { res[k] = v }
+    elegida = 'C'
+    assert.equal(await archivoPhotobook(req, res), 409)
+    elegida = 'B'
+    await archivoPhotobook(req, res)
+    assert.equal(res['Content-Type'], 'application/pdf')
+    assert.match(res['Content-Disposition'], /B-pliego\.pdf/)
+    assert.equal(await texto(res), 'imprenta')
+  }
 })
 
 function pedidos() {
@@ -67,7 +104,7 @@ test('Las artes base solo incluyen el logo y, en H3, el sendero compartido', asy
   }
 })
 
-test('Se generan las tres láminas y los seis PDF con guías solo en la cara de corte', { timeout: 180000 }, async () => {
+test('Solo se publican tres láminas y tres PDF de dos caras con las medidas del original', { timeout: 180000 }, async () => {
   const carpeta = await mkdtemp(path.join(os.tmpdir(), 'prueba-fotolibro-'))
   try {
     const fotos = pedidos()
@@ -79,11 +116,16 @@ test('Se generan las tres láminas y los seis PDF con guías solo en la cara de 
     }
     const resultado = await generarOficiales({ fotos, nombre: 'Ñoño y Mía', carpeta })
     assert.deepEqual(Object.keys(resultado), ['B', 'C', 'H3'])
+    assert.deepEqual((await readdir(carpeta)).sort(), variantes.flatMap(v => [v + '-lamina.jpg', v + '-pliego.pdf']).sort())
     for (const v of variantes) {
-      const cargar = async tipo => PDFDocument.load(await readFile(path.join(carpeta, v + '-' + tipo + '.pdf')))
-      const pliego = await cargar('pliego'), libro = await cargar('libro')
+      const pliego = await PDFDocument.load(await readFile(path.join(carpeta, v + '-pliego.pdf')))
       assert.equal(pliego.getPageCount(), 2)
-      assert.equal(libro.getPageCount(), 16)
+      assert.equal(resultado[v].paginas, 16)
+      for (const p of pliego.getPages()) {
+        assert.equal(p.getRotation().angle, 0)
+        for (const caja of [p.getMediaBox(), p.getCropBox(), p.getTrimBox()])
+          assert.deepEqual(caja, { x: 0, y: 0, width: 906.75, height: 1275.75 })
+      }
       const [frente, dorso] = pliego.getPages().map(contenido)
       const fotos = [...(frente + dorso).matchAll(/\/Cliente(\d+) Do/g)]
       assert.equal(fotos.length, 29)
@@ -91,9 +133,6 @@ test('Se generan las tres láminas y los seis PDF con guías solo en la cara de 
       assert.ok(!frente.includes('%FOTO') && !dorso.includes('%NOMBRE'))
       assert.deepEqual([...frente.matchAll(/^0 ([\d.]+) m 906.75 [\d.]+ l S$/gm)].map(m => Math.round(Number(m[1]))), [319, 638, 957])
       assert.ok(!dorso.includes('Guias de corte'))
-      assert.ok(libro.getPages().every(p => !contenido(p).includes('Guias de corte')))
-      assert.equal(libro.getPage(0).getWidth(), 906.75 / 2)
-      assert.equal(libro.getPage(0).getHeight(), 1275.75 / 4)
       const lamina = await sharp(path.join(carpeta, v + '-lamina.jpg')).metadata()
       assert.ok(lamina.width > 1500 && lamina.height > 1000)
       assert.equal(resultado[v].baja_resolucion.length, 29)
