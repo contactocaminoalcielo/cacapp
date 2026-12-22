@@ -1,0 +1,10 @@
+[Unit]
+Description=Orbit - revisión semanal de caché de creación de imágenes
+
+[Timer]
+OnCalendar=Sun *-*-* 07:15:00 America/Bogota
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

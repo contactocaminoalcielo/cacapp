@@ -1,0 +1,19 @@
+[Unit]
+Description=Orbit - limitar la caché de compilaciones antiguas si el disco alcanza el 80 por ciento
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/orbit-backend/scripts/photobook
+ExecStart=/usr/bin/bash cache.sh
+TimeoutStartSec=1h
+UMask=0077
+Nice=19
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+Environment=DOCKER_CONFIG=/run/orbit-cache-compilacion
+RuntimeDirectory=orbit-cache-compilacion

@@ -1,0 +1,17 @@
+[Unit]
+Description=Orbit - retención y respaldo de photobooks entregados
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/orbit-backend/scripts/photobook
+ExecStart=/usr/bin/python3 ejecutar.py ejecutar
+TimeoutStartSec=45min
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict

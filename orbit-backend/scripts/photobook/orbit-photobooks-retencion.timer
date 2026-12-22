@@ -1,0 +1,10 @@
+[Unit]
+Description=Orbit - revisión diaria de photobooks a las 06:35 de Bogotá
+
+[Timer]
+OnCalendar=*-*-* 06:35:00 America/Bogota
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
