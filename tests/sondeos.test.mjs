@@ -20,6 +20,21 @@ function simularPestana(t, visible = true) {
   }
 }
 
+test('una carga ya realizada no se repite al iniciar, sí al volver', async t => {
+  const cambiar = simularPestana(t)
+  let lecturas = 0
+  const detener = sondearVisible(4000, () => lecturas++, { inmediato: false })
+  assert.equal(lecturas, 0)
+  t.mock.timers.tick(4000)
+  await terminarTurno()
+  cambiar('hidden')
+  t.mock.timers.tick(20000)
+  assert.equal(lecturas, 1)
+  cambiar('visible')
+  assert.equal(lecturas, 2)
+  detener()
+})
+
 test('la campana y los contadores paran al ocultar y cargan una vez al volver', async t => {
   const cambiar = simularPestana(t, false)
   let campana = 0, contadores = 0

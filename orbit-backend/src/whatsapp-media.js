@@ -141,7 +141,8 @@ export async function revisarAudios(mensajeIds) {
  *
  * @returns {Promise<{ok:boolean, mime?:string, bytes?:number, error?:string}>}
  */
-export async function guardarMedia({ mensajeId, waMediaId, mimeDeclarado }) {
+export async function guardarMedia({ mensajeId, waMediaId, mimeDeclarado }, db = pool) {
+  const registrar = datos => registrarMedia(datos, db)
   if (!mensajeId || !waMediaId) return { ok: false, error: 'faltan datos del adjunto' }
 
   const token = process.env.WHATSAPP_ACCESS_TOKEN
@@ -210,8 +211,8 @@ export async function guardarMedia({ mensajeId, waMediaId, mimeDeclarado }) {
  * Una fila por mensaje, se haya podido bajar o no. El UPDATE del conflicto
  * permite reintentar un fallo sin dejar duplicados.
  */
-async function registrar({ mensajeId, waMediaId, mime = null, bytes = null, sha256 = null, archivo = null, error = null, nombre = null }) {
-  await pool.query(
+async function registrarMedia({ mensajeId, waMediaId, mime = null, bytes = null, sha256 = null, archivo = null, error = null, nombre = null }, db) {
+  await db.query(
     `INSERT INTO public.whatsapp_media (mensaje_id, wa_media_id, mime, bytes, sha256, archivo, error, nombre)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
      ON CONFLICT (mensaje_id) DO UPDATE
@@ -243,7 +244,8 @@ async function registrar({ mensajeId, waMediaId, mime = null, bytes = null, sha2
  */
 export async function guardarCopiaCabecera({
   mensajeId, mime = null, buffer = null, link = null, waMediaId = null, nombre = null,
-}) {
+}, db = pool) {
+  const registrar = datos => registrarMedia(datos, db)
   if (!mensajeId) return { ok: false, error: 'sin mensaje' }
   try {
     let buf = buffer ? Buffer.from(buffer) : null
@@ -262,7 +264,7 @@ export async function guardarCopiaCabecera({
     }
 
     // Sin bytes y sin enlace solo queda el id de Meta: se baja por la vía normal.
-    if (!buf && waMediaId) return await guardarMedia({ mensajeId, waMediaId, mimeDeclarado: tipo })
+    if (!buf && waMediaId) return await guardarMedia({ mensajeId, waMediaId, mimeDeclarado: tipo }, db)
 
     if (!buf?.length) {
       await registrar({ mensajeId, waMediaId, mime: tipo, nombre, error: 'el archivo enviado llegó vacío' })

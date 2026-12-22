@@ -82,8 +82,8 @@ export function transporteWhatsAppOperativo() {
   return valor
 }
 
-async function agenteIdDeLinea(phoneNumberId) {
-  const { rows } = await pool.query(
+async function agenteIdDeLinea(phoneNumberId, db = pool) {
+  const { rows } = await db.query(
     `SELECT id, nombre, waba_id
        FROM public.agente_wa
       WHERE $1 = ANY(phone_number_ids)
@@ -105,8 +105,9 @@ async function agenteIdDeLinea(phoneNumberId) {
 async function enviarPlantillaMetaDirecta({
   telefono, plantillaNombre, idioma = 'es_MX', bodyParams = [], headerParams = [],
   buttonParams = [], cabecera = null, fromNumberId = LINEA_WA_ID, personalId = null,
+  db = pool,
 }) {
-  const agenteId = await agenteIdDeLinea(fromNumberId)
+  const agenteId = await agenteIdDeLinea(fromNumberId, db)
   // Un encabezado de más de 60 caracteres resueltos hace que Meta rechace el
   // envío entero (#132005). Antes que perder el mensaje, se acorta el nombre.
   const { params: headerSeguro, recortados } = recortarHeaderParams(headerParams)
@@ -129,7 +130,7 @@ async function enviarPlantillaMetaDirecta({
     // segunda, el documento saldría por la otra sin dar un solo error.
     // Ver memory/bandeja_enviar_plantilla.md — ese bug ya nos costó 17 días.
     linea: fromNumberId,
-  })
+  }, db)
   if (!r?.body?.ok) {
     throw new Error(`Meta ${r?.status || 502}: ${r?.body?.error || 'No se pudo enviar la plantilla'}`)
   }
@@ -310,6 +311,8 @@ export async function enviarPlantillaGenerica({
   telefono, nombre = '', plantillaNombre, idioma = 'es_MX', category = 'UTILITY',
   mensaje, bodyParams = [], headerParams = [], buttonParams = [], fromNumberId = LINEA_WA_ID,
   personalId = null,
+  // Digitales ya tiene el cliente del candado y no debe esperar otro del pool.
+  db = pool,
   // Cabecera de imagen/documento POR ENVÍO ({ url } o { archivo, mime, … }).
   // null = la que tenga asignada la plantilla en Plantillas → Datos (si lleva).
   // La usa el aviso de la cápsula (migr. 245) con `AVISO_CAPSULA.imagen_url`.
@@ -318,7 +321,7 @@ export async function enviarPlantillaGenerica({
   if (transporteWhatsAppOperativo() === 'META') {
     return enviarPlantillaMetaDirecta({
       telefono, plantillaNombre, idioma, bodyParams, headerParams, buttonParams,
-      cabecera, fromNumberId, personalId,
+      cabecera, fromNumberId, personalId, db,
     })
   }
   // 🪤 Por GHL el botón de enlace NO viaja (`buttons: []` abajo): una plantilla

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Camera, CameraOff, Eye, Loader2, RefreshCw, RotateCcw, Wand2 } from 'lucide-react'
 import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, cargarPhotobookPrueba, generarPhotobook, FOTOS_PHOTOBOOK } from '@/lib/studio'
 import { orbitApi } from '@/lib/orbitApi'
+import MiniaturaDigital from '@/components/imagenes/MiniaturaDigital'
+import { sondearVisible } from '@/lib/sondeos'
 import { RevisarAltar, TITULOS } from './Altar'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -70,7 +72,7 @@ function Seleccion({ fila, onClose, alGenerar }) {
               onClick={() => setElegidas(activa ? elegidas.filter(j => j !== i) : [...elegidas, i])}
               className={'relative cursor-pointer overflow-hidden rounded-lg border-2 bg-gray-50 disabled:cursor-default ' +
                 (activa ? 'border-blue-600' : 'border-transparent opacity-60')}>
-              <img src={url} loading="lazy" referrerPolicy="no-referrer" alt="" className="aspect-square w-full object-contain" />
+              <MiniaturaDigital foto={url} lado={320} ajuste="contain" originalSiFalla alt="" className="aspect-square w-full object-contain" />
               <span className={'absolute bottom-1 left-1 rounded px-1.5 text-xs text-white ' + (activa ? 'bg-blue-700' : 'bg-slate-800')}>
                 {activa && '✓ '}{i + 1}
               </span>
@@ -99,9 +101,8 @@ function IndicadoresAltar({altares}) {
         if (activo) setM(resultado)
       } catch { if (activo) setM(null) } finally { leyendo=false }
     }
-    cargar()
-    const t=setInterval(cargar,30000)
-    return ()=>{activo=false;clearInterval(t)}
+    const detener = sondearVisible(30000, cargar)
+    return ()=>{activo=false;detener()}
   },[])
   const filas=Object.values(altares)
   const enRevision=filas.filter(a=>a.estado==='REVISION')
@@ -164,9 +165,8 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
   },[])
   useEffect(() => {
     if (cargando) return
-    actualizar()
-    const timer = setInterval(actualizar,id ? 5000 : 30000)
-    return () => { clearInterval(timer); secuencia.current++ }
+    const detener = sondearVisible(id ? 5000 : 30000, actualizar)
+    return () => { detener(); secuencia.current++ }
   },[cargando,id,actualizar])
 
   const [trabajos, setTrabajos] = useState({ disponible: false, porItem: {} })
@@ -185,8 +185,7 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
   const hayVivos = Object.values(trabajos.porItem).some(t => t.estado === 'GENERANDO')
   useEffect(() => {
     if (!hayVivos) return
-    const t = setInterval(leerTrabajos, 4000)
-    return () => clearInterval(t)
+    return sondearVisible(4000, leerTrabajos, { inmediato: false })
   }, [hayVivos, leerTrabajos])
 
   const generar = async (fila, indices) => {

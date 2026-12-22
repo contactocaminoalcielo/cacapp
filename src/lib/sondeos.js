@@ -1,6 +1,6 @@
 // La campana y los contadores solo se ven con la pestaña activa. Al volver
 // se hace una lectura nueva aunque todavía no toque el siguiente intervalo.
-export function sondearVisible(ms, leer) {
+export function sondearVisible(ms, leer, { inmediato = true } = {}) {
   let reloj = null
   let version = 0
   let leyendo = false
@@ -31,7 +31,7 @@ export function sondearVisible(ms, leer) {
     if (document.visibilityState !== 'visible') return pausar()
     if (reloj !== null) return
     reloj = setInterval(consultar, ms)
-    consultar()
+    if (inmediato || version > 0) consultar()
   }
 
   document.addEventListener('visibilitychange', alCambiar)

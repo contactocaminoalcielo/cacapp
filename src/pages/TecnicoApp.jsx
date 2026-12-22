@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback, Component } from 'react'
 import { Link } from 'react-router-dom'
 import { useLecturaSerial } from '@/lib/useLecturaSerial'
+import { sondearVisible } from '@/lib/sondeos'
+import { agruparRefresco } from '@/lib/realtime'
 import { db, dbIn, dbTodo } from '@/lib/supabase'
 import { FECHA_CORTE } from '@/lib/constants'
 import { petEmoji, fmt, waLink, calcularEstadoVet, hoyLocalISO, parseDate } from '@/lib/utils'
@@ -2693,7 +2695,9 @@ export default function TecnicoApp() {
   useEffect(() => {
     if (!tecnico) return
     cargar()
-    const id = setInterval(() => cargar(true), POLL)
+    const detener = sondearVisible(POLL, () => cargar(true), { inmediato: false })
+    const serviciosCambiados = agruparRefresco(() => cargar(true), 200)
+    const entregasCambiadas = agruparRefresco(cargarEntregas, 150)
     const canal = db
       .channel(`tecnico-servicios-${tecnico.id}`)
       .on('postgres_changes', {
@@ -2701,7 +2705,7 @@ export default function TecnicoApp() {
         schema: 'public',
         table: 'servicios',
         filter: `tecnico_id=eq.${tecnico.id}`,
-      }, () => { cargar(true) })
+      }, serviciosCambiados)
       .subscribe()
     // El pool es compartido: si un compañero toma una entrega, debe desaparecer
     // de mi lista sin esperar al polling (si no, la toco y me sale "ya la tomaron").
@@ -2709,10 +2713,12 @@ export default function TecnicoApp() {
     const canalEnt = db
       .channel(`tecnico-entregas-${tecnico.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'entregas' },
-        () => { cargarEntregas() })
+        entregasCambiadas)
       .subscribe()
     return () => {
-      clearInterval(id)
+      detener()
+      serviciosCambiados.cancelar()
+      entregasCambiadas.cancelar()
       db.removeChannel(canal)
       db.removeChannel(canalEnt)
     }

@@ -41,9 +41,10 @@ export function claveConversacion(contacto, linea) {
 // Sin ella el backend la deduce, y si el número habla por varias, da error en
 // vez de elegir — que es justo el fallo que se vino a arreglar.
 
-export function listarConversaciones(q, linea = null) {
+export function listarConversaciones(q, linea = null, { resumen = false } = {}) {
   const p = new URLSearchParams()
   if (q?.trim()) p.set('q', q.trim())
+  else if (resumen) p.set('modo', 'resumen')
   if (linea) p.set('linea', linea)
   const qs = p.toString()
   return orbitApi(`/whatsapp/conversaciones${qs ? `?${qs}` : ''}`)

@@ -1,7 +1,7 @@
 // Conexión directa a PostgreSQL (la DB real del proyecto, sin pasar por PostgREST)
-import pg from 'pg'
+import { PoolMedido } from './rendimiento.js'
 
-export const pool = new pg.Pool({
+export const pool = new PoolMedido({
   host:     process.env.PGHOST || 'supabase-db',
   port:     parseInt(process.env.PGPORT) || 5432,
   user:     process.env.PGUSER || 'postgres',

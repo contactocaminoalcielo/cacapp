@@ -15,6 +15,7 @@ import {
   agregarImagen, fotosDelServicio, topeFotos,
 } from '@/lib/imagenes'
 import { fmtDateTime } from '@/lib/utils'
+import MiniaturaDigital from './MiniaturaDigital'
 import { ImageUp, ImagePlus, History, Loader2, AlertTriangle, ArrowRight, Check, X } from 'lucide-react'
 
 /** URLs de un recordatorio, normalizadas: el array manda; la singular es respaldo. */
@@ -240,7 +241,7 @@ export function ModalAgregarFoto({ ctx, onClose, onHecho }) {
                           title={f.nombre}
                           className="relative rounded-lg overflow-hidden bg-gray-50 border-2 transition-all disabled:opacity-40"
                           style={{ aspectRatio: '1/1', borderColor: sel ? '#7C3AED' : 'transparent' }}>
-                          <img src={f.url} alt={f.nombre} className="w-full h-full object-cover" />
+                          <MiniaturaDigital foto={f.url} alt={f.nombre} lado={256} originalSiFalla className="w-full h-full object-cover" />
                           {sel && (
                             <span className="absolute top-1 right-1 w-5 h-5 rounded-full grid place-items-center text-white"
                               style={{ background: '#7C3AED' }}>
@@ -351,14 +352,14 @@ export function ModalHistorialFotos({ servicioId, onClose }) {
               {f.url_anterior
                 ? <a href={f.url_anterior} target="_blank" rel="noreferrer" className="flex-1 min-w-0">
                     <span className="block text-[10px] font-bold uppercase text-ink2 mb-1">Original del cliente</span>
-                    <img src={f.url_anterior} alt="Original"
+                    <MiniaturaDigital foto={f.url_anterior} alt="Original" lado={256}
                       className="w-full h-24 object-cover rounded-lg border border-gray-200" />
                   </a>
                 : <div className="flex-1 text-[11px] text-gray-400">(no tenía foto)</div>}
               <ArrowRight size={14} className="text-gray-300 shrink-0" />
               <a href={f.url_nueva} target="_blank" rel="noreferrer" className="flex-1 min-w-0">
                 <span className="block text-[10px] font-bold uppercase text-ink2 mb-1">Quedó</span>
-                <img src={f.url_nueva} alt="Nueva"
+                <MiniaturaDigital foto={f.url_nueva} alt="Nueva" lado={256}
                   className="w-full h-24 object-cover rounded-lg border border-gray-200" />
               </a>
             </div>
@@ -419,7 +420,7 @@ export default function FotosDelCliente({ recordatorios, servicioId, puedeCambia
               {urls.map((url, i) => (
                 <figure key={`${url}-${i}`} className="relative group">
                   <a href={url} target="_blank" rel="noreferrer">
-                    <img src={url} alt={`Foto ${i + 1}`}
+                    <MiniaturaDigital foto={url} alt={`Foto ${i + 1}`} lado={192}
                       className="w-24 h-24 object-cover rounded-lg border border-gray-200 bg-gray-50" />
                   </a>
                   {puedeCambiar && (

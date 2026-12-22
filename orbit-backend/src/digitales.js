@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { pool, log } from './db.js'
+import { medirEtapa } from './rendimiento.js'
 import { estadoIG, permisoSQL } from './ig-permisos.js'
 import { accesoFamilia, corteFamilia, enlaceFamilia, validarEnlace, codigoFamilia, leerCodigo, verificaCodigo } from './entrega-memorial.js'
 import {
@@ -915,16 +916,16 @@ async function marcarDigitalesEntregados(client, servicioId, tiposEnviados, recI
  * Devuelve `{ error, status }` cuando el servicio no se puede enviar, o el
  * paquete listo para `enviarPlantillaGenerica`.
  */
-export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnvioPrevio = false, sinFoto = null, vista = null }) {
+export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnvioPrevio = false, sinFoto = null, vista = null }, db = pool) {
   if (!uuidOrNull(servicioId)) return { status: 422, error: 'Servicio inválido' }
 
   // 1) Lecturas y validaciones (sin transacción: el envío es una llamada de red)
-  const cfg = await cargarConfigDigitales(pool)
+  const cfg = await cargarConfigDigitales(db)
   const envioAuto = infoEnvioAutomatico(cfg)
   if (!envioAuto.activo) return { status: 409, error: 'El envío automático de WhatsApp no está configurado (plantilla / credencial del transporte).' }
   const mapa = (cfg.recordatorios_tipo && typeof cfg.recordatorios_tipo === 'object') ? cfg.recordatorios_tipo : {}
 
-  const { rows: svcRows } = await pool.query(
+  const { rows: svcRows } = await db.query(
     `SELECT s.id, s.estado, ${permisoSQL} AS permiso_ig,
             m.nombre AS mascota,
             TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) AS propietario,
@@ -945,7 +946,7 @@ export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnv
   // Un solo envío exitoso por servicio, sin importar si fue automático o si
   // una persona usó antes el fallback manual. Contar solo META/Zolutium deja
   // una carrera: el operador copia los enlaces y el cron los vuelve a mandar.
-  const { rows: previos } = await pool.query(
+  const { rows: previos } = await db.query(
     `SELECT 1 FROM public.digitales_envios
      WHERE servicio_id = $1 AND estado = 'ENVIADO' LIMIT 1`,
     [servicioId]
@@ -954,10 +955,9 @@ export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnv
 
   // 2) Piezas del servicio: qué lleva (esperadas + creadas) y qué está publicado
   const recIds = TIPOS.map(t => mapa[t]).filter(Boolean)
-  const [{ rows: espRows }, { rows: piezasTodas }] = await Promise.all([
     // Una fila por recordatorio del plan, con la marca de declinado (todas sus
     // filas vivas en 'NA' — un servicio puede llevar el mismo recordatorio dos veces)
-    pool.query(
+  const leerPlan = () => db.query(
       `SELECT sr.recordatorio_id::text AS rec_id,
               COUNT(*) FILTER (WHERE sr.estado <> 'NA') = 0 AS declinado
        FROM public.servicio_recordatorios sr
@@ -966,14 +966,16 @@ export async function prepararEnvioAutomatico({ servicioId, telefono, ignorarEnv
          AND COALESCE(sr.origen, '') <> 'REMOVIDO'
        GROUP BY sr.recordatorio_id`,
       [servicioId, recIds.length ? recIds : ['00000000-0000-0000-0000-000000000000']]
-    ),
-    pool.query(
+    )
+  const leerPiezas = () => db.query(
       `SELECT id,servicio_id,tipo,estado,url_publica,ig_permalink,aprobado_por,control_auto,
               archivo_path,generado_en,aprobado_en,error FROM public.piezas_digitales
        WHERE servicio_id = $1 AND estado <> 'DESCARTADO'`,
       [servicioId]
-    ),
-  ])
+    )
+  const [{ rows: espRows }, { rows: piezasTodas }] = db === pool
+    ? await Promise.all([leerPlan(), leerPiezas()])
+    : [await leerPlan(), await leerPiezas()]
   const esperadasRec = espRows.filter(r => !r.declinado).map(r => r.rec_id)
   const declinadasRec = espRows.filter(r => r.declinado).map(r => r.rec_id)
   // Mismo criterio que listarServicios: el intento fallido de un digital
@@ -1076,12 +1078,13 @@ export async function confirmarWhatsApp({servicioId,personalId,telefono,vista,fi
   try{
     if(!(await db.query('SELECT pg_try_advisory_lock(hashtext($1)) ok',[clave])).rows[0].ok)
       return {status:409,body:{error:'Ya hay una entrega en curso.'}}
-    return await enviarAutomatico({servicioId,personalId,telefono,vista,firma})
+    // El candado se mantiene en esta sesión hasta después de registrar el envío.
+    return await enviarAutomatico({servicioId,personalId,telefono,vista,firma}, db)
   }finally{try{await db.query('SELECT pg_advisory_unlock(hashtext($1))',[clave])}finally{db.release()}}
 }
-export async function enviarAutomatico({ servicioId, personalId, videoEsperado, telefono, sinFoto = null, notaSinFoto = null, vista=null, firma }) {
+export async function enviarAutomatico({ servicioId, personalId, videoEsperado, telefono, sinFoto = null, notaSinFoto = null, vista=null, firma }, reserva = null) {
   const actor = uuidOrNull(personalId)
-  const prep = await prepararEnvioAutomatico({ servicioId, telefono, sinFoto, vista })
+  const prep = await prepararEnvioAutomatico({ servicioId, telefono, sinFoto, vista }, reserva ?? pool)
   if (!prep.ok) return { status: prep.status, body: { error: prep.error } }
   if(vista && (!actor || firma!==firmarVista(prep,vista,actor)))
     return {status:409,body:{error:'Los enlaces o el mensaje cambiaron. Vuelve a revisar antes de enviar.'}}
@@ -1094,7 +1097,8 @@ export async function enviarAutomatico({ servicioId, personalId, videoEsperado, 
   // 4) Envío (red) → luego evidencia atómica, mismo patrón que reportes grupales
   let envioOk = null, envioErr = null
   try {
-    envioOk = await enviarPlantillaGenerica({
+    envioOk = await medirEtapa('digitales_whatsapp', () => enviarPlantillaGenerica({
+      db: reserva ?? pool,
       telefono: destino,
       nombre: svc.propietario || '',
       plantillaNombre: plantilla.nombre,
@@ -1105,7 +1109,7 @@ export async function enviarAutomatico({ servicioId, personalId, videoEsperado, 
       personalId: actor,
       // GHL rutea por la línea del último entrante del contacto. En Meta directo
       // se usa explícitamente la línea configurada para este proceso.
-    })
+    }))
   } catch (e) {
     envioErr = (e.message || 'Error enviando por WhatsApp').slice(0, 900)
     log('[digitales] enviarAutomatico ERROR', servicioId, envioErr)
@@ -1128,7 +1132,7 @@ export async function enviarAutomatico({ servicioId, personalId, videoEsperado, 
   }
   const exito = !!envioOk && !envioErr
 
-  const client = await pool.connect()
+  const client = reserva ?? await pool.connect()
   try {
     await client.query('BEGIN')
     const { rows: env } = await client.query(
@@ -1164,7 +1168,7 @@ export async function enviarAutomatico({ servicioId, personalId, videoEsperado, 
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {})
     throw e
-  } finally { client.release() }
+  } finally { if (!reserva) client.release() }
 }
 
 // Meta cuenta el cuerpo de la plantilla YA resuelto con los parámetros: pasarse

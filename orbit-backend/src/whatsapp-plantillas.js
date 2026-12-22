@@ -90,14 +90,14 @@ function credenciales(cuenta = null) {
  * con el que nunca ha hablado, y sin un solo error. Se valida contra las líneas
  * del agente en vez de confiarse: la línea viaja desde el navegador.
  */
-async function contexto(agenteId = null, lineaPedida = null) {
+async function contexto(agenteId = null, lineaPedida = null, db = pool) {
   const lineasEnv = (process.env.WHATSAPP_ALLOWED_PHONE_IDS || '')
     .split(',').map(s => s.trim()).filter(Boolean)
   const pedida = lineaPedida ? String(lineaPedida).trim() : null
 
   let agente = null
   if (agenteId) {
-    const { rows: [a] } = await pool.query(
+    const { rows: [a] } = await db.query(
       `SELECT id, clave, nombre, waba_id, phone_number_ids
          FROM public.agente_wa WHERE id = $1`,
       [Number(agenteId)]
@@ -108,7 +108,7 @@ async function contexto(agenteId = null, lineaPedida = null) {
     // Sin agente pero con línea, el agente se DEDUCE de ella: es lo que decide
     // en qué WABA buscar la plantilla. Sin esto, una línea de la segunda cuenta
     // iría a pedirle su plantilla a la primera, que no la tiene.
-    const { rows: [a] } = await pool.query(
+    const { rows: [a] } = await db.query(
       `SELECT id, clave, nombre, waba_id, phone_number_ids
          FROM public.agente_wa WHERE $1 = ANY(phone_number_ids) ORDER BY id LIMIT 1`,
       [pedida]
@@ -137,9 +137,9 @@ async function contexto(agenteId = null, lineaPedida = null) {
 }
 
 /** Compatibilidad: lo que no trae agente pertenece a Veterinarias. */
-async function agenteLocalId(agenteId = null) {
+async function agenteLocalId(agenteId = null, db = pool) {
   if (Number(agenteId) > 0) return Number(agenteId)
-  const { rows: [a] } = await pool.query(
+  const { rows: [a] } = await db.query(
     `SELECT id FROM public.agente_wa ORDER BY (clave = 'VETERINARIAS') DESC, id LIMIT 1`
   )
   return a?.id || null
@@ -1206,15 +1206,15 @@ export async function valoresDeFuente({ plantilla, idioma = 'es_MX', fuente, ref
   return { ok: true, valores, sinDato, contacto: aInternacional(datos.contacto || datos.cliente_whatsapp) }
 }
 
-export async function variablesDe({ plantilla, idioma = 'es_MX', agenteId = null }) {
-  const localId = await agenteLocalId(agenteId)
-  const { rows } = await pool.query(
+export async function variablesDe({ plantilla, idioma = 'es_MX', agenteId = null }, db = pool) {
+  const localId = await agenteLocalId(agenteId, db)
+  const { rows } = await db.query(
     `SELECT destino, posicion, param, campo FROM public.whatsapp_plantilla_variables
       WHERE agente_id IS NOT DISTINCT FROM $1 AND plantilla = $2 AND idioma = $3
       ORDER BY destino, posicion NULLS LAST, param`,
     [localId, plantilla, idioma]
   )
-  const { rows: [cab] } = await pool.query(
+  const { rows: [cab] } = await db.query(
     `SELECT c.material_id, c.url, m.nombre AS material_nombre, m.mime AS material_mime,
             m.nombre_archivo AS material_archivo
        FROM public.whatsapp_plantilla_cabecera c
@@ -1222,7 +1222,7 @@ export async function variablesDe({ plantilla, idioma = 'es_MX', agenteId = null
       WHERE c.agente_id IS NOT DISTINCT FROM $1 AND c.plantilla = $2 AND c.idioma = $3`,
     [localId, plantilla, idioma]
   )
-  const { rows: tarjetas } = await pool.query(
+  const { rows: tarjetas } = await db.query(
     `SELECT t.card_index, t.material_id, t.url, m.nombre AS material_nombre,
             m.mime AS material_mime, m.nombre_archivo AS material_archivo
        FROM public.whatsapp_plantilla_tarjetas t
@@ -1329,14 +1329,14 @@ function aInternacional(v) {
   return d
 }
 
-export async function valoresPara({ plantilla, idioma = 'es_MX', servicioId, agenteId = null }) {
+export async function valoresPara({ plantilla, idioma = 'es_MX', servicioId, agenteId = null }, db = pool) {
   // Sin esto, un id mal pegado sale como "Error interno" (22P02) y parece que
   // la pantalla está rota.
   if (!UUID.test(String(servicioId || ''))) {
     return { status: 422, body: { ok: false, error: 'Ese no es el id de un servicio' } }
   }
-  const { body: { variables } } = await variablesDe({ plantilla, idioma, agenteId })
-  const { rows: [datos] } = await pool.query(RESOLVER, [servicioId])
+  const { body: { variables } } = await variablesDe({ plantilla, idioma, agenteId }, db)
+  const { rows: [datos] } = await db.query(RESOLVER, [servicioId])
   if (!datos) return { status: 404, body: { ok: false, error: 'No se encontró ese servicio' } }
 
   const valores = {}
@@ -1370,9 +1370,9 @@ export async function valoresPara({ plantilla, idioma = 'es_MX', servicioId, age
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Los bytes de la cabecera media configurada, si la hay. */
-async function cabeceraDe(plantilla, idioma, agenteId = null) {
-  const localId = await agenteLocalId(agenteId)
-  const { rows: [c] } = await pool.query(
+async function cabeceraDe(plantilla, idioma, agenteId = null, db = pool) {
+  const localId = await agenteLocalId(agenteId, db)
+  const { rows: [c] } = await db.query(
     `SELECT c.url, m.archivo, m.mime, m.nombre_archivo
        FROM public.whatsapp_plantilla_cabecera c
        LEFT JOIN public.whatsapp_materiales m ON m.id = c.material_id
@@ -1383,9 +1383,9 @@ async function cabeceraDe(plantilla, idioma, agenteId = null) {
 }
 
 /** Los medios de las tarjetas, sin traerlos hasta que haga falta enviar. */
-async function mediosDeTarjetas(plantilla, idioma, agenteId = null) {
-  const localId = await agenteLocalId(agenteId)
-  const { rows } = await pool.query(
+async function mediosDeTarjetas(plantilla, idioma, agenteId = null, db = pool) {
+  const localId = await agenteLocalId(agenteId, db)
+  const { rows } = await db.query(
     `SELECT t.card_index, t.url, m.archivo, m.mime, m.nombre_archivo
        FROM public.whatsapp_plantilla_tarjetas t
        LEFT JOIN public.whatsapp_materiales m ON m.id = t.material_id
@@ -1443,8 +1443,8 @@ export async function mandarPlantilla({
   // Cabecera distinta por envío (p. ej. el PDF de un certificado). Si no se
   // pasa, se conserva la cabecera fija configurada en Plantillas → Datos.
   cabecera = null,
-}) {
-  const { token, linea, agente, error, errorLinea } = await contexto(agenteId, lineaPedida)
+}, db = pool) {
+  const { token, linea, agente, error, errorLinea } = await contexto(agenteId, lineaPedida, db)
   if (error) return { status: 500, body: { ok: false, error } }
   if (errorLinea) return { status: 400, body: { ok: false, error: errorLinea } }
 
@@ -1501,7 +1501,7 @@ export async function mandarPlantilla({
   } else if (cab && cab.format !== 'LOCATION') {
     // Meta NO reutiliza el archivo con el que se aprobó la plantilla: hay que
     // mandarlo en cada envío. De ahí `whatsapp_plantilla_cabecera`.
-    const conf = cabecera || await cabeceraDe(nombre, idioma, agenteId)
+    const conf = cabecera || await cabeceraDe(nombre, idioma, agenteId, db)
     const clase = cab.format.toLowerCase()   // image | video | document
     if (!conf) {
       return {
@@ -1574,7 +1574,7 @@ export async function mandarPlantilla({
   // archivo configurado para cada tarjeta.
   const tarjetas = tarjetasDePlantilla(plantilla)
   if (tarjetas.length) {
-    const medios = await mediosDeTarjetas(nombre, idioma, agenteId)
+    const medios = await mediosDeTarjetas(nombre, idioma, agenteId, db)
     const cards = []
     for (let cardIndex = 0; cardIndex < tarjetas.length; cardIndex++) {
       const tarjeta = tarjetas[cardIndex]
@@ -1661,7 +1661,7 @@ export async function mandarPlantilla({
     log(MOD, `Meta rechazó el envío de ${nombre} a ${num} —`, r.error)
     // Igual que en la bandeja: queda el rastro del intento fallido, para que no
     // desaparezca sin dejar huella.
-    await pool.query(
+    await db.query(
       `INSERT INTO public.whatsapp_mensajes
          (phone_number_id, contacto, direccion, tipo, texto, estado, estado_en, error, enviado_por)
        VALUES ($1,$2,'OUT','template',$3,'failed',now(),$4,$5)`,
@@ -1678,7 +1678,7 @@ export async function mandarPlantilla({
   // la bandeja mostraría un hueco donde hubo un mensaje real.
   const resumen = `[plantilla ${nombre}]${textos.length ? ' ' + textos.join(' · ') : ''}`
 
-  const { rows } = await pool.query(
+  const { rows } = await db.query(
     `INSERT INTO public.whatsapp_mensajes
        (phone_number_id, contacto, direccion, wa_message_id, tipo, texto, estado, estado_en, enviado_por)
      VALUES ($1,$2,'OUT',$3,'template',$4,'sent',now(),$5)
@@ -1692,14 +1692,14 @@ export async function mandarPlantilla({
   // así que un fallo aquí se registra (queda visible en la bandeja el motivo)
   // pero nunca convierte un envío bueno en un error.
   if (copiaCabecera && rows[0]?.id) {
-    await guardarCopiaCabecera({ mensajeId: rows[0].id, ...copiaCabecera })
+    await guardarCopiaCabecera({ mensajeId: rows[0].id, ...copiaCabecera }, db)
       .catch(e => log(MOD, 'enviado pero no se pudo guardar la copia de la cabecera —', e.message))
   }
 
   // Mandar una plantilla es hablarle a alguien, así que cuenta como atendido —
   // pero solo si lo hizo una persona. Ver el bug del 11-ago en whatsapp-cloud.js.
   if (personalId) {
-    await pool.query(
+    await db.query(
       `UPDATE public.whatsapp_contactos SET ultimo_leido_en = now()
         WHERE contacto = $1 AND phone_number_id = $2`, [num, desde]
     ).catch(() => {})
@@ -1728,8 +1728,8 @@ export async function enviarPlantilla({
   // Compatibilidad con la forma vieja (arrays posicionales).
   variables = null, variablesCabecera = null, variablesBoton = null,
   cabecera = null,
-}) {
-  const { token, cuenta, error, errorLinea } = await contexto(agenteId, linea)
+}, db = pool) {
+  const { token, cuenta, error, errorLinea } = await contexto(agenteId, linea, db)
   if (error) return { status: 500, body: { ok: false, error } }
   if (errorLinea) return { status: 400, body: { ok: false, error: errorLinea } }
 
@@ -1749,11 +1749,11 @@ export async function enviarPlantilla({
   // Con un servicio, los valores salen de Orbit y no de lo que teclee nadie —
   // que es el punto de asignar variables (migración 097).
   if (servicioId) {
-    const r = await valoresPara({ plantilla: nombre, idioma, servicioId, agenteId })
+    const r = await valoresPara({ plantilla: nombre, idioma, servicioId, agenteId }, db)
     if (!r.body.ok) return { status: r.status, body: r.body }
     for (const [k, v] of Object.entries(r.body.valores)) { if (v) dados[k] = v }
     if (num.length < 10 && r.body.contacto) num = r.body.contacto
   }
 
-  return mandarPlantilla({ plantilla, contacto: num, dados, personalId, agenteId, linea, cabecera })
+  return mandarPlantilla({ plantilla, contacto: num, dados, personalId, agenteId, linea, cabecera }, db)
 }

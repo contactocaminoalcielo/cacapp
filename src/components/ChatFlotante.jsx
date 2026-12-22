@@ -4,7 +4,8 @@
 // etiquetas y los adjuntos—: esto es para lo que pasa AHORA. Que una vet
 // escriba mientras estás en el Kanban y puedas contestarle sin perder lo que
 // tenías abierto.
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { lecturaSerial } from '@/lib/lecturas'
 import { AnimatePresence, motion } from 'framer-motion'
 import { MessageCircle, X, ChevronLeft, Send, Volume2, VolumeX, Loader2 } from 'lucide-react'
 import { useChatWa } from '@/contexts/ChatWaContext'
@@ -57,6 +58,14 @@ function Aviso({ aviso, onAbrir, onCerrar }) {
 }
 
 function Lista({ conversaciones, onAbrir }) {
+  const [limite, setLimite] = useState(50)
+  const { bandejaCargada, errorBandeja, refrescarConversaciones } = useChatWa()
+  if (!bandejaCargada) return <div className="p-4 text-xs text-gray-500">Cargando conversaciones…</div>
+  if (errorBandeja) return (
+    <button type="button" className="p-4 text-xs text-gray-500" onClick={() => refrescarConversaciones().catch(() => {})}>
+      No se pudo actualizar la bandeja. Reintentar
+    </button>
+  )
   if (!conversaciones.length) {
     return (
       <div className="flex-1 flex items-center justify-center p-6 text-center">
@@ -66,7 +75,7 @@ function Lista({ conversaciones, onAbrir }) {
   }
   return (
     <div className="flex-1 overflow-y-auto">
-      {conversaciones.map(c => (
+      {conversaciones.slice(0, limite).map(c => (
         <button
           key={claveConversacion(c.contacto, c.phone_number_id)}
           type="button"
@@ -94,6 +103,12 @@ function Lista({ conversaciones, onAbrir }) {
           </div>
         </button>
       ))}
+      {conversaciones.length > limite && (
+        <button type="button" className="w-full p-3 text-xs font-semibold hover:bg-gray-50"
+                onClick={() => setLimite(n => n + 50)}>
+          Mostrar más ({limite} de {conversaciones.length})
+        </button>
+      )}
     </div>
   )
 }
@@ -106,11 +121,12 @@ function Hilo({ contacto, linea, onVolver, sinMarcar = false }) {
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState(null)
   const finRef = useRef(null)
+  const leerHilo = useMemo(() => lecturaSerial(abrirHilo), [])
 
   const cargar = useCallback(async ({ silencioso = false } = {}) => {
     if (!silencioso) setCargando(true)
     try {
-      const r = await abrirHilo(contacto, linea)
+      const r = await leerHilo(contacto, linea)
       setHilo(r)
       setError(null)
     } catch (e) {
@@ -118,7 +134,7 @@ function Hilo({ contacto, linea, onVolver, sinMarcar = false }) {
     } finally {
       if (!silencioso) setCargando(false)
     }
-  }, [contacto, linea])
+  }, [contacto, linea, leerHilo])
 
   useEffect(() => {
     cargar()
@@ -235,6 +251,9 @@ function Hilo({ contacto, linea, onVolver, sinMarcar = false }) {
 
 export default function ChatFlotante() {
   const chat = useChatWa()
+  const usarLista = chat?.usarLista
+  const mostrarLista = chat?.vigila && chat?.abierto
+  useEffect(() => { if (mostrarLista) return usarLista() }, [mostrarLista, usarLista])
   if (!chat?.vigila) return null
 
   const {
@@ -298,9 +317,10 @@ export default function ChatFlotante() {
             </div>
 
             {contactoActivo
-              ? <Hilo contacto={contactoActivo} linea={lineaActiva || lineaSeleccionada} sinMarcar={sinMarcarLeido}
+              ? <Hilo key={claveConversacion(contactoActivo, lineaActiva || lineaSeleccionada)}
+                      contacto={contactoActivo} linea={lineaActiva || lineaSeleccionada} sinMarcar={sinMarcarLeido}
                       onVolver={() => abrirChat(null)} />
-              : <Lista conversaciones={conversaciones} onAbrir={abrirChat} />}
+              : <Lista key={lineaSeleccionada} conversaciones={conversaciones} onAbrir={abrirChat} />}
           </motion.div>
         )}
       </AnimatePresence>

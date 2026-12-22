@@ -9,10 +9,10 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { listarConversaciones, claveConversacion } from '@/lib/whatsappInbox'
-import { lecturaSerial } from '@/lib/lecturas'
+import { sondearVisible } from '@/lib/sondeos'
+import { lectorBandejaWa } from '@/lib/whatsappSondeo'
 
 const POLL_MS = 10000
-const POLL_OCULTO_MS = 30000
 // Se lee del documento en vez de escribirlo a mano: puesto a pelo ("Orbit")
 // renombraría la pestaña en silencio la primera vez que llegue un mensaje.
 const TITULO_BASE = typeof document !== 'undefined' ? document.title : 'Orbit'
@@ -59,10 +59,21 @@ export function ChatWaProvider({ children }) {
   const vigila = ['COORDINADOR', 'ADMIN', 'COMERCIAL', 'PRODUCTOR'].includes(personalData?.rol)
 
   const [conversaciones, setConversaciones] = useState([])
+  const [totales, setTotales] = useState(null)
+  const contadores = totales || conversaciones
+  const sinLeerGlobal = useMemo(() => contadores.reduce((n, c) => n + Number(c.sin_leer || 0), 0), [contadores])
   const [bandejaCargada, setBandejaCargada] = useState(false)
   const [errorBandeja, setErrorBandeja] = useState(null)
   const refrescoRef = useRef(null)
+  const listasAbiertas = useRef(0)
   const refrescarConversaciones = useCallback(() => refrescoRef.current?.() || Promise.resolve(null), [])
+  // La página, la bandeja del CRM y el menú flotante comparten un solo lector.
+  const usarLista = useCallback(() => {
+    if (++listasAbiertas.current === 1) refrescarConversaciones().catch(() => {})
+    return () => {
+      if (--listasAbiertas.current === 0) setBandejaCargada(false)
+    }
+  }, [refrescarConversaciones])
   const [avisos, setAvisos] = useState([])
   const [abierto, setAbierto] = useState(false)
   const [contactoActivo, setContactoActivo] = useState(null)
@@ -92,14 +103,14 @@ export function ChatWaProvider({ children }) {
   }, [])
 
   const lineas = useMemo(() => {
-    const unicas = [...new Set(conversaciones.map(c => c.phone_number_id).filter(Boolean))]
+    const unicas = [...new Set(contadores.map(c => c.phone_number_id).filter(Boolean))]
     const prioridad = ['1313164878540238', '1317926468072324']
     return unicas.sort((a, b) => {
       const ia = prioridad.indexOf(a); const ib = prioridad.indexOf(b)
       if (ia >= 0 || ib >= 0) return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib)
       return a.localeCompare(b)
     })
-  }, [conversaciones])
+  }, [contadores])
 
   useEffect(() => {
     if (!lineas.length) return
@@ -116,8 +127,8 @@ export function ChatWaProvider({ children }) {
     [conversaciones, lineaSeleccionada]
   )
   const sinLeer = useMemo(
-    () => conversacionesLinea.reduce((n, c) => n + Number(c.sin_leer || 0), 0),
-    [conversacionesLinea]
+    () => contadores.reduce((n, c) => c.phone_number_id === lineaSeleccionada ? n + Number(c.sin_leer || 0) : n, 0),
+    [contadores, lineaSeleccionada]
   )
 
   const descartarAviso = useCallback((contacto, linea) => {
@@ -161,16 +172,28 @@ export function ChatWaProvider({ children }) {
   }, [])
 
   useEffect(() => {
+    setConversaciones([])
+    setTotales(null)
+    setBandejaCargada(false)
+    setErrorBandeja(null)
+    setAvisos([])
+    visto.current.clear()
+    primeraVuelta.current = true
     if (!vigila) return
     let vivo = true
 
-    async function mirar() {
-      try {
-        const r = await listarConversaciones()
-        if (!vivo) return
-        const lista = r.conversaciones || []
-        setConversaciones(lista)
-        setBandejaCargada(true)
+    const actualizar = lectorBandejaWa({
+      listar: resumen => listarConversaciones(null, null, { resumen }),
+      vigente: () => vivo && document.visibilityState === 'visible',
+      abierta: () => listasAbiertas.current > 0,
+      publicar({ lineas, avisos: lista }, detalle) {
+        if (detalle) {
+          setConversaciones(detalle)
+          setTotales(null)
+          setBandejaCargada(true)
+        } else if (!listasAbiertas.current) {
+          setTotales(lineas)
+        }
         setErrorBandeja(null)
 
         // ── ¿Qué es nuevo? ──
@@ -181,13 +204,14 @@ export function ChatWaProvider({ children }) {
         for (const c of lista) {
           const clave = claveConversacion(c.contacto, c.phone_number_id)
           const antes = visto.current.get(clave)
-          visto.current.set(clave, c.ultimo_mensaje_en)
+          const fecha = Date.parse(c.ultimo_mensaje_en)
+          visto.current.set(clave, fecha)
           if (primeraVuelta.current) continue
           // Solo lo ENTRANTE: nuestras propias respuestas y las del agente
           // también mueven `ultimo_mensaje_en`, y avisar de lo que acabamos de
           // enviar sería absurdo.
           if (c.ultima_direccion !== 'IN') continue
-          if (antes && antes === c.ultimo_mensaje_en) continue
+          if (antes && antes === fecha) continue
           if (!antes && !c.sin_leer) continue
           nuevos.push(c)
         }
@@ -212,34 +236,21 @@ export function ChatWaProvider({ children }) {
           })
           if (sonidoRef.current) pitar()
         }
-        return r
-      } catch (error) {
-        if (vivo) { setErrorBandeja(error.message); setBandejaCargada(true) }
+      },
+    })
+    const consultar = async manual => {
+      try { return await actualizar(manual) }
+      catch (error) {
+        if (vivo && listasAbiertas.current) { setErrorBandeja(error.message); setBandejaCargada(true) }
         throw error
       }
     }
-
-    const actualizar = lecturaSerial(() => vivo ? mirar() : null)
-    refrescoRef.current = actualizar
-    // Con la pestaña oculta se sigue mirando —el título "(N)" y el pitido son
-    // el aviso con Orbit en otra pestaña—, pero cada POLL_OCULTO_MS y no cada
-    // 10 s. Cada pestaña abierta sondeaba por su cuenta: 17.000 listas (1,4 GB)
-    // en un día, casi todas de pestañas que nadie miraba (24-nov-2026).
-    let ultima = 0
-    const consultar = () => { ultima = Date.now(); return actualizar().catch(() => {}) }
-    const tick = () => {
-      if (document.visibilityState === 'hidden' && Date.now() - ultima < POLL_OCULTO_MS) return
-      consultar()
-    }
-    const alVolver = () => { if (document.visibilityState === 'visible') consultar() }
-    consultar()
-    const id = setInterval(tick, POLL_MS)
-    document.addEventListener('visibilitychange', alVolver)
+    refrescoRef.current = () => consultar(true)
+    const detener = sondearVisible(POLL_MS, () => consultar(false))
     return () => {
-      vivo = false; refrescoRef.current = null; clearInterval(id)
-      document.removeEventListener('visibilitychange', alVolver)
+      vivo = false; refrescoRef.current = null; detener()
     }
-  }, [vigila])
+  }, [vigila, personalData?.id, personalData?.rol])
 
   // El título de la pestaña. Es el aviso que funciona con Orbit en otra
   // pestaña, que es donde suele estar mientras se trabaja en otra cosa.
@@ -259,7 +270,7 @@ export function ChatWaProvider({ children }) {
       vigila, conversaciones: conversacionesLinea, sinLeer, avisos, abierto, contactoActivo, sinMarcarLeido,
       lineas, lineaSeleccionada, lineaActiva, seleccionarLinea,
       conSonido, alternarSonido, abrirChat, cerrarChat, descartarAviso,
-      marcarVistaLocal,
+      marcarVistaLocal, sinLeerGlobal, usarLista,
       todasConversaciones: conversaciones, bandejaCargada, errorBandeja, refrescarConversaciones,
     }}>
       {children}

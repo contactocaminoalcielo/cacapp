@@ -1,5 +1,5 @@
 import { HashRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom'
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useState, useEffect } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { BadgesProvider } from '@/contexts/BadgesContext'
 import { ChatWaProvider } from '@/contexts/ChatWaContext'
@@ -169,8 +169,23 @@ const esRutaPublica = p => RUTAS_PUBLICAS.some(r => p === r || p.startsWith(r + 
  */
 function AvisoSoloInterno() {
   const { pathname } = useLocation()
+  const [iniciar, setIniciar] = useState(false)
+  useEffect(() => {
+    // La primera instalación precarga los módulos sin conexión. Dar prioridad
+    // a la ruta inicial. El aviso público sigue atento desde el primer gesto.
+    let id
+    const listo = () => { id = setTimeout(() => setIniciar(true), 2500) }
+    if (document.readyState === 'complete') listo()
+    else window.addEventListener('load', listo, { once: true })
+    const limite = setTimeout(() => setIniciar(true), 8000)
+    return () => {
+      window.removeEventListener('load', listo)
+      clearTimeout(id)
+      clearTimeout(limite)
+    }
+  }, [])
   if (esRutaPublica(pathname)) return <AutoActualizaPublico />
-  return <AvisoNuevaVersion />
+  return iniciar ? <AvisoNuevaVersion /> : null
 }
 
 function InnerApp() {

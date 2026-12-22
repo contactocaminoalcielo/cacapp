@@ -13,6 +13,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useConfirm } from '@/contexts/ConfirmContext'
 import { useChatWa } from '@/contexts/ChatWaContext'
+import { lecturaSerial } from '@/lib/lecturas'
 import { useAuth } from '@/contexts/AuthContext'
 import ValorarRespuesta from '@/components/ValorarRespuesta'
 import Topbar from '@/components/layout/Topbar'
@@ -42,7 +43,10 @@ const POLL_MS = 10000
 // selector y sin cabecera de Orbit. `abrirContacto` abre ese hilo al entrar
 // (desde la ficha de una veterinaria).
 export default function Whatsapp({ embebido = false, lineaFija = null, abrirContacto = null }) {
-  const { todasConversaciones, bandejaCargada, errorBandeja, refrescarConversaciones } = useChatWa()
+  const { todasConversaciones, bandejaCargada, errorBandeja, refrescarConversaciones, usarLista, marcarVistaLocal } = useChatWa()
+  useEffect(usarLista, [usarLista])
+  const buscar = useMemo(() => lecturaSerial(listarConversaciones), [])
+  const leerHilo = useMemo(() => lecturaSerial(abrirHilo), [])
   // COMERCIAL y PRODUCTOR atienden una sola línea; bloquear es de coordinación
   // (el backend les da 403).
   const { personalData } = useAuth()
@@ -112,7 +116,7 @@ export default function Whatsapp({ embebido = false, lineaFija = null, abrirCont
     const filtro = q.trim()
     if (!silencioso) setCargando(true)
     try {
-      const r = filtro ? await listarConversaciones(filtro) : await refrescarConversaciones()
+      const r = filtro ? await buscar(filtro) : await refrescarConversaciones()
       if (numero !== consultaLista.current || busquedaActual.current !== filtro || !r) return
       setConvs(r.conversaciones || [])
       setErrorCarga(null)
@@ -123,16 +127,17 @@ export default function Whatsapp({ embebido = false, lineaFija = null, abrirCont
     } finally {
       if (!silencioso && numero === consultaLista.current && busquedaActual.current === filtro) setCargando(false)
     }
-  }, [q, refrescarConversaciones])
+  }, [q, refrescarConversaciones, buscar])
 
   const cargarHilo = useCallback(async (contacto, { silencioso = false } = {}) => {
     if (!contacto) return
+    const linea = lineaRef.current
     if (!silencioso) setCargandoHilo(true)
     try {
-      const r = await abrirHilo(contacto, lineaRef.current)
+      const r = await leerHilo(contacto, linea)
       // Si el usuario cambió de conversación mientras la petición viajaba, esta
       // respuesta ya no sirve — pintarla metería el hilo equivocado.
-      if (activoRef.current !== contacto) return null
+      if (activoRef.current !== contacto || lineaRef.current !== linea) return null
       setHilo(r)
       return r
     } catch (e) {
@@ -141,7 +146,7 @@ export default function Whatsapp({ embebido = false, lineaFija = null, abrirCont
       // con una plantilla. Antes el 404 tapaba la lista con "Conversación no
       // encontrada".
       if (e.status === 404) {
-        if (activoRef.current !== contacto) return null
+        if (activoRef.current !== contacto || lineaRef.current !== linea) return null
         const vacio = { ok: true, contacto: null, mensajes: [] }
         setHilo(vacio)
         return vacio
@@ -149,9 +154,9 @@ export default function Whatsapp({ embebido = false, lineaFija = null, abrirCont
       if (!silencioso) setErrorCarga(e.message)
       return null
     } finally {
-      if (!silencioso) setCargandoHilo(false)
+      if (!silencioso && activoRef.current === contacto && lineaRef.current === linea) setCargandoHilo(false)
     }
-  }, [])
+  }, [leerHilo])
 
   useEffect(() => {
     if (!q.trim()) return
@@ -195,13 +200,20 @@ export default function Whatsapp({ embebido = false, lineaFija = null, abrirCont
   // Polling: se detiene con la pestaña en segundo plano (no tiene sentido
   // consultar cada 10s una pantalla que nadie está mirando).
   useEffect(() => {
-    const tick = () => {
-      if (document.visibilityState !== 'visible') return
-      if (q.trim()) cargarLista({ silencioso: true })
-      if (activoRef.current) cargarHilo(activoRef.current, { silencioso: true })
+    let leyendo = false
+    const tick = async () => {
+      if (leyendo || document.visibilityState !== 'visible') return
+      leyendo = true
+      try {
+        await Promise.all([
+          q.trim() && cargarLista({ silencioso: true }),
+          activoRef.current && cargarHilo(activoRef.current, { silencioso: true }),
+        ])
+      } finally { leyendo = false }
     }
     const id = setInterval(tick, POLL_MS)
-    return () => clearInterval(id)
+    document.addEventListener('visibilitychange', tick)
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', tick) }
   }, [q, cargarLista, cargarHilo])
 
   // ── Abrir conversación ─────────────────────────────────────────────────────
@@ -212,6 +224,7 @@ export default function Whatsapp({ embebido = false, lineaFija = null, abrirCont
     setLineaActiva(linea)
     lineaRef.current = linea
     setActivo(contacto)
+    activoRef.current = contacto
     setHilo(null)
     setTexto('')
     setErrorEnvio(null)
@@ -223,7 +236,8 @@ export default function Whatsapp({ embebido = false, lineaFija = null, abrirCont
     // Sin conversación todavía no hay nada que marcar como leído (daría 404).
     if (h?.contacto) {
       try {
-        await marcarLeido(contacto, lineaRef.current)
+        await marcarLeido(contacto, linea)
+        marcarVistaLocal(contacto, linea)
         setConvs(cs => cs.map(c =>
           c.contacto === contacto && (!linea || c.phone_number_id === linea)
             ? { ...c, sin_leer: 0 } : c))
@@ -401,6 +415,11 @@ export default function Whatsapp({ embebido = false, lineaFija = null, abrirCont
     return convs.filter(c => (c.etiquetas || []).some(e => e.grupo === vista || e.clave === vista))
   }, [convs, vista])
 
+  // El recorte se aplica DESPUÉS de contar y filtrar. Cada página amplía la
+  // misma lista ordenada, sin desplazar filas al actualizarse una conversación.
+  const [limite, setLimite] = useState(50)
+  useEffect(() => { setLimite(50) }, [q, filtroLinea, vista])
+
   const conv = hilo?.contacto
     || convs.find(c => c.contacto === activo
          && (!lineaActiva || c.phone_number_id === lineaActiva))
@@ -479,11 +498,17 @@ export default function Whatsapp({ embebido = false, lineaFija = null, abrirCont
               ) : visibles.length === 0 ? (
                 <VacioLista hayFiltro={!!q.trim()} hayVista={!!vista} />
               ) : (
-                visibles.map(c => (
+                visibles.slice(0, limite).map(c => (
                   <ItemConversacion key={claveConversacion(c.contacto, c.phone_number_id)} c={c}
                                     activo={c.contacto === activo && c.phone_number_id === lineaActiva}
                                     onClick={() => abrir(c.contacto, c.phone_number_id)} />
                 ))
+              )}
+              {!cargando && !errorCarga && visibles.length > limite && (
+                <button type="button" className="w-full p-3 text-sm font-medium text-[#1A5CD8] hover:bg-gray-50"
+                        onClick={() => setLimite(n => n + 50)}>
+                  Mostrar más ({limite} de {visibles.length})
+                </button>
               )}
             </div>
           </aside>

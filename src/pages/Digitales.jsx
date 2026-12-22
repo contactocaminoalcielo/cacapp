@@ -1,4 +1,7 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import MiniaturaDigital from '@/components/imagenes/MiniaturaDigital'
+import { useLecturaSerial } from '@/lib/useLecturaSerial'
+import { sondearVisible } from '@/lib/sondeos'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import CineOrbit from './CineOrbit'
 import ShortsOrbit from './ShortsOrbit'
@@ -207,13 +210,12 @@ export default function Digitales() {
   const [q, setQ] = useState('')                  // buscador (todas las pestañas)
   const [fEstado, setFEstado] = useState('TODOS') // filtro Pipeline: estado del servicio
   const [fPieza, setFPieza] = useState('TODAS')   // filtro Pipeline: pieza faltante
-  const pollRef = useRef(null)
   const { confirm } = useConfirm()
 
   const flash = (tipo, texto) => { setMsg({ tipo, texto }); setTimeout(() => setMsg(null), 4500) }
   const setBusyKey = (k, v) => setBusy(b => ({ ...b, [k]: v }))
 
-  const cargar = useCallback(async () => {
+  const cargar = useLecturaSerial(async () => {
     try {
       const [cand, dig] = await Promise.all([
         orbitApi('/digitales/candidatos'),
@@ -224,7 +226,7 @@ export default function Digitales() {
     } catch (e) {
       flash('err', e.message || 'No se pudo cargar')
     } finally { setLoading(false) }
-  }, [])
+  })
 
   useEffect(() => { cargar() }, [cargar])
 
@@ -233,7 +235,6 @@ export default function Digitales() {
     // Solo lo que de verdad está en curso: una pieza atascada mantenía este
     // poll disparando dos peticiones cada 5 s para siempre.
     const enCurso = data.servicios.some(s => s.piezas.some(p => ['GENERANDO', 'PUBLICANDO'].includes(p.estado) && !atascada(p)))
-    clearInterval(pollRef.current)
     // 🩸 2026-09-07 — esto sondeaba cada 5 s, y cada vuelta son DOS peticiones,
     // una de ~236 KB (`/digitales/servicios` devuelve todos los servicios con
     // sus piezas). Con un lote de memoriales regenerándose eran ~2,8 MB/min por
@@ -244,11 +245,8 @@ export default function Digitales() {
     // Y no se sondea con la pestaña de fondo: la gente deja Digitales abierto
     // todo el día y seguía pidiendo aunque nadie estuviera mirando.
     if (enCurso) {
-      pollRef.current = setInterval(() => {
-        if (!document.hidden) cargar()
-      }, 20000)
+      return sondearVisible(20000, cargar, { inmediato: false })
     }
-    return () => clearInterval(pollRef.current)
   }, [data, cargar])
 
   const accion = async (key, fn, okTexto) => {
@@ -666,17 +664,7 @@ function PipelineTable({ servicios, onOpen }) {
                 >
                   <Td>
                     <div className="flex items-center gap-3 min-w-0">
-                      {s.foto_url ? (
-                        <img
-                          src={s.foto_url}
-                          alt={s.mascota ? 'Foto de ' + s.mascota : 'Foto de mascota'}
-                          className="w-10 h-10 rounded-lg object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-lg bg-gray-100 text-gray-400 flex items-center justify-center shrink-0">
-                          <PawPrint size={17} />
-                        </div>
-                      )}
+                      <MiniaturaDigital foto={s.foto_url} nombre={s.mascota} />
                       <div className="min-w-0">
                         <div className="font-semibold text-[#263218] truncate">{s.mascota || 'Sin nombre'}</div>
                         <div className="text-[12px] text-gray-400 truncate">{s.propietario || 'Sin propietario'}</div>

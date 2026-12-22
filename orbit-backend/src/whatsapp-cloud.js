@@ -54,7 +54,55 @@ async function lineaDe(contacto, linea) {
   return { error: 'Este número habla por varias líneas: hay que decir por cuál responder' }
 }
 
-export async function listarConversaciones({ q = null, linea = null } = {}) {
+// La campana no necesita el directorio, las etiquetas ni los textos de toda la
+// bandeja. Se cuentan los mismos contactos que en la lista completa. Solo los
+// 50 más recientes resuelven el nombre y el texto necesarios para los avisos.
+async function resumenConversaciones(linea, dias, tope) {
+  const { rows: [r] } = await pool.query(
+    `WITH recientes AS MATERIALIZED (
+       SELECT c.contacto, c.phone_number_id, c.ultimo_mensaje_en, c.ultimo_leido_en
+         FROM public.whatsapp_contactos c
+        WHERE ($1::text IS NULL OR c.phone_number_id = $1)
+          AND (c.ultimo_mensaje_en IS NULL OR c.ultimo_mensaje_en > now() - ($2::int || ' days')::interval)
+        ORDER BY c.ultimo_mensaje_en DESC NULLS LAST, c.phone_number_id, c.contacto
+        LIMIT $3::int
+     ), contados AS MATERIALIZED (
+       SELECT r.*, (SELECT count(*) FROM public.whatsapp_mensajes m
+                     WHERE m.contacto = r.contacto AND m.phone_number_id = r.phone_number_id
+                       AND m.direccion = 'IN'
+                       AND (r.ultimo_leido_en IS NULL OR m.ocurrido_en > r.ultimo_leido_en)) AS sin_leer
+         FROM recientes r
+     ), totales AS (
+       SELECT phone_number_id, count(*) AS total, sum(sin_leer) AS sin_leer
+         FROM contados GROUP BY phone_number_id
+     ), ultimas AS (
+       SELECT * FROM contados
+        ORDER BY ultimo_mensaje_en DESC NULLS LAST, phone_number_id, contacto LIMIT 50
+     ), avisos AS (
+       SELECT u.contacto, u.phone_number_id, u.ultimo_mensaje_en, u.sin_leer,
+              v.nombre, v.ultima_direccion, v.ultimo_texto
+         FROM ultimas u
+         JOIN LATERAL (
+           SELECT nombre, ultima_direccion, left(ultimo_texto, 240) AS ultimo_texto
+             FROM public.v_whatsapp_conversaciones
+            WHERE contacto = u.contacto AND phone_number_id = u.phone_number_id
+            LIMIT 1
+         ) v ON true
+     )
+     SELECT (SELECT json_agg(t ORDER BY t.phone_number_id) FROM totales t) AS lineas,
+            (SELECT json_agg(a ORDER BY a.ultimo_mensaje_en DESC NULLS LAST, a.phone_number_id, a.contacto)
+               FROM avisos a) AS avisos`,
+    [linea || null, dias, tope],
+  )
+  const lineas = r.lineas || []
+  return {
+    ok: true, lineas, avisos: r.avisos || [],
+    total: lineas.reduce((n, l) => n + l.total, 0),
+    sin_leer_total: lineas.reduce((n, l) => n + l.sin_leer, 0),
+  }
+}
+
+export async function listarConversaciones({ q = null, linea = null, resumen = false } = {}) {
   const filtro = (q || '').trim().toLowerCase() || null
 
   // Cuánto pasado trae la bandeja por defecto y cuántas filas como mucho. Ambos
@@ -64,6 +112,7 @@ export async function listarConversaciones({ q = null, linea = null } = {}) {
   // seguridad para que un día raro no repita el colapso del 7-sep.
   const DIAS_BANDEJA = parseInt(process.env.BANDEJA_DIAS || '90') || 90
   const TOPE_BANDEJA = parseInt(process.env.BANDEJA_TOPE || '400') || 400
+  if (resumen && !filtro) return resumenConversaciones(linea, DIAS_BANDEJA, TOPE_BANDEJA)
 
   // Las etiquetas viajan con cada conversación: la bandeja las pinta y arma con
   // ellas sus listas (Novedades, Servicios, …) sin una segunda consulta. Van en
@@ -112,7 +161,7 @@ export async function listarConversaciones({ q = null, linea = null } = {}) {
         AND ($1::text IS NOT NULL
              OR v.ultimo_mensaje_en IS NULL
              OR v.ultimo_mensaje_en > now() - ($3::int || ' days')::interval)
-      ORDER BY v.ultimo_mensaje_en DESC NULLS LAST
+      ORDER BY v.ultimo_mensaje_en DESC NULLS LAST, v.phone_number_id, v.contacto
       LIMIT $4::int`,
     [filtro, linea || null, DIAS_BANDEJA, TOPE_BANDEJA]
   )

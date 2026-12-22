@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
+import MiniaturaDigital from '@/components/imagenes/MiniaturaDigital'
 import { useConfirm } from '@/contexts/ConfirmContext'
 import Topbar from '@/components/layout/Topbar'
 import { EstadoBadge } from '@/components/ui/badge'
@@ -4750,7 +4751,7 @@ export default function Kanban() {
                       style={{ aspectRatio: '1/1' }}
                       title={img.total > 1 ? `${img.nombre} — foto ${img.idx + 1}/${img.total}` : img.nombre}
                     >
-                      <img src={img.url} alt={img.nombre} className="w-full h-full object-cover" />
+                      <MiniaturaDigital foto={img.url} alt={img.nombre} lado={256} className="w-full h-full object-cover" />
                       {/* Acciones al pasar el cursor: abrir grande o descargar directo */}
                       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors flex items-center justify-center gap-2">
                         <button
@@ -4838,7 +4839,7 @@ export default function Kanban() {
                       style={{ aspectRatio: '1/1' }}
                       title={img.nombre}
                     >
-                      <img src={img.url} alt={img.nombre} className="w-full h-full object-cover" />
+                      <MiniaturaDigital foto={img.url} alt={img.nombre} lado={256} className="w-full h-full object-cover" />
                       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors flex items-center justify-center gap-2">
                         <button
                           onClick={() => window.open(img.url, '_blank', 'noopener')}

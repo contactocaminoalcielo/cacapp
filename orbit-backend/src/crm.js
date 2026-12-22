@@ -792,7 +792,7 @@ export async function convertirProspecto(id, datos = {}, personalId) {
        VALUES ($1, $2, 'SISTEMA', $3, 'SISTEMA', $4)`,
       [aliadoId, pid, creada ? 'Prospecto ganado: se creó la veterinaria aliada' : 'Prospecto ganado: atado a la veterinaria existente', personalId])
     await client.query('COMMIT')
-    const { rows: [a] } = await pool.query(`SELECT token_acceso FROM public.aliados WHERE id_aliado = $1`, [aliadoId])
+    const { rows: [a] } = await client.query(`SELECT token_acceso FROM public.aliados WHERE id_aliado = $1`, [aliadoId])
     return {
       status: 200,
       body: { ok: true, aliado_id: aliadoId, creada,

@@ -11,7 +11,7 @@ const BadgesContext = createContext(inicial)
 export function BadgesProvider({ children }) {
   const [badges, setBadges] = useState(inicial)
   const { personalData } = useAuth()
-  const { todasConversaciones = [] } = useChatWa() || {}
+  const { sinLeerGlobal = 0 } = useChatWa() || {}
   // La bandeja de WhatsApp es de coordinación: PRODUCTOR y OPERARIO también
   // pasan por aquí y el backend les respondería 403 cada minuto.
   // PRODUCTOR sí (21-oct): atiende la línea de familias y el backend se la fija.
@@ -42,7 +42,7 @@ export function BadgesProvider({ children }) {
 
   // Mantener el total de TODAS las líneas, como antes. La línea seleccionada
   // del chat tiene su propio contador y no debe cambiar el badge global.
-  const whatsapp = veWhatsapp ? todasConversaciones.reduce((n, c) => n + Number(c.sin_leer || 0), 0) : 0
+  const whatsapp = veWhatsapp ? sinLeerGlobal : 0
   return <BadgesContext.Provider value={{ ...badges, whatsapp }}>{children}</BadgesContext.Provider>
 }
 

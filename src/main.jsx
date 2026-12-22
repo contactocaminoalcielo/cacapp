@@ -3,6 +3,10 @@ import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
 import './index.css'
 
+// No bloquear el primer render esperando el CSS externo de las fuentes.
+const fuentes = document.getElementById('fuentes-interfaz')
+if (fuentes) fuentes.media = 'all'
+
 // OJO: aquí NO va un `controllerchange → window.location.reload()`. Eso recargaba
 // la pestaña de todos los usuarios en cuanto se desplegaba un build, en medio de
 // lo que estuvieran registrando. El recargue ahora lo dispara el usuario desde

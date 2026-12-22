@@ -471,7 +471,10 @@ app.get('/whatsapp/conversaciones', requireAuth, bandejaAtender, async (req, res
   try {
     // `linea` filtra la bandeja: con varias líneas, verlas mezcladas es
     // exactamente lo que no se quiere. Sin ella se ven todas.
-    res.json(await listarConversaciones({ q: req.query.q || null, linea: req.query.linea || null }))
+    res.set('Cache-Control', 'private, no-store')
+    res.json(await listarConversaciones({
+      q: req.query.q || null, linea: req.query.linea || null, resumen: req.query.modo === 'resumen',
+    }))
   } catch (e) {
     log('[wa-bandeja/conversaciones] ERROR', e.message)
     res.status(500).json({ ok: false, error: e.message })
