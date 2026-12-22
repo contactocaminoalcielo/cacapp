@@ -22,7 +22,7 @@ function suavizar(y,w,h,paso=1){
   return out
 }
 
-export function revelarFoto(rgb){
+export function revelarFoto(rgb,{soloLuz=false}={}){
   const {ancho:w,alto:h}=MARCO
   const n=w*h
   if(!Buffer.isBuffer(rgb)||rgb.length!==3*n)throw Error('El encuadre no tiene el tamaño previsto.')
@@ -48,7 +48,7 @@ export function revelarFoto(rgb){
   const luces=correccion(Math.min((mediana-156)*.36,(altos-200)*.4),15)
   const ruido=percentil(bordes,n,.5),detalle=percentil(bordes,n,.95)
   // No amplificar grano, bloques de JPEG ni contornos que ya tienen mucho contraste.
-  const nitidez=detalle<1||ruido>=5?0:limitar(68-2*detalle-8*ruido,0,60)
+  const nitidez=soloLuz||detalle<1||ruido>=5?0:limitar(68-2*detalle-8*ruido,0,60)
   const amplia=nitidez?suavizar(base,w,h,3):base
   const umbral=1+ruido
   const salida=Buffer.allocUnsafe(rgb.length)
