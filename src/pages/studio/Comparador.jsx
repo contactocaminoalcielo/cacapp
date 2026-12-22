@@ -1,6 +1,6 @@
 // Se muestran los diseños del trabajo, incluidos los A/B anteriores a las plantillas oficiales.
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Check, Download, Loader2, Maximize2, Minimize2, Printer } from 'lucide-react'
+import { AlertTriangle, Check, Loader2, Maximize2, Minimize2, Printer } from 'lucide-react'
 import { archivoPhotobook, elegirVersion } from '@/lib/studio'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -33,18 +33,20 @@ const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`
 
 function Version({ trabajo, variante, mascota, elegida, ocupado, alElegir, ampliada, alAmpliar }) {
   const lamina = useLamina(trabajo.id, variante)
-  const [bajando, setBajando] = useState('')
+  const [bajando, setBajando] = useState(false)
   const [error, setError] = useState('')
   const v = trabajo.resultado?.versiones?.[variante] || {}
   const esElegida = elegida === variante
   const titulo = v.titulo || `Versión ${variante}`
 
-  const bajar = async (tipo, etiqueta) => {
-    setBajando(tipo); setError('')
+  const bajarPliego = async () => {
+    if (!esElegida || bajando || ocupado) return
+    setBajando(true); setError('')
     try {
-      descargar(await archivoPhotobook(trabajo.id, `${variante}-${tipo}.pdf`), `Photobook ${mascota} - ${variante} - ${titulo} - ${etiqueta}.pdf`)
+      const pdf = await archivoPhotobook(trabajo.id, `${variante}-pliego.pdf`)
+      descargar(pdf, `Photobook ${mascota} - ${variante} - ${titulo} - Imprenta.pdf`)
     } catch (e) { setError(e.message) }
-    setBajando('')
+    finally { setBajando(false) }
   }
 
   return (
@@ -73,7 +75,9 @@ function Version({ trabajo, variante, mascota, elegida, ocupado, alElegir, ampli
 
       <div className="flex flex-1 flex-col gap-3 p-4">
         <ul className="space-y-1 text-[12.5px] text-gray-600">
-          <li>{plural(v.paginas || 0, 'página', 'páginas')} · {plural((v.plan || []).reduce((s, p) => s + p.fotos.length, 0), 'foto', 'fotos')}</li>
+          <li>{plural((v.plan || []).reduce((s, p) => s + p.fotos.length, 0), 'foto', 'fotos')}
+            {trabajo.resultado?.guias_corte === 3 && ' · PDF de 2 páginas'}
+          </li>
           {v.ajustadas?.length > 0 && (
             <li>{plural(v.ajustadas.length, 'foto con margen', 'fotos con margen')} para conservar el encuadre completo.</li>
           )}
@@ -93,17 +97,14 @@ function Version({ trabajo, variante, mascota, elegida, ocupado, alElegir, ampli
 
         <div className="mt-auto flex flex-wrap gap-2">
           {esElegida ? (
-            <Button onClick={() => bajar('pliego', 'PLIEGO IMPRENTA')} disabled={!!bajando}>
-              {bajando === 'pliego' ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />} Descargar pliego de imprenta
+            <Button onClick={bajarPliego} disabled={bajando || !!ocupado}>
+              {bajando ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />} Descargar PDF de imprenta
             </Button>
           ) : (
             <Button onClick={alElegir} disabled={!!ocupado}>
               {ocupado === variante ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Elegir esta versión
             </Button>
           )}
-          <Button variant="secondary" onClick={() => bajar('libro', 'libro')} disabled={!!bajando}>
-            {bajando === 'libro' ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Página a página
-          </Button>
         </div>
       </div>
     </section>
@@ -129,9 +130,8 @@ export default function Comparador({ trabajo, mascota, onClose, alCambiar }) {
     <Modal open onClose={onClose} maxWidth="max-w-[1500px]" title={`Photobook de ${mascota} — escoge la versión`}>
       <div className="space-y-4">
         <p className="text-[13px] text-gray-600">
-          {plural(r.fotos || 0, 'foto', 'fotos')} en {versiones.length} diseños. Amplía cada vista o descarga el libro para revisarlo.
-          Al elegir un diseño podrás descargar su pliego de imprenta.
-          {r.guias_corte === 3 && ' Imprime al 100 % a doble cara, con giro por el borde largo. Sigue las tres guías de la primera cara.'}
+          {plural(r.fotos || 0, 'foto', 'fotos')} en {versiones.length} diseños. Amplía las vistas y elige un diseño para descargar el PDF de imprenta.
+          {r.guias_corte === 3 && ' El PDF tiene 2 páginas, una por cada cara del pliego. Imprime al 100 % a doble cara, con giro por el borde largo. Sigue las tres guías de la primera cara.'}
         </p>
 
         {r.avisos?.length > 0 && (

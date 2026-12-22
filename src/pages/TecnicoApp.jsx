@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, Component } from 'react'
+import { Link } from 'react-router-dom'
 import { useLecturaSerial } from '@/lib/useLecturaSerial'
 import { db, dbIn, dbTodo } from '@/lib/supabase'
 import { FECHA_CORTE } from '@/lib/constants'
@@ -11,7 +12,7 @@ import {
   AlertCircle, X, Snowflake, Weight, MessageSquare, Send,
   FileText, ChevronDown, ChevronUp, History, Download, Pen,
   Plus, Trash2, Upload as UploadIcon, Receipt, Wallet, Search,
-  Calendar,
+  Calendar, Wand2,
 } from 'lucide-react'
 import { enviarWhatsApp, LINEAS_WHATSAPP } from '@/lib/whatsapp'
 import { stashPut, stashDelete, stashGetByPrefix } from '@/lib/pendingUploads'
@@ -3658,6 +3659,9 @@ export default function TecnicoApp() {
             </button>
           </div>
         </div>
+        <Link to="/studio" className="relative mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl bg-white/10 px-3 text-sm font-semibold text-white no-underline active:bg-white/20">
+          <Wand2 size={16} aria-hidden /> Orbit Studio
+        </Link>
       </div>
 
       {queryErr && (
