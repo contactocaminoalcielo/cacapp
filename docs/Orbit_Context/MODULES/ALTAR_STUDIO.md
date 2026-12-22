@@ -6,8 +6,12 @@ El portal guarda la foto en la línea del recordatorio. Tras confirmar la transa
 
 1. En Studio → Diseños → Altar de vida, comparar el frente y el reverso. Jardín de azahar es el frente predeterminado, con acuarela verde, flores blancas y huella dorada. Si el taller ya guardó otro diseño, se respeta su selección. El estilo se aplica a los pedidos pendientes y en proceso del taller.
 2. En Agentes, comprobar el piloto automático y la aprobación humana. La configuración ya guardada se respeta. Si no hay ajustes guardados, el piloto y la revisión humana están activos. Pausar el piloto permite generar desde la cola.
-3. En Cola → Altar de vida, revisar la prueba de cada mascota. La aprobación de coordinación o administración libera el PDF. Si hay una foto incorrecta, reemplazarla en Producción. El nombre y la fecha de fallecimiento se corrigen en la ficha. El sistema nunca sustituye la fecha desconocida por la del pedido.
+3. En Cola → Altar de vida → Revisar prueba, comparar la foto de la familia con el resultado. En Ajustar foto se puede arrastrar el retrato, cambiar la ampliación y la posición, conservar la foto completa, volver al encuadre automático o desactivar el retoque. Al generar una prueba, la versión anterior queda fuera de aprobación. Se conserva la elección si se repite la misma foto y diseño. Reemplazar una foto o cambiar de diseño reinicia el ajuste.
 4. En Producción, abrir el ítem y descargar su PDF aprobado. La generación no imprime, no cambia el estado del recordatorio, no genera consumo de inventario y no envía nada a la familia.
+
+El ajuste automático corrige moderadamente la luz y la nitidez de la copia de impresión. La medición de detalle se hace antes de corregirla. La comparación usa una copia de referencia con la orientación corregida, sin metadatos y de hasta 1152 píxeles. Solo la pueden consultar coordinación y administración.
+
+Antes de desactivar Aprobación humana en Agentes, conviene comprobar el registro de ambas caras y el color en una hoja física. En ese modo se liberan solo pruebas automáticas con rasgos fiables, sin avisos y con los seis controles activos. El encuadre manual, la foto completa y las excepciones quedan para coordinación. La ficha es la fuente del nombre y la fecha.
 
 ## Qué revisa el taller
 
@@ -24,7 +28,8 @@ La IA local interviene en el análisis visual. El resto son operaciones de compo
 
 ## Preparar el entorno
 
-- Aplicar las migraciones 256, 257 (photobook) y 258 en orden. La 258 usa la función de coordinación de la 188. Limita los ajustes de Studio a coordinación y administración. Las pruebas y los PDF permanecen en una tabla privada con historial por ítem. Prever espacio en base de datos y copias de seguridad.
+- Para el altar aplicar las migraciones 256, 258 y 260 en orden. La 258 usa la función de coordinación de la 188. Limita los ajustes de Studio a coordinación y administración. Las pruebas y los PDF permanecen en una tabla privada con historial por ítem. Prever espacio en base de datos y copias de seguridad.
+- Copiar el modelo verificado de Orbit Cine (`/opt/orbit-cine/model/ap10k.onnx`, ver `cine-orbit/CONTROLES.md`) a `/models/ap10k.onnx` en el volumen de orbit-recorte. La variable ALTAR_POSE permite cambiar la ruta. Si los pesos no están o no coinciden, la detección de silueta sigue funcionando y se requiere revisión. Se comprueban ojos y hocico en dos vistas y se usan los límites de la silueta para dejar espacio a las orejas.
 - Reconstruir primero el servicio interno `orbit-recorte` con Pillow HEIF y el modelo de cédulas. En `orbit-backend`, reconstruir ambos servicios con `docker compose up -d --build orbit-backend orbit-altar` y publicar el frontend. Se reutilizan `RECORTE_URL`, `STORAGE_PUBLIC_BASE` y Chromium de los PDF. No se necesitan claves de IA de terceros.
 - El piloto incluye los altares pendientes y en proceso desde el corte operativo del 9 de junio de 2026. El generador procesa un ítem por vez y espera 15 segundos entre trabajos. Si hay un fallo transitorio hace hasta tres intentos con al menos dos minutos de espera. Detecta las reservas interrumpidas al cabo de cinco minutos.
 - Los cambios de foto, ficha, cantidad, diseño o reglas invalidan el PDF anterior. Los archivos solo se sirven con sesión, rol y versión vigente. Ningún acceso público al PDF. Las URLs de las fotos deben ser únicas por subida, como en el portal.
@@ -32,6 +37,8 @@ La IA local interviene en el análisis visual. El resto son operaciones de compo
 - Los reversos se exportan a 600 ppp con `python scripts/altar/extraer-reverso.py RUTA_AL_AI`. Solo se incluyen los objetos visibles del reverso y el papel sin logo. El original de Illustrator contiene otros datos y queda fuera del repositorio.
 
 ## Carga y seguimiento
+
+En Cola → Altar de vida, el panel del taller indica las pruebas pendientes, las alertas, el número de versiones generadas y el tiempo medio de las últimas 24 horas. El uso de CPU y RAM corresponde al contenedor de altares. La lectura se actualiza cada 30 segundos y no incluye el servicio de visión compartido. El tamaño del historial incluye archivos, tablas e índices.
 
 El contenedor `orbit-altar` tiene un máximo de un núcleo y 1536 MiB. El modelo de encuadre vive en el contenedor compartido `orbit-recorte` y atiende de uno en uno. Revisar ambos con `docker stats orbit-altar orbit-recorte orbit-backend supabase-db`. Para pausar únicamente los altares, usar `docker compose stop orbit-altar` en el directorio del backend. Reanudar con `docker compose start orbit-altar`. Las fotos pendientes permanecen en la cola.
 
@@ -41,7 +48,7 @@ La duración cubre la descarga, el encuadre y la composición hasta guardar. Est
 SELECT estado, count(*) AS versiones, round(avg(duracion_ms)/1000,1) AS segundos,
        round(sum(octet_length(pdf)+octet_length(prueba))/1048576.0,1) AS mib
 FROM public.studio_altares
-WHERE actualizado >= now() - interval '24 hours'
+WHERE generado_en >= now() - interval '24 hours'
 GROUP BY estado;
 ```
 

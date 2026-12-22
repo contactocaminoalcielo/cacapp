@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Download, RefreshCw } from 'lucide-react'
 import { AGENTES } from '@/lib/studio'
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
@@ -107,60 +107,147 @@ export function AltarProduccion({ id, foto }) {
   </div>
 }
 
+const marcos = {
+  azahar:[374,474,true], jardin:[382,480,true], herbario:[420,516,false], horizonte:[880,410,false],
+}
+
+function EditorFoto({ altar, original, ocupado, cancelar, guardar }) {
+  const [ancho,alto,arco] = marcos[altar.estilo] || marcos.azahar
+  const prev = altar.ajustes || altar.encuadre
+  const [a,setA] = useState({
+    modo:altar.ajustes?.modo || 'manual', mejorar:altar.ajustes?.mejorar ?? true,
+    zoom:prev?.zoom || 1, x:Math.round(prev?.x ?? 50), y:Math.round(prev?.y ?? 35),
+  })
+  const posicion = a.x+'% '+a.y+'%'
+  const manual = a.modo==='manual'
+  const drag = useRef(null)
+  function mover(e) {
+    const p = drag.current
+    if (!p || !manual || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const {width:w,height:h} = e.currentTarget.getBoundingClientRect()
+    const escala = Math.max(w/p.w,h/p.h)*a.zoom
+    const offset = (v,delta,espacio) => espacio<1 ? v : Math.max(0,Math.min(100,Math.round(v-delta*100/espacio)))
+    setA({...a,x:offset(p.x,e.clientX-p.inicioX,p.w*escala-w), y:offset(p.y,e.clientY-p.inicioY,p.h*escala-h)})
+  }
+  return <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(290px,1fr)]">
+    <div className="flex min-h-60 flex-col items-center justify-center gap-4 rounded-2xl bg-[#edf1e9] px-5 py-6">
+      <div className="overflow-hidden bg-[#faf8ed] shadow-md outline outline-2 outline-offset-4 outline-[#ba995b]"
+        style={{width:'100%',maxWidth:Math.min(460,ancho/alto*365),aspectRatio:ancho+'/'+alto,
+          borderRadius:manual && arco ? '50% 50% 3% 3% / 40% 40% 2% 2%' : 0,
+          touchAction:manual?'none':'auto',cursor:manual?'grab':'default'}}
+        onPointerDown={e=>{
+          const img=e.currentTarget.querySelector('img')
+          if (!manual || !img.naturalWidth) return
+          drag.current={inicioX:e.clientX,inicioY:e.clientY,x:a.x,y:a.y,w:img.naturalWidth,h:img.naturalHeight}
+          e.currentTarget.setPointerCapture(e.pointerId)
+        }} onPointerMove={mover} onLostPointerCapture={()=>{drag.current=null}}>
+        <img src={original} alt="Vista del encuadre" draggable={false} className="block size-full select-none"
+          style={{objectFit:manual?'cover':'contain', objectPosition:manual?posicion:'center',
+            transformOrigin:posicion, transform:manual?'scale('+a.zoom+')':'none'}}/>
+      </div>
+      <p className="text-center text-xs text-[#365844]">{manual?'Arrastra la foto para moverla dentro del marco.':a.modo==='auto'?'El nuevo encuadre se calculará al generar la prueba.':'Se conservarán los cuatro bordes de la imagen.'}</p>
+    </div>
+    <div className="space-y-4">
+      <h3 className="text-lg font-bold text-[#0B1D4F]">Ajustar foto</h3>
+      <div role="group" aria-label="Tipo de encuadre" className="flex flex-wrap gap-1.5">
+        {[['auto','Automático'],['manual','Manual'],['completa','Foto completa']].map(([k,t])=>
+          <button type="button" key={k} aria-pressed={a.modo===k} className={`min-h-11 cursor-pointer rounded-xl border px-3 text-sm font-semibold ${a.modo===k?'border-blue-800 bg-blue-50 text-blue-900':'border-gray-200 text-gray-700 hover:bg-gray-50'}`}
+          onClick={()=>setA({...a,modo:k})}>{t}</button>)}
+      </div>
+      {manual && <div>
+        {[['zoom','Ampliación',1,2.5,.01],['x','Posición horizontal',0,100,1],['y','Posición vertical',0,100,1]].map(([k,t,min,max,step])=>
+          <label key={k} className="block text-sm font-medium text-slate-700">
+            <span className="flex justify-between">{t}<span className="tabular-nums">{Math.round(k==='zoom'?100*a[k]:a[k])}%</span></span>
+            <input type="range" min={min} max={max} step={step} value={a[k]} aria-label={t} className="h-9 w-full cursor-pointer accent-[#174daa]"
+              onChange={e=>setA({...a,[k]:Number(e.target.value)})}/>
+          </label>)}
+        <p className="text-xs text-slate-600">Amplía la foto si necesitas más espacio para moverla.</p>
+      </div>}
+      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold text-[#0B1D4F]">
+        <input type="checkbox" checked={a.mejorar} className="size-4 accent-[#174daa]" onChange={e=>setA({...a,mejorar:e.target.checked})}/>
+        Ajustar luz y nitidez al generar
+      </label>
+      <p className="text-sm leading-5 text-slate-600">La nueva prueba reemplazará la vista actual. La foto que envió la familia se conserva.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={ocupado} onClick={()=>guardar(a)}>{ocupado?'Guardando…':'Generar nueva prueba'}</Button>
+        <Button variant="secondary" disabled={ocupado} onClick={cancelar}>Cancelar</Button>
+      </div>
+    </div>
+  </div>
+}
+
+function useFotoAltar(id,version,tipo,activa) {
+  const [foto,setFoto] = useState(null)
+  useEffect(()=>{
+    if (!activa) { setFoto(null); return }
+    const ctrl = new AbortController()
+    let url
+    orbitApiBlob(base+id+'/'+tipo+'?version='+version,{signal:ctrl.signal}).then(blob=>{
+      if (ctrl.signal.aborted) return
+      if (blob.type!=='image/jpeg') throw Error('Imagen no válida.')
+      url = URL.createObjectURL(blob)
+      setFoto({url,version})
+    }).catch(e=>{if (!ctrl.signal.aborted) setFoto({error:e.message,version})})
+    return ()=>{ctrl.abort(); if(url) URL.revokeObjectURL(url)}
+  },[id,version,tipo,activa])
+  return activa && foto?.version===version ? foto : null
+}
+
 export function RevisarAltar({ altar, nombre, cerrar, actualizar }) {
-  const [prueba,setPrueba] = useState(null)
   const [error,setError] = useState('')
   const [ocupado,setOcupado] = useState(false)
+  const [editar,setEditar] = useState(false)
   const { id, version, estado, informe, motivo } = altar
   const hayPrueba = ['APROBADO','REVISION'].includes(estado)
-  useEffect(() => {
-    setPrueba(null); setError('')
-    if (!hayPrueba) return
-    let url
-    const ctrl = new AbortController()
-    orbitApiBlob(base+id+'/prueba?version='+version,{signal:ctrl.signal}).then(blob => {
-      if (ctrl.signal.aborted) return
-      if (blob.type !== 'image/jpeg') throw Error('No llegó la prueba del altar.')
-      url = URL.createObjectURL(blob)
-      setPrueba({url,version})
-    }).catch(e => { if (!ctrl.signal.aborted) setError(e.message) })
-    return () => { ctrl.abort(); if (url) URL.revokeObjectURL(url) }
-  },[id,version,hayPrueba])
-
-  async function accion(tipo) {
+  const original = useFotoAltar(id,version,'original',hayPrueba && altar.referencia)
+  const prueba = useFotoAltar(id,version,'prueba',hayPrueba)
+  const alertas = informe.filter(i=>i.revisar).length
+  async function accion(tipo, ajustes) {
     setError(''); setOcupado(true)
     try {
-      await orbitApi(base+id+'/'+tipo,{method:'POST',body:{version}})
+      await orbitApi(base+id+'/'+tipo,{method:'POST',body:{version,ajustes}})
+      setEditar(false)
       await actualizar()
     } catch (e) { setError(e.message) } finally { setOcupado(false) }
   }
-  const visible = prueba && prueba.version === version
-  return <Modal open title={`Altar de ${nombre} · ${TITULOS[estado]}`} onClose={cerrar} maxWidth="max-w-4xl">
+  return <Modal open title={`Altar de ${nombre} · ${TITULOS[estado]}`} onClose={cerrar} maxWidth="max-w-5xl">
     <div className="space-y-4">
       {motivo && <p className="text-sm font-semibold text-amber-900">{motivo}</p>}
       {['PENDIENTE','EN_COLA'].includes(estado) && <p role="status">Orbit generará la prueba en cuanto llegue su turno.</p>}
       {estado==='GENERANDO' && <p role="status">Preparando la prueba y el PDF…</p>}
-      {hayPrueba && <div className="grid items-start gap-5 md:grid-cols-[1.3fr_1fr]">
-        <div className="space-y-3">
-          {visible ? <img className="w-full shadow-md" src={prueba.url} alt={`Prueba de impresión de ${nombre}`}/>
-            : <p role="status">Cargando prueba…</p>}
-          <p className="text-xs leading-5 text-gray-600">Comprueba la mascota, las orejas, el nombre y la fecha. Si la foto necesita un cambio, reemplázala en Producción. Imprime al 100 % con la configuración de cédulas.</p>
+      {editar && original?.url ? <EditorFoto altar={altar} original={original.url} ocupado={ocupado}
+        cancelar={()=>setEditar(false)} guardar={a=>accion('generar',a)}/> :
+      hayPrueba && <>
+        <div className="grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+          {[[original,'Foto de la familia'],[prueba,estilos.find(e=>e[0]===altar.estilo)?.[1] || 'Prueba de impresión']].map(([f,t],i)=>
+            <figure key={i}>
+              <figcaption className="mb-2 text-sm font-bold text-[#17365c]">{t}</figcaption>
+              <div className={`flex items-center justify-center overflow-hidden rounded-xl bg-[#eff3ef] ${i?'aspect-[880/576]':'aspect-[1.45] sm:aspect-square'}`}>
+                {f?.url ? <img className="size-full object-contain" src={f.url} alt={i?'Prueba de impresión de '+nombre:'Foto original de '+nombre}/> :
+                  <p role="status" className="p-3 text-sm">{f?.error || (!i && !altar.referencia ? 'Sin referencia para esta versión.' : 'Cargando imagen…')}</p>}
+              </div>
+            </figure>)}
         </div>
-        <ul className="space-y-2">
-          {informe.map(a => <li key={a.clave} className={`rounded-lg p-2 text-xs ${a.revisar ? 'bg-amber-50 text-amber-950' : 'bg-gray-50 text-gray-700'}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-md text-sm text-slate-600">Comprueba nombre, fecha, rostro y orejas. Imprime en A4 al 100 % con los ajustes de cédulas.</p>
+          {estado==='REVISION' && <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" disabled={ocupado || !original?.url} onClick={()=>setEditar(true)}>Ajustar foto</Button>
+            <Button disabled={!prueba?.url || ocupado} onClick={() => accion('aprobar')}><CheckCircle2 size={16}/> Aprobar para imprimir</Button>
+          </div>}
+          {estado==='APROBADO' && <Descargar id={id} version={version}/>}
+        </div>
+        <h3 className="text-sm font-bold text-[#0B1D4F]">Control de calidad · {alertas ? alertas===1?'1 aviso':alertas+' avisos':'Sin avisos'}</h3>
+        <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {informe.map(a => <li key={a.clave} className={`rounded-xl p-3 text-[13px] leading-5 ${a.revisar ? 'bg-amber-50 text-amber-950' : 'bg-slate-50 text-slate-700'}`}>
             <strong>{AGENTES.find(g => g.clave===a.clave)?.nombre}{!a.activo ? ' · apagado' : a.revisar ? ' · revisar' : ''}</strong>
             <p>{a.texto}</p>
             {a.indicacion && <p className="mt-1 break-words font-bold">{a.indicacion}</p>}
           </li>)}
         </ul>
-      </div>}
+      </>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <div className="flex flex-wrap gap-2">
-        {estado==='REVISION' && <Button disabled={!visible || ocupado} onClick={() => accion('aprobar')}><CheckCircle2 size={16}/> Aprobar para imprimir</Button>}
-        {estado==='APROBADO' && <Descargar id={id} version={version}/>}
-        {!['SIN_FOTO','APROBADO','GENERANDO','EN_COLA','PENDIENTE'].includes(estado) &&
-          <Button variant="secondary" disabled={ocupado} onClick={() => accion('generar')}><RefreshCw size={14}/>{version ? 'Volver a generar' : 'Generar PDF'}</Button>}
-      </div>
+      {(['ERROR','BLOQUEADO','PAUSADO'].includes(estado) || (estado==='REVISION' && !editar && (!altar.referencia || prueba?.error || original?.error))) &&
+        <Button variant="secondary" disabled={ocupado} onClick={()=>accion('generar')}><RefreshCw size={14}/>{version ? 'Volver a generar' : 'Generar PDF'}</Button>}
     </div>
   </Modal>
 }

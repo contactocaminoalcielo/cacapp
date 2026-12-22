@@ -5,10 +5,24 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from server import foto_heic, medir_sujeto
+from server import foto_heic, medir_sujeto, contorno_cabeza
 
 
 class Altar(unittest.TestCase):
+    def test_orejas_y_doble_lectura(self):
+        silueta = np.zeros((160, 200), dtype=bool)
+        silueta[44:140, 45:155] = True
+        silueta[12:45, 53:69] = True
+        silueta[18:45, 135:145] = True
+        puntos = np.array([[[70,74],[130,74],[100,105]]]*2, dtype=float)
+        conf = np.ones((2,3))
+        cara = contorno_cabeza(silueta,puntos,conf)
+        self.assertEqual(cara['bordes'][0][1], 12/160)
+        self.assertFalse(cara['tocaBorde'])
+        self.assertIsNone(contorno_cabeza(silueta,puntos,conf*.4))
+        puntos[1,0,0] += 22
+        self.assertIsNone(contorno_cabeza(silueta,puntos,conf))
+
     def test_sin_primer_plano_o_sin_fondo(self):
         for opacidad in (0, 255):
             self.assertIsNone(medir_sujeto(Image.new('RGBA', (80, 70), (0, 0, 0, opacidad))))

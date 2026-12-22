@@ -13,6 +13,7 @@ services:
       # ⏳ Falta medirlo en este servidor con fotos reales de clientes.
       - RECORTE_MODELO=isnet-general-use
     volumes:
+      # Modelo AP-10K de Orbit Cine. Cargar en el volumen con el procedimiento de ALTAR_STUDIO.md.
       # El modelo pesa ~170 MB y se baja una sola vez (al primer recorte).
       - recorte_models:/models
     networks:

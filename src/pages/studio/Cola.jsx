@@ -86,6 +86,52 @@ function Seleccion({ fila, onClose, alGenerar }) {
   )
 }
 
+function IndicadoresAltar({altares}) {
+  const [m,setM] = useState()
+  useEffect(()=>{
+    let activo=true, leyendo=false
+    async function cargar() {
+      if (leyendo) return
+      leyendo=true
+      try {
+        const resultado=await orbitApi('/studio/altares/metricas')
+        if (activo) setM(resultado)
+      } catch { if (activo) setM(null) } finally { leyendo=false }
+    }
+    cargar()
+    const t=setInterval(cargar,30000)
+    return ()=>{activo=false;clearInterval(t)}
+  },[])
+  const filas=Object.values(altares)
+  const enRevision=filas.filter(a=>a.estado==='REVISION')
+  const avisos=enRevision.filter(a=>a.informe?.some(i=>i.revisar)).length
+  const pendientes=filas.filter(a=>['PENDIENTE','GENERANDO','EN_COLA'].includes(a.estado)).length
+  const bloqueos=filas.filter(a=>['BLOQUEADO','ERROR'].includes(a.estado)).length
+  const pulso=m?.pulso
+  const estado = !m?'Consultando':pulso?.activo?'Activo':'Sin señal'
+  return <section aria-label="Seguimiento de altares" className="studio-card p-4 sm:p-5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h3 className="font-serif text-xl text-[#0B1D4F]">Taller de altares</h3>
+      <span className={`rounded-full px-3 py-1 text-xs font-bold ${pulso?.activo?'bg-emerald-50 text-emerald-800':'bg-amber-50 text-amber-900'}`}>
+        Generador · {m===null?'Sin conexión':estado}
+      </span>
+    </div>
+    <dl className="grid grid-cols-2 gap-x-3 gap-y-4 py-4 md:grid-cols-4">
+      {[[enRevision.length,'Por revisar',avisos+' con avisos'],[pendientes,'En la cola',bloqueos+' con bloqueo o error'],
+        [m?.generados ?? '—','PDF en 24 h',(m?.errores ?? '—')+' intentos fallidos'],
+        [m?.segundos==null?'—':m.segundos+' s','Tiempo medio','Por PDF en 24 h']].map(([v,t,d])=>
+        <div key={t}><dt className="text-[13px] font-semibold text-slate-700">{t}</dt>
+          <dd className="text-2xl font-bold tabular-nums text-[#0B1D4F]">{v}</dd><dd className="text-xs text-slate-600">{d}</dd></div>)}
+    </dl>
+    <div className="flex flex-wrap gap-x-5 gap-y-2 border-t border-gray-100 pt-3 text-xs text-slate-600">
+      <span>CPU del generador <b>{pulso?.activo && pulso.cpu!=null?pulso.cpu+' % de 1 núcleo':'—'}</b></span>
+      <span>Memoria <b>{pulso?.activo && pulso.memoria!=null?pulso.memoria+' MiB de 1536':'—'}</b></span>
+      <span>Historial y archivos <b>{m?.bytes!=null?(m.bytes/1048576).toFixed(1)+' MiB':'—'}</b></span>
+      <span>Actualización cada 30 s</span>
+    </div>
+  </section>
+}
+
 export default function Cola({ cola, inicial, cargando, error, recargar }) {
   const [filtro, setFiltro] = useState(['altar', 'photobook'].includes(inicial) ? inicial : 'todas')
   const [altares, setAltares] = useState({})
@@ -177,7 +223,7 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
       </div>
 
       {errorMotor && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Altares · {errorMotor}</p>}
-      {id && altares[id] && <RevisarAltar altar={altares[id]} actualizar={actualizar} cerrar={() => setId(null)}
+      {id && altares[id] && <RevisarAltar key={id+'-'+altares[id].version} altar={altares[id]} actualizar={actualizar} cerrar={() => setId(null)}
         nombre={cola.find(f => f.id === id)?.servicios?.mascotas?.nombre || 'la mascota'} />}
       {error && (
         <div role="alert" className="flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
@@ -203,7 +249,20 @@ export default function Cola({ cola, inicial, cargando, error, recargar }) {
         )}
       </div>
 
-      <section className="studio-card overflow-hidden">
+      {filtro==='altar' && !errorMotor && <IndicadoresAltar altares={altares}/>}
+      {filtro==='altar' && filas.length>0 && <ul className="grid gap-2 md:hidden">
+        {filas.map(f=>{
+          const a=altares[f.id]
+          return <li key={f.id} className="studio-card flex flex-wrap items-center justify-between gap-3 p-4">
+            <div><strong className="text-sm text-[#0B1D4F]">{f.servicios?.mascotas?.nombre || 'Sin nombre'}</strong>
+              <p className="text-xs text-slate-600">Entrega · {fecha(f.servicios?.fecha_limite_entrega)}</p></div>
+            <Button size="sm" variant="secondary" disabled={!a || a.estado==='SIN_FOTO'} onClick={()=>setId(f.id)}>
+              {a?TITULOS[a.estado]:'Sin estado'}
+            </Button>
+          </li>
+        })}
+      </ul>}
+      <section className={`studio-card overflow-hidden ${filtro==='altar' && filas.length?'hidden md:block':''}`}>
         {cargando && !cola.length ? (
           <div className="space-y-2 p-4">{[0, 1, 2, 3, 4].map(i => <div key={i} className="skeleton h-12 rounded-xl" />)}</div>
         ) : !filas.length ? (
