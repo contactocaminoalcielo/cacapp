@@ -2,6 +2,8 @@
 import hashlib, json, os, re, time, subprocess, shutil, signal
 from pathlib import Path
 from turnos import atender
+from rescate import anterior, plan, SERIE
+import tempfile
 from datetime import datetime,timezone
 
 ROOT=Path('/cola')
@@ -12,17 +14,26 @@ def write(d,state,**extra):
 def clean(d):
     for f in ['0.img','1.img','2.img','entrada.json','textos.json','avance','corte.mp4']:
         (d/f).unlink(missing_ok=True)
-def render(d):
+def render(d,usadas):
     started=time.monotonic()
-    write(d,'generando')
+    write(d,'generando',rescates=usadas)
     if shutil.disk_usage(ROOT).free<10*1024**3:raise ValueError('espacio')
-    p=subprocess.Popen(['python','galeria.py',str(d)],start_new_session=True)
-    try:
-        if p.wait(timeout=1800):raise ValueError('render')
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid,signal.SIGKILL)
-        p.wait()
-        raise
+    with tempfile.TemporaryFile() as log:
+        args=['python','galeria.py',str(d)]+(['--serie'] if SERIE in usadas else [])
+        p=subprocess.Popen(args,start_new_session=True,stderr=log)
+        try:
+            if p.wait(timeout=1800):
+                log.seek(max(0,log.tell()-2048))
+                detalle=log.read()
+                if any(t in detalle for t in (b'BrokenPipeError',b'RuntimeError: Codificador',b'Resource temporarily unavailable')):
+                    raise ValueError('codificador')
+                if any(t in detalle for t in (b'UnidentifiedImageError',b'Dimensiones',b'Foto panor',b'Cambio de fotos')):
+                    raise ValueError('foto')
+                raise ValueError('render')
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid,signal.SIGKILL)
+            p.wait()
+            raise
     f=d/'corte.mp4'
     streams=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',str(f)]))['streams']
     v,a=streams
@@ -31,14 +42,25 @@ def render(d):
     with f.open('rb') as stream: digest=hashlib.file_digest(stream,'sha256').hexdigest()
     lines=json.loads((d/'textos.json').read_text())
     f.replace(d/'video.mp4')
-    hashes=json.loads((d/'entrada.json').read_text())['hashes']
-    write(d,'revisar',digest=digest,seconds=24,renderSeconds=round(time.monotonic()-started),copy=lines,hashes=hashes)
+    entrada=json.loads((d/'entrada.json').read_text())
+    hashes=entrada['hashes']
+    write(d,'revisar',digest=digest,seconds=24,renderSeconds=round(time.monotonic()-started),copy=lines,hashes=hashes,rescates=usadas,anterior=bool(entrada.get('rescateAnterior')))
 def montar(d):
-    try:render(d)
+    previo=anterior(d)
+    usadas=previo.get('rescates',[])
+    if not previo and (d/'rescate.json').exists():usadas=[SERIE]
+    try:
+        if previo.get('state')=='generando' and usadas:raise ValueError('interrumpido')
+        render(d,usadas)
     except Exception as e:
-        print('Fallo de montaje',type(e).__name__,flush=True)
-        write(d,'error')
-    finally:clean(d)
+        cambio=plan(d,'SHORT',e,usadas)
+        if cambio:
+            write(d,'cola',rescates=cambio)
+            return
+        motivo={'foto':'Revisa las tres fotos originales.', 'espacio':'Espacio insuficiente.',
+                'codificador':'Falló el codificador de video.', 'formato':'Revisa el formato de salida.'}
+        write(d,'error',rescates=usadas,error=motivo.get(str(e),'Revisar el motor del Short.'))
+    clean(d)
 
 def tick():
     pendientes=[]

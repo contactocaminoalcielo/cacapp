@@ -296,8 +296,16 @@ export async function portalDatos(codigo) {
   return { status: res.status, ...json }
 }
 
+export async function portalPermiso(codigo, payload) {
+  return enviarPortal(codigo, payload, '/permiso')
+}
+
 export async function portalRecibir(codigo, payload) {
-  const res = await fetch(`${API_BASE}/portal/imagenes/${encodeURIComponent(codigo)}`, {
+  return enviarPortal(codigo, payload, '')
+}
+
+async function enviarPortal(codigo, payload, sufijo) {
+  const res = await fetch(`${API_BASE}/portal/imagenes/${encodeURIComponent(codigo)}${sufijo}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

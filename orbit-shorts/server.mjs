@@ -34,13 +34,18 @@ async function status(p){
  if(await fs.stat(d+'entrada.json').catch(()=>null))return {state:'cola'}
  return {state:problems.has(p.id)?'descarga':'pendiente'}
 }
-async function create(p,manual=false){
+async function create(p,manual=false,rescate=false){
  if(!p.ok||lock.has(p.id))return
  const s=await status(p)
- if(lock.has(p.id)||!['pendiente','descarga',...(manual?['error','caducado']:[])].includes(s.state))return
+ if(lock.has(p.id)||!['pendiente','descarga',...(manual?['error','caducado']:rescate?['error']:[])].includes(s.state))return
+ if(rescate && (s.state!=='error'||s.digest||s.rescates||s.anterior))return
  lock.add(p.id)
  const d=dir(p)
  try{
+  if(rescate){
+   if((await pool.query("SELECT 1 FROM public.calidad_digital WHERE servicio_id=$1 AND tipo='SHORT' AND estado IN ('SUBIENDO','VERIFICAR','APROBADO','PUBLICADO')",[p.service])).rowCount)return
+   await fs.writeFile(d+'rescate.json',JSON.stringify({anterior:true}),{flag:'wx'})
+  }
   const hashes=[]
   await fs.mkdir(d,{recursive:true})
   if(s.state==='caducado'){
@@ -54,7 +59,7 @@ async function create(p,manual=false){
   }
   const current=(await rows()).find(x=>x.id===p.id&&x.ok)
   if(!current)throw Error('cambio')
-  await fs.writeFile(d+'entrada.tmp',JSON.stringify({id:p.id,lote:sha(p.service),fecha:+new Date(p.received),name:p.name,qualities:p.qualities,hashes,version}))
+  await fs.writeFile(d+'entrada.tmp',JSON.stringify({id:p.id,lote:sha(p.service),fecha:+new Date(p.received),name:p.name,qualities:p.qualities,hashes,version,rescateAnterior:rescate}))
   for(const f of ['cancelar','resultado.json'])await fs.rm(d+f,{force:true})
   await fs.rename(d+'entrada.tmp',d+'entrada.json')
   problems.delete(p.id)
@@ -74,7 +79,14 @@ async function sync(){
     if(r?.state!=='caducado')await fs.writeFile(root+id+'/cancelar','1')
    }
   }
-  for(const p of all)if(auto(p,start)||initial.has(p.id))await create(p)
+  const hora=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Bogota',hour:'2-digit',hourCycle:'h23'}).format())
+  for(const p of all)if(auto(p,start)||initial.has(p.id)){
+   await create(p)
+   if(hora>=22||hora<6){
+    const s=await status(p)
+    if(s.state==='error'&&!s.rescates&&!s.digest&&!await read(dir(p)+'rescate.json'))await create(p,false,true)
+   }
+  }
   last=Date.now()
  }catch(e){console.error('No se pudo sincronizar la bandeja',e.code||e.name)}
  finally{syncing=false}

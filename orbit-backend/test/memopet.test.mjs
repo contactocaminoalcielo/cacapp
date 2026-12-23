@@ -140,6 +140,28 @@ test('los diales de los agentes y la aprobación humana se respetan al evaluar l
   assert.equal((await elaborarMemopet(pedido,inactivo,deps)).estado,'REVISION')
 })
 
+test('recupera resolución sin reducir una cara pequeña ni modificar los ajustes manuales',async()=>{
+  const cara = {x:.5,y:.5,fin:.6,bordes:[[.4,.39,.6]]}
+  const foto = await patron(null,1080,1440)
+  const retrato = {...sujeto,cabeza:cara}
+  const vision = {descargar:()=>foto,detectar:async()=>retrato}
+  const {encuadre} = encuadrarMemopet(.75,retrato)
+  const auto = await elaborarMemopet(pedido,libre,vision)
+  assert.ok(auto.encuadre.zoom<encuadre.zoom && auto.encuadre.zoom>=.8*encuadre.zoom)
+  assert.ok(cabezaEnMarco(colocarFoto(auto.encuadre),cara))
+  assert.match(control(auto,'revisor').texto,/255 ppp efectivos.*redujo/)
+  assert.equal(auto.estado,'APROBADO')
+  const {x,y,zoom} = encuadre
+  const manual = await elaborarMemopet({...pedido,ajustes:{modo:'manual',x,y,zoom}},libre,vision)
+  assert.deepEqual(manual.encuadre,encuadre)
+  assert.ok(control(manual,'revisor').revisar)
+  const chica = {...cara,fin:.53,bordes:[[.45,.44,.55]]}
+  const sinReducir = await elaborarMemopet(pedido,libre,{
+    descargar:()=>patron(null,1305,1740),detectar:async()=>({...sujeto,cabeza:chica})})
+  assert.equal(sinReducir.encuadre.zoom,2.25)
+  assert.ok(control(sinReducir,'revisor').revisar)
+})
+
 test('el brillo excluye las esquinas fuera de la guía y pide revisión sin muestra suficiente',async()=>{
   const rect = {x:0,y:0,ancho:70,alto:57}
   const imagen = await sharp({create:{width:700,height:570,channels:3,background:'#777'}})

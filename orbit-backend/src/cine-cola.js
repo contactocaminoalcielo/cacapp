@@ -88,6 +88,13 @@ export async function download(url){
   return Buffer.concat(parts)
 }
 
+const relojRescate=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Bogota',hour:'2-digit',hourCycle:'h23'})
+export function recuperableAnterior(job,r,ahora=Date.now()){
+  const h=Number(relojRescate.format(ahora))
+  return (h>=22 || h<6) && !!job && !job.approval && !job.upload && !job.mediaReleased && !job.sourcesReleased &&
+    r?.state==='error' && !r.digest && !r.anterior && !r.rescates && /^Sin personaje 3D fiable\./.test(r.error||'')
+}
+
 export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
   const get=async()=> (await pool.query(sql)).rows.map(r=>r.pedido)
   const jobDir=id=>path.join(root,id)
@@ -201,6 +208,9 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
       if(retry && (retry.cut!==(job?.cut||null) || (job && result?.state!=='error' && job.mediaReleased!=='caducado')))
         fail('El corte cambió. Actualiza el supervisor antes de regenerar.')
       if((job?.approval && job.mediaReleased!=='caducado') || job?.upload || (job && !['revisar','error'].includes(result?.state)))fail('Este corte está en proceso o ya se aprobó.')
+      if(retry && result?.rescates && /3D ni retrato|foto ilegible|rostro|rostros|Cambió un original/i.test(result.error||'') &&
+        job.breed===(p.raza||null) && job.species===p.especie)
+        fail('Se agotó la revisión automática. Corrige la raza o cambia las fotos antes de regenerar.')
       if(!styles.includes(choice))fail('Montaje desconocido.',400)
       const cut=randomUUID(),dir=jobDir(cut)
       await fs.mkdir(dir,{mode:0o700})
@@ -253,6 +263,21 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
     })
   }
   const issues=new Map()
+  async function rescatar(id){
+    await serial(id,async()=>{
+      const {job,result,folder}=await load(id)
+      if(!recuperableAnterior(job,result))return
+      const input=await read(path.join(folder,'entrada.json'))
+      if(!input || input.lote!==hash(job.service) || JSON.stringify(input.hashes)!==JSON.stringify(job.hashes))return
+      const p=await active(id)
+      if(job.service!==p.service || (job.breed||null)!==(p.raza||null))return
+      if((await pool.query("SELECT 1 FROM public.calidad_digital WHERE servicio_id=$1 AND tipo='VIDEO' AND estado IN ('SUBIENDO','VERIFICAR','APROBADO','PUBLICADO')",[job.service])).rowCount)return
+      // El corte falló antes de que estuviera disponible el álbum de retratos.
+      // Conservar el mismo lote y las mismas huellas. Nunca habilitar publicación.
+      await write(path.join(folder,'resultado.json'),{state:'cola',updated:Date.now()/1000,
+        anterior:true,rescates:[],team:[{role:'Recuperación',decision:'Nueva lectura del rostro y alternativa fotográfica privada.'}]})
+    })
+  }
   async function sync(){
     if(syncing)return
     syncing=true
@@ -276,6 +301,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
           const {job,folder,result}=await load(id)
           if(!job)await create(p,'normal',null)
           else await fs.unlink(path.join(folder,'retirado')).catch(e=>{if(e.code!=='ENOENT')throw e})
+          if(recuperableAnterior(job,result))await rescatar(id)
           issues.delete(id)
           if(pilot&&eligible(p,start)&&job&&!job.mediaReleased&&!job.approval&&!job.upload)
             await pilot.review(job.cut,result).catch(()=>console.error('Piloto de video no disponible'))
@@ -288,7 +314,7 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
     const reviews=pilot?await pilot.ledger():[]
     const jobs=await Promise.all(rows.map(async p=>{
       const id=idFor(p),{job,result}=await load(id)
-      const state=job?.mediaReleased==='caducado'?'caducado':job?.upload?.state || (job?.approval?'aprobado':result?.state||(!job && issues.has(id)?'error':'en cola'))
+      const state=job?.mediaReleased==='caducado'?'caducado':job?.upload?.state || (job?.approval?'aprobado':result?.state==='cola'?'en cola':result?.state||(!job && issues.has(id)?'error':'en cola'))
       return {id,service:p.service,eligible:eligible(p,start),review:reviews.find(e=>e.cut===job?.cut),name:p.name,species:p.especie,received:p.received,state,cut:job?.cut,
         choice:result?.style||job?.choice,progress:result?.progress||0,seconds:result?.seconds,
         at:result?.updated,renderSeconds:result?.renderSeconds,

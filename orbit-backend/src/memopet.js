@@ -3,7 +3,7 @@ import sharp from 'sharp'
 import { prepararFoto } from './altar-foto.js'
 import { fotoPropia, detectar, leerRetrato } from './studio-retrato.js'
 import { ANCHO, ALTO, VERSION_MOLDE, cabezaValida, colocarFoto, encuadrarMemopet } from './memopet-geometria.js'
-import { medirRetrato, revisarBrillo, revisarEncuadre } from './memopet-calidad.js'
+import { cuidarResolucion, medirRetrato, revisarBrillo, revisarEncuadre } from './memopet-calidad.js'
 import { imprimirMemopet } from './pdf-plantillas/memopet.js'
 
 export { reglasRetrato as reglasMemopet } from './studio-retrato.js'
@@ -11,7 +11,7 @@ export { imprimirLoteMemopets } from './pdf-plantillas/memopet.js'
 
 export function fuenteMemopet(r, {equipo, humana}) {
   return createHash('sha256').update(JSON.stringify([
-    'memopet-v'+VERSION_MOLDE,'calidad-v1',r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
+    'memopet-v'+VERSION_MOLDE,'calidad-v2',r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
     r.fotos,r.oferta,r.reutilizada,equipo,humana,
   ])).digest('hex')
 }
@@ -50,7 +50,10 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
     try { sujeto = await (deps.detectar || detectar)(imagen) }
     catch { /* Se conserva la foto completa y se exige revisión. */ }
   }
-  const {encuadre,modo} = encuadrarMemopet(aspecto, equipo.maquetador.activo ? sujeto : null, r.ajustes)
+  const minimo = 150 + Math.round(equipo.revisor.dial*1.5)
+  const {encuadre:propuesta,modo} = encuadrarMemopet(aspecto, equipo.maquetador.activo ? sujeto : null, r.ajustes)
+  const encuadre = modo==='rostro' && equipo.revisor.activo
+    ? cuidarResolucion(propuesta,sujeto.cabeza,width,minimo) : propuesta
   const rect = colocarFoto(encuadre)
   if (modo==='manual' && (rect.x>ANCHO/2 || rect.y>ALTO/2 || rect.x+rect.ancho<ANCHO/2 || rect.y+rect.alto<ALTO/2))
     return {estado:'BLOQUEADO',motivo:'La foto debe cubrir el centro del corazón. Restablece el encuadre.'}
@@ -76,9 +79,9 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const aviso = revisarEncuadre(modo,rect,cabeza)
   evaluar('maquetador',aviso || 'La cabeza queda dentro del corazón con 1,5 mm de margen.',!!aviso)
   evaluar('redactor','Nombre y teléfono de la ficha fuera del área de corte.')
-  const minimo = 150 + Math.round(equipo.revisor.dial*1.5)
   const resolucion = ppp+' ppp efectivos · mínimo '+minimo+' ppp.'
-  evaluar('revisor',resolucion+(ppp<minimo ? ' Reduce la ampliación o pide una foto de mayor resolución.' : '')+
+  const ajuste = encuadre!==propuesta ? ' Se redujo la ampliación para conservar el detalle.' : ''
+  evaluar('revisor',resolucion+ajuste+(ppp<minimo ? ' Reduce la ampliación o pide una foto de mayor resolución.' : '')+
     (size<10 ? ' Comprueba el tamaño del texto.' : ''),ppp<minimo || size<10)
   const hojas = Math.ceil(r.cantidad/8)
   const copias = r.cantidad === 1 ? '1 copia' : r.cantidad+' copias'

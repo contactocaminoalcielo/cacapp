@@ -62,7 +62,7 @@ def atender(root, tipo, carpetas, procesar):
         if (d / 'retirado').exists() or (d / 'cancelar').exists() or not (d / 'entrada.json').is_file():
             return False
         result = d / 'resultado.json'
-        if result.exists() and json.loads(result.read_text()).get('state') != 'generando':
+        if result.exists() and json.loads(result.read_text()).get('state') not in ('generando','cola'):
             return False
         print('Inicio nocturno', tipo, job['lote'][:12], flush=True)
         procesar(d)

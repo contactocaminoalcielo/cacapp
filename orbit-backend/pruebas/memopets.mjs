@@ -12,6 +12,8 @@ import { procesarMemopets, rutasMemopets } from '../src/studio-memopets.js'
 import { elaborarMemopet } from '../src/memopet.js'
 
 const port = Number(process.env.ORBIT_MEMOPET_TEST_PORT)
+const dia = Date.parse('2026-12-23T15:00:00-05:00')
+const noche = Date.parse('2026-12-23T22:00:00-05:00')
 const leer = ruta => readFileSync(new URL(ruta,import.meta.url))
 const storage = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/,'')
 const foto = (s,i) => storage+'/object/public/fotos-clientes/'+s+'/'+i+'/original.jpg'
@@ -65,10 +67,10 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   const api = (path='',rol='ADMIN',body=null) => fetch('http://127.0.0.1:'+server.address().port+'/studio/memopets'+path,{
     method:body?'POST':'GET',headers:{rol,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})
   const detalle = async (id=i) => (await api('/'+id)).json()
-  const procesar = () => procesarMemopets(db,(row,reglas)=>elaborarMemopet(row,reglas,{
+  const procesar = (instante=noche) => procesarMemopets(db,(row,reglas)=>elaborarMemopet(row,reglas,{
     descargar: async()=>leer('../memorial/public/img/pet.jpg'),
     detectar: async()=>null,
-  }))
+  }),()=>instante)
   const lote = (items,rol='PRODUCTOR') => api('/lote',rol,{items})
   const original = v => '/'+i+'/original?version='+v
   const archivo = v => '/'+i+'/pdf?version='+v
@@ -91,7 +93,8 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal((await generar((await detalle()).version)).status,409)
 
   await db.query('SET ROLE orbit_backend')
-  assert.equal((await Promise.all([procesar(),procesar()])).reduce((a,b)=>a+b),1)
+  // Coordinación puede solicitar una prueba incluso de día y con el piloto en pausa.
+  assert.equal((await Promise.all([procesar(dia),procesar(dia)])).reduce((a,b)=>a+b),1)
   const prueba = await detalle()
   assert.equal(prueba.estado,'REVISION')
   assert.equal(prueba.informe.length,6)
@@ -120,7 +123,14 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.deepEqual(editado.ajustes,ajustes)
   assert.equal(editado.encuadre.zoom,ajustes.zoom)
   const {version} = editado
+  const horaDePrueba = async()=> (await db.query(
+    'SELECT actualizado::text AS fin, aprobado_en FROM studio_memopets WHERE version=$1',[version])).rows[0]
+  const previa = await horaDePrueba()
+  assert.equal(previa.aprobado_en,null)
   assert.equal((await aprobar(version)).status,200)
+  const aprobada = await horaDePrueba()
+  assert.equal(aprobada.fin,previa.fin)
+  assert.ok(aprobada.aprobado_en)
   assert.equal((await aprobar(version)).status,409)
   assert.equal((await api('/'+i+'/pdf')).status,409)
   const pdf = await api(archivo(version),'PRODUCTOR')
@@ -145,7 +155,10 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   await db.query("INSERT INTO oferta_respuestas VALUES($1,$2,$3)",[oferta,s2,i2])
   await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'PENDIENTE','ADICIONAL',8,$4,NULL)",
     [i2,s2,r,foto(s2,'oferta-'+oferta)])
-  assert.equal(await procesar(),1)
+  assert.equal(await procesar(dia),0)
+  assert.equal((await detalle(i2)).estado,'PENDIENTE')
+  assert.equal((await detalle(i2)).version,null)
+  assert.equal(await procesar(noche),1)
   const otro = await detalle(i2)
   assert.equal(otro.contacto,'+15550100202')
   assert.equal(otro.estado,'REVISION')
@@ -164,6 +177,12 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.deepEqual((await detalle()).ajustes,ajustes)
   assert.equal((await api(archivo(version))).status,409)
   assert.equal((await lote([uno,dos])).status,409)
+  // Un pedido pendiente con el piloto activo también permite adelantarlo.
+  assert.equal(await procesar(dia),0)
+  assert.equal((await detalle()).estado,'PENDIENTE')
+  assert.equal((await generar(null)).status,202)
+  assert.equal(await procesar(dia),1)
+  assert.equal((await detalle()).estado,'REVISION')
   await cambiarFoto(foto(s2,i2))
   assert.equal((await detalle()).ajustes,null)
   assert.equal(await procesar(),1)
@@ -189,12 +208,13 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal(await procesar(),1)
   assert.equal((await detalle()).estado,'BLOQUEADO')
   await cambiarFoto(foto(s,i))
-  const fallo = () => procesarMemopets(db,async()=>{ throw new Error('descarga simulada') })
+  const fallo = (instante=noche) => procesarMemopets(db,async()=>{ throw new Error('descarga simulada') },()=>instante)
   assert.equal(await fallo(),1)
   assert.equal((await detalle()).estado,'ERROR')
   assert.equal(await fallo(),0)
   for (const esperado of [1,1,0]) {
     await db.query("UPDATE studio_memopets SET actualizado=now()-interval '3 minutes' WHERE item=$1",[i])
+    assert.equal(await fallo(dia),0)
     assert.equal(await fallo(),esperado)
   }
   await db.query("UPDATE servicios SET estado='CANCELADO' WHERE id=$1",[s2])

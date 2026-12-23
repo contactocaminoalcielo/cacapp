@@ -399,7 +399,7 @@ def encode(film,folder,p,progress):
         timings=p['stageSeconds']={}
         cmd=['ffmpeg','-v','error','-nostdin','-f','rawvideo','-pix_fmt','bgr24','-s',f'{X}x{Y}',
              '-r',str(FPS),'-i','pipe:0','-i','mix.wav','-vf','scale=1920:1080:flags=lanczos,setsar=1',
-             '-c:v','libx264','-pix_fmt','yuv420p','-threads','3','-preset','veryfast','-crf','16',
+             '-c:v','libx264','-pix_fmt','yuv420p','-threads','1' if p.get('serie') else '3','-preset','veryfast','-crf','16',
              '-c:a','aac','-b:a','192k','-movflags','+faststart','final.mp4']
         with subprocess.Popen(cmd,stdin=subprocess.PIPE,cwd=work) as encoder:
             k=0
