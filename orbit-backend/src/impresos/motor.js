@@ -1,7 +1,8 @@
 import sharp from 'sharp'
-import { fotoPropia, leerRetrato, detectar } from '../studio-retrato.js'
-import { encuadreImpreso } from './encuadre.js'
-import { focoVisual } from './foco.js'
+import { fotoPropia, leerRetrato } from '../studio-retrato.js'
+import { analizarOriginal, sustituir } from './sustituciones.js'
+import { distribuir, zonaRostro } from './distribucion.js'
+import { extenderFondo } from './margen.js'
 import { ajustarFoto } from './ajustes.js'
 import { afiche, postales, imprimir } from './pdf.js'
 
@@ -10,9 +11,17 @@ const puestos = pieza => pieza==='postales' ? 2 : 6
 const campos = (a,permitidos) => a && typeof a==='object' && !Array.isArray(a) &&
   Object.keys(a).every(k => permitidos.includes(k))
 export function ajustesValidos(a,r) {
+  const origenes=new Map()
+  function origenCoherente(f,i) {
+    const indice=f.indice ?? i%r.fotos.length
+    if (!origenes.has(indice)) origenes.set(indice,!!f.original)
+    return origenes.get(indice)===!!f.original
+  }
   return campos(a,['fotos','fondo']) && Array.isArray(a.fotos) && a.fotos.length===puestos(r.pieza) &&
     (a.fondo===undefined || (r.pieza==='postales' && ['dorado','marmol'].includes(a.fondo))) &&
-    a.fotos.every(f => campos(f,['indice','modo','x','y','zoom','auto','brillo','color','nitidez']) &&
+    a.fotos.every((f,i) => campos(f,['indice','modo','x','y','zoom','auto','brillo','color','nitidez','original']) &&
+      (f.original===undefined || typeof f.original==='boolean') &&
+      origenCoherente(f,i) &&
       (f.indice===undefined || (Number.isInteger(f.indice) && f.indice>=0 && f.indice<r.fotos.length)) &&
       ['auto','completa','manual'].includes(f.modo) && [f.x,f.y].every(n=>Number.isFinite(n) && n>=0 && n<=100) &&
       Number.isFinite(f.zoom) && f.zoom>=1 && f.zoom<=2.5 && typeof f.auto==='boolean' &&
@@ -34,49 +43,25 @@ function validar(r) {
   if (r.ajustes && !ajustesValidos(r.ajustes,r)) return 'Revisa los ajustes de las fotos.'
 }
 
-async function revelar(imagen, marco, sujeto, ajuste, activo) {
+async function revelar(imagen, marco, e, ajuste, rostro) {
   const foto = sharp(imagen,{limitInputPixels:40000000}).rotate().flatten({background:'#fff'})
-  const meta = await foto.metadata()
-  const [w,h] = meta.orientation>=5 ? [meta.height,meta.width] : [meta.width,meta.height]
-  const {modo='auto',x=50,y=50,zoom=1} = ajuste
-  const detalle = activo && modo==='auto' && !sujeto?.cabeza ? await focoVisual(imagen) : null
-  const e = await encuadreImpreso({w,h,mw:marco.w*25.4/72,mh:marco.h*25.4/72},
-    {marco,sujeto,detalle,completa:!activo,ajustes:{modo,x,y,zoom}})
   const {left,top,width,height,interior} = e
   const pixeles = pt => Math.max(1,Math.round(pt*300/72))
+  const mx=e.margen ? e.margen.left+e.margen.right : 0
+  const my=e.margen ? e.margen.top+e.margen.bottom : 0
   const recorte = foto.clone().extract({left,top,width,height})
-    .resize(pixeles(marco.w*interior.w),pixeles(marco.h*interior.h),{fit:'inside',withoutEnlargement:true})
-  const {foto:lista,informe} = await ajustarFoto(recorte,ajuste)
+    .resize(pixeles(marco.w*interior.w*width/(width+mx)),pixeles(marco.h*interior.h*height/(height+my)),
+      {fit:'inside',withoutEnlargement:true})
+  const {foto:retocada,informe} = await ajustarFoto(recorte,ajuste,rostro)
+  const lista=await extenderFondo(retocada,e)
   const jpeg = await lista.jpeg({quality:97,chromaSubsampling:'4:4:4'}).toBuffer()
   // La capa nítida se conserva independiente del relleno, incluso en el corazón.
   const fondo = e.completa ? await sharp(jpeg).resize(Math.round(marco.w*2),Math.round(marco.h*2))
     .blur(12).jpeg({quality:91}).toBuffer() : null
   return {imagen:{foto:jpeg,fondo,interior}, encuadre:{
     completa:e.completa,x:e.x,y:e.y,zoom:e.zoom,ppp:Math.min(e.ppp,300),
-    revisar:e.revisar,texto:e.texto,...informe,
+    revisar:e.revisar,texto:e.texto,margenExtra:!!e.margen,...informe,
   }}
-}
-
-// La almohadilla es el espacio de mayor tamaño. Priorizar el área útil
-// después del recorte y el detalle medido. Los dos óvalos laterales admiten
-// mejor las cabezas pegadas a un borde que los dos óvalos superiores.
-async function distribuirHuella(entradas) {
-  const candidatas = entradas.slice(0,5)
-  if (candidatas.some(f=>!Number.isFinite(f.sujeto?.detalle))) return
-  const marco = afiche.fotos[0]
-  for (const f of candidatas) {
-    const meta = await sharp(f.bytes,{limitInputPixels:40000000}).metadata()
-    const [w,h] = meta.orientation>=5 ? [meta.height,meta.width] : [meta.width,meta.height]
-    const escala = Math.min(w/marco.w,h/marco.h)
-    const area = (marco.w*marco.h*escala**2)/(w*h)
-    const resolucion = Math.min(1,escala*72/300)
-    const detalle = Math.log1p(Math.min(500,Math.max(0,f.sujeto.detalle)))/Math.log(501)
-    f.nota = .4*area + .35*resolucion + .25*detalle
-  }
-  const principal = candidatas.reduce((a,b)=>b.nota>a.nota ? b : a)
-  const borde = f => Number(!!f.sujeto.cabeza?.tocaBorde)
-  const dedos = candidatas.filter(f=>f!==principal).sort((a,b)=>borde(a)-borde(b))
-  entradas.splice(0,5,principal,...dedos)
 }
 
 export async function elaborarImpreso(r,{equipo,humana},deps={}) {
@@ -94,25 +79,36 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   for (const i of marcos.keys()) {
     const ajuste = r.ajustes?.fotos[i] || {}
     const indice = ajuste.indice ?? i%r.fotos.length
-    const url = r.fotos[indice]
+    // Los ajustes se refieren a la misma toma que vio el editor, incluso si
+    // se intercambian dos posiciones. El cliente nunca elige una URL externa.
+    const sustitucion = r.ajustes && !ajuste.original
+      ? r.encuadres?.find(e=>e.indice===indice && e.sustitucion)?.sustitucion : undefined
+    const url = sustitucion ? r.catalogo?.find(f=>f.huella===sustitucion.huella)?.url : r.fotos[indice]
+    if (!url) return {estado:'BLOQUEADO',motivo:'La foto de reemplazo cambió. Revisa los originales del pedido.'}
     elegidas.add(url)
     const bytes = await leerRetrato({fotos:[url]},deps)
     if (!bytes) return {estado:'BLOQUEADO',motivo:'Reemplaza la foto '+(indice+1)+' en Producción.'}
-    let sujeto
-    if (equipo.curador.activo) {
-      try { sujeto = await (deps.detectar || detectar)(bytes) }
-      catch { /* Sin visión local se exige revisión. */ }
-    }
-    entradas.push({indice,bytes,sujeto,ajuste})
+    const datos=await analizarOriginal(bytes,equipo.curador.activo,deps.detectar)
+    entradas.push({indice,...datos,ajuste,sustitucion})
   }
-  if (!fondo && equipo.curador.activo && equipo.maquetador.activo && !r.ajustes && elegidas.size===6)
-    await distribuirHuella(entradas)
-  for (const marco of marcos) {
-    const {indice,bytes,sujeto,ajuste} = entradas.shift()
-    const {imagen,encuadre} = await revelar(bytes,marco,sujeto,ajuste,equipo.maquetador.activo)
+  const pendientes=!r.ajustes && equipo.curador.activo && equipo.director.activo
+    ? await sustituir(r,entradas,deps) : undefined
+  const {seleccion,opciones}=await distribuir(entradas,marcos,{
+    activo:equipo.maquetador.activo,minimo,
+    ordenar:equipo.curador.activo && equipo.director.activo && !r.ajustes && elegidas.size===marcos.length,
+  })
+  for (const [i,marco] of marcos.entries()) {
+    const {entrada:{indice,bytes,sujeto,ajuste,corte,sustitucion},e}=seleccion[i]
+    const {imagen,encuadre} = await revelar(bytes,marco,e,ajuste,zonaRostro(seleccion[i]))
     if (!sujeto) encuadre.avisos.push('Sin detección del primer plano.')
     else if (sujeto.detalle < 10+equipo.curador.dial*.5) encuadre.avisos.push('Poco detalle en el primer plano.')
     if (encuadre.ppp<minimo) encuadre.avisos.push('Resolución inferior a '+minimo+' ppp.')
+    if (sustitucion) encuadre.sustitucion=sustitucion
+    if (corte?.cortada) {
+      encuadre.revisar=true
+      encuadre.avisos.push('Revisa la foto '+(indice+1)+' por '+corte.motivo+'.'+
+        (pendientes ? ' No encontré otra toma adecuada de esta mascota.' : ''))
+    }
     fotos.push(imagen)
     encuadres.push({...encuadre,indice})
   }
@@ -120,16 +116,30 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   const {pdf,prueba,size,motivo:error} = await imprimir({...r,nombre},fotos,plantilla)
   if (error) return {estado:'BLOQUEADO',motivo:error}
   const informe = []
-  function evaluar(clave,texto,alerta=false) {
+  function evaluar(clave,texto,alerta=false,datos={}) {
     const {activo,instrucciones} = equipo[clave]
-    informe.push({clave,activo,texto,indicacion:activo ? instrucciones : '',revisar:!activo || !!instrucciones || alerta})
+    informe.push({clave,activo,texto,indicacion:activo ? instrucciones : '',revisar:!activo || !!instrucciones || alerta,...datos})
   }
   const repetidas = elegidas.size<marcos.length
   const omitidas = new Set(r.fotos).size>elegidas.size
+  const cambios = new Set(encuadres.filter(e=>e.sustitucion).map(e=>e.indice)).size
+  function toma(pos) {
+    const {indice,sustitucion:s}=encuadres[pos]
+    if (!s) return 'foto '+(indice+1)
+    return 'foto '+(s.indice+1)+(s.mismoPedido ? ' del pedido' : s.pieza==='postales' ? ' de las postales' :
+      s.pieza==='afiche' ? ' del afiche' : ' de otro recordatorio')
+  }
+  const inicio = pos => toma(pos).replace(/^foto/,'Foto')
   evaluar('curador',elegidas.size+' fotos distintas en '+marcos.length+' espacios.'+
-    (repetidas ? ' Hay fotos repetidas.' : '')+(omitidas ? ' Hay fotos sin usar.' : ''),repetidas || omitidas)
-  evaluar('director',fondo ? (fondo==='marmol' ? 'Mármol' : 'Dorado')+' y reverso de Camino al Cielo.' :
-    'Foto '+(encuadres[0].indice+1)+' en el centro de la huella y foto '+(encuadres[5].indice+1)+' en el corazón.')
+    (opciones>1 ? ' Se compararon '+opciones+' distribuciones por encuadre, nitidez y resolución.' :
+      r.ajustes ? ' Se respetaron las posiciones elegidas.' : '')+
+    (cambios ? (cambios===1 ? ' Se usó un reemplazo' : ' Se usaron '+cambios+' reemplazos')+
+      ' de la misma mascota. Revisa la selección.' : '')+
+    (repetidas ? ' Hay fotos repetidas.' : '')+(omitidas ? ' Hay fotos sin usar.' : ''),
+    repetidas || omitidas || cambios>0,{opciones,revisionEncuadre:4,pendientes})
+  evaluar('director',fondo ? (fondo==='marmol' ? 'Mármol' : 'Dorado')+' y reverso de Camino al Cielo. '+
+    inicio(0)+' a la izquierda y '+toma(1)+' a la derecha.' :
+    inicio(0)+' en el centro de la huella y '+toma(5)+' en el corazón.')
   const revisar = encuadres.filter(e=>e.revisar).length
   evaluar('maquetador',revisar ? 'Comprueba el encuadre de '+revisar+' de '+marcos.length+' fotos.' :
     'Rostros dentro de los marcos.', revisar>0)

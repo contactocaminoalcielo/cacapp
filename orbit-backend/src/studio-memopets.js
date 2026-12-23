@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
+import sharp from 'sharp'
 import { restantes } from '../memorial/noche.mjs'
 import { pool, log } from './db.js'
 import { despertarAltares } from './studio-altares.js'
-import { VERSION_MOLDE } from './memopet-geometria.js'
+import { VERSION_MOLDE, colocarFoto, ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO } from './memopet-geometria.js'
+import { MAX_COPIAS } from './memopet-hoja.js'
 import {
   ajustesMemopetValidos, elaborarMemopet, fuenteMemopet, imprimirLoteMemopets, reglasMemopet,
 } from './memopet.js'
@@ -36,6 +38,8 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManua
   if (archivo === 'lote') {
     // Limitar el peso antes de transferir a Node y componer en memoria.
     binario = `, CASE WHEN sum(octet_length(t.pdf)) OVER () <= ${MAX_BYTES_LOTE} THEN t.pdf END AS binario`
+  } else if (archivo === 'miniatura') {
+    binario = ", CASE WHEN t.estado='APROBADO' THEN t.original END AS binario"
   } else if (archivo === 'original' || archivo === 'pdf') {
     binario = ', t.' + archivo + ' AS binario'
   }
@@ -92,9 +96,10 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManua
 }
 
 function resumen({r, vigente, estado}) {
+  const {modo,x,y,zoom} = r.ajustes || {}
   return {
     id:r.id, version:vigente ? r.version : null, estado,
-    nombre:r.nombre, contacto:r.contacto, cantidad:r.cantidad, ajustes:r.ajustes,
+    nombre:r.nombre, contacto:r.contacto, cantidad:r.cantidad, ajustes:r.ajustes ? {modo,x,y,zoom} : null,
     encuadre:vigente ? r.encuadre : null, motivo:vigente ? r.motivo : null, informe:vigente ? r.informe : [],
   }
 }
@@ -148,6 +153,21 @@ export async function procesarMemopets(db = pool, elaborar = elaborarMemopet, ah
   return 0
 }
 
+// El taller solo recibe el recorte que ya puede imprimir. El original y
+// los controles de revisión siguen reservados a Studio.
+async function miniatura({binario, encuadre}) {
+  const {x,y,ancho,alto} = colocarFoto(encuadre)
+  const imagen = sharp(binario)
+  const {width,height} = await imagen.metadata()
+  const izquierda = Math.max(0, Math.round(((ANCHO-FOTO_ANCHO)/2-x)*width/ancho))
+  const arriba = Math.max(0, Math.round(((ALTO-FOTO_ALTO)/2-y)*height/alto))
+  return imagen.extract({
+    left:izquierda, top:arriba,
+    width:Math.min(width-izquierda, Math.max(1,Math.round(FOTO_ANCHO*width/ancho))),
+    height:Math.min(height-arriba, Math.max(1,Math.round(FOTO_ALTO*height/alto))),
+  }).resize({width:480,withoutEnlargement:true}).jpeg({quality:90}).toBuffer()
+}
+
 export function rutasMemopets(app, auth, rol, db = pool) {
   const base = '/studio/memopets'
   const coord = rol('ADMIN','COORDINADOR')
@@ -172,15 +192,29 @@ export function rutasMemopets(app, auth, rol, db = pool) {
   }
 
   app.get(base, auth, coord, ruta('lista',async (_p,_req,res) => res.json((await pedidos(db)).map(resumen))))
+  app.get(base+'/imprimibles', auth, produccion, ruta('imprimibles',async (_p,_req,res) => {
+    const aprobados = (await pedidos(db,{soloConFoto:true})).filter(p => p.vigente && p.estado==='APROBADO')
+    return res.json(aprobados.map(({r:{id,version,nombre,contacto,cantidad}}) =>
+      ({id,version,nombre,contacto,cantidad})))
+  }))
+  app.get(base+'/:id/miniatura', auth, produccion, ruta('miniatura',async (p,_req,res) => {
+    if (p.estado!=='APROBADO' || !p.r.binario || !p.r.encuadre)
+      return res.status(409).json({error:'El Memopet no está disponible para imprimir.'})
+    return res.type('image/jpeg').send(await miniatura(p.r))
+  }))
   app.get(base+'/:id', auth, produccion, ruta('detalle',(p,_req,res) => res.json(resumen(p))))
   app.post(base+'/:id/generar', auth, coord, ruta('generar',async (p,req,res) => {
     if (!p.r.fotos.length || ['APROBADO','GENERANDO','EN_COLA'].includes(p.estado))
       return res.status(409).json({error:'Actualiza la pieza antes de volver a generar.'})
     if (req.body?.ajustes !== undefined) {
-      const restablecer = p.estado === 'BLOQUEADO' && req.body.ajustes?.modo === 'auto'
-      if ((!restablecer && p.estado !== 'REVISION') || !ajustesMemopetValidos(req.body.ajustes))
+      const {ajustes} = req.body
+      const restablecer = p.estado === 'BLOQUEADO' && ajustes?.modo === 'auto'
+      if ((!restablecer && p.estado !== 'REVISION') || !ajustesMemopetValidos(ajustes))
         return res.status(400).json({error:'Revisa los ajustes y la versión de la prueba.'})
-      p.r.ajustes = req.body.ajustes
+      // El editor trabaja sobre la foto de la prueba vigente. Solo el servidor
+      // conoce los bordes añadidos y el modo automático vuelve a calcularlos.
+      const extension = p.vigente && p.r.encuadre?.extension
+      p.r.ajustes = extension && ['manual','completa'].includes(ajustes.modo) ? {...ajustes,extension} : ajustes
     } else if (p.estado === 'BLOQUEADO' && p.r.ajustes?.modo === 'manual') {
       // Una foto fuera de la abertura no tiene prueba editable. El reintento
       // debe volver al encuadre automático para que se pueda corregir.
@@ -215,23 +249,27 @@ export function rutasMemopets(app, auth, rol, db = pool) {
   let componiendo = false
   app.post(base+'/lote', auth, produccion, ruta('lote',async (_p,req,res) => {
     const items = req.body?.items
-    if (!Array.isArray(items) || items.length < 1 || items.length > 8 ||
-        !items.every(i => uuid(i?.id) && uuid(i.version)) ||
+    if (!Array.isArray(items) || items.length < 1 || items.length > MAX_COPIAS ||
+        !items.every(i => uuid(i?.id) && uuid(i.version) &&
+          (i.copias===undefined || (Number.isInteger(i.copias) && i.copias>=1 && i.copias<=20))) ||
         new Set(items.map(i => i.id.toLowerCase())).size !== items.length)
-      return res.status(400).json({error:'Elige de uno a ocho Memopets distintos con sus versiones.'})
+      return res.status(400).json({error:'Revisa los pedidos seleccionados y la cantidad de copias.'})
     if (componiendo) return res.status(503).json({error:'Se está preparando otro lote. Inténtalo en unos segundos.'})
     componiendo = true
     try {
       // Leer todas las versiones y sus PDF aprobados en una sola consulta.
-      // Conservar el orden seleccionado y todas las copias de cada pedido.
+      // Mantener el orden y limitar las copias a las aprobadas por pedido.
       const ids = items.map(i => i.id.toLowerCase())
       const actuales = await pedidos(db,{ids,archivo:'lote'})
       const lote = ids.map(id => actuales.find(p => p.r.id === id))
       if (lote.some((p,i) => !p?.vigente || p.estado !== 'APROBADO' || p.r.version !== items[i].version.toLowerCase()))
         return res.status(409).json({error:'Algún Memopet cambió o aún no está aprobado. Actualiza la lista.'})
-      if (lote.some(p => !p.r.binario) || lote.reduce((n,p) => n+p.r.cantidad,0)>40)
+      const copias = lote.map((p,i) => items[i].copias ?? p.r.cantidad)
+      if (lote.some((p,i) => copias[i]>p.r.cantidad))
+        return res.status(400).json({error:'La cantidad supera las copias aprobadas.'})
+      if (lote.some(p => !p.r.binario) || copias.reduce((n,c) => n+c,0)>MAX_COPIAS)
         return res.status(413).json({error:'Divide el lote en partes de hasta 40 copias y 40 MB.'})
-      const pdf = await imprimirLoteMemopets(lote.map(p => p.r.binario))
+      const pdf = await imprimirLoteMemopets(lote.map(p => p.r.binario),copias)
       res.set('Content-Disposition','attachment; filename="memopets.pdf"')
       return res.type('application/pdf').send(pdf)
     } finally { componiendo = false }

@@ -1,5 +1,5 @@
 import sharp from 'sharp'
-import { ANCHO, ALTO, colocarFoto, cabezaEnMarco, dentroDeAbertura } from './memopet-geometria.js'
+import { ZOOM_MIN, limitarEncuadre, colocarFoto, cabezaEnMarco, dentroDeAbertura } from './memopet-geometria.js'
 
 const ALTURA_MINIMA = 18
 
@@ -8,16 +8,15 @@ const ALTURA_MINIMA = 18
 export function cuidarResolucion(encuadre, cabeza, pixeles, minimo) {
   const ppp = 25.4*pixeles/colocarFoto(encuadre).ancho
   const escala = ppp/minimo
-  if (escala<.8 || escala>=1) return encuadre
-  const nuevo = {...encuadre,zoom:encuadre.zoom*escala,
-    x:50+(encuadre.x-50)*escala, y:50+(encuadre.y-50)*escala}
+  if (escala<.8 || escala>=1 || encuadre.zoom*escala<ZOOM_MIN) return encuadre
+  const nuevo = limitarEncuadre({...encuadre,zoom:encuadre.zoom*escala,
+    x:50+(encuadre.x-50)*escala, y:50+(encuadre.y-50)*escala})
   const f = colocarFoto(nuevo)
-  if (f.x>0 || f.y>0 || f.x+f.ancho<ANCHO || f.y+f.alto<ALTO ||
-      (cabeza.fin-cabeza.bordes[0][1])*f.alto<ALTURA_MINIMA || !cabezaEnMarco(f,cabeza)) return encuadre
+  if ((cabeza.fin-cabeza.bordes[0][1])*f.alto<ALTURA_MINIMA || !cabezaEnMarco(f,cabeza)) return encuadre
   return nuevo
 }
 
-// Evaluar el JPEG de impresión a escala física, antes de agregar el fondo.
+// Evaluar la única fotografía de impresión a escala física.
 // Si hay ojos y barbilla, limitar la muestra a la zona central de la cara.
 // Sin rasgos fiables solo podemos informar sobre la foto visible.
 export async function medirRetrato(imagen, rect, cabeza) {
@@ -82,6 +81,7 @@ export function revisarEncuadre(modo, rect, cabeza) {
   if (cabeza) {
     if (cabeza.tocaBorde || cabeza.fin===1)
       return 'La cabeza llega al borde de la foto original. Comprueba si falta una oreja o el hocico.'
+    if (modo==='recorte') return 'La cabeza invade el margen de corte incluso con la ampliación mínima. Revisa las orejas y el hocico o pide una foto con más espacio alrededor.'
     if (!cabezaEnMarco(rect,cabeza))
       return 'La cabeza invade el margen de corte. Ajusta la posición o reduce la ampliación.'
     const alto = (cabeza.fin-cabeza.bordes[0][1])*rect.alto
@@ -89,6 +89,6 @@ export function revisarEncuadre(modo, rect, cabeza) {
     if (modo==='rostro') return null
   }
   if (modo==='manual') return 'Ajuste manual. Revisa las orejas y el hocico.'
-  if (modo==='completa') return 'Foto completa. Comprueba el tamaño y la posición de la mascota.'
+  if (modo==='completa') return 'Foto centrada a la ampliación mínima. Comprueba las orejas y el hocico.'
   return 'Solo se detectó la silueta. Comprueba la cabeza y las orejas.'
 }

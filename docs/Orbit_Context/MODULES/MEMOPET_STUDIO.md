@@ -4,20 +4,28 @@
 
 1. La familia envía la foto del Memopet. Con el piloto de **Studio → Agentes** activo, Orbit prepara las pruebas de 10 p. m. a 6 a. m. de Bogotá, todos los días. Para adelantar una pieza, abre **Studio → Cola → Memopet → Turno nocturno → Generar ahora**. También puedes pedirla manualmente con el piloto en pausa.
 2. En **Revisar prueba**, compara la foto de la familia con **En el marco**. La punta del corazón mira hacia arriba, hacia los dedos de la huella. Comprueba que las orejas quepan en la parte estrecha y el hocico quede por encima de la hendidura inferior. **Guía de corte** muestra la fotografía rectangular que se imprime y el rótulo que quedará fuera de la pieza.
-3. Para corregir el resultado, elige **Ajustar foto**, arrastra la imagen o usa los controles de posición y ampliación. **Foto completa** conserva también las esquinas de la imagen. El espacio libre se rellena con un fondo desenfocado. **Generar nueva prueba** reemplaza la versión revisable. **Regenerar automáticamente** descarta la posición manual.
+3. Para corregir el resultado, elige **Ajustar foto**, arrastra la imagen o usa los controles de posición y ampliación. **Centrar y ajustar** devuelve la foto al 100 %, la ampliación mínima que cubre el rectángulo completo. Puedes ampliar hasta el 300 %. El desplazamiento se detiene en los bordes. **Generar nueva prueba** reemplaza la versión revisable. **Regenerar automáticamente** descarta la posición manual.
 4. Verifica el nombre y el teléfono. La ficha de la mascota y el WhatsApp del cliente son la fuente del rótulo. Si falta un WhatsApp válido, se usa el teléfono. Los números colombianos de diez dígitos se imprimen sin el prefijo 57. Los datos incompletos se corrigen en la ficha.
-5. Tras aprobar, descarga el PDF desde Studio o desde el ítem en Producción. **Imprimir lote** reúne hasta ocho pedidos aprobados y 40 copias en total, en el orden de selección. Conserva todas las copias de cada pedido. Los PDF de entrada deben sumar como máximo 40 MiB.
+5. Tras aprobar, abre **Studio → Cola → Memopet → Armar hojas A4** o **Producción → Armar hojas de Memopets**. Marca los pedidos en el orden que deseas imprimir, o usa **Elegir todos**. Cada pedido incluye sus copias aprobadas y puedes reducir la cantidad para esta impresión. Las flechas recorren la vista previa de las hojas. **Generar y descargar PDF** compone el archivo con los originales aprobados. Con 11 copias quedan 8 en la primera hoja y 3 en la segunda. Los espacios restantes salen en blanco. El límite es de 40 copias y 40 MiB de PDF de entrada por lote. La descarga de un solo pedido sigue disponible en su ficha.
 6. Imprime en **A4 vertical, tamaño real, 100 %**, con la opción de ajustar a la página desactivada. Prueba el primer recorte en el marco de MDF antes de imprimir en serie. El trazo negro fino indica la abertura. La foto se extiende por fuera de la guía. Si el montaje necesita un borde de apoyo, confirma ese margen en la pieza física.
 
 ## Medidas y controles
 
 La guía se obtuvo de las 14 curvas Bézier del contorno interior de la huella superior izquierda del plano de CorelDRAW. Se giró un cuarto de vuelta en sentido horario y se pasó de puntos a milímetros. Las cuatro aberturas del plano coinciden. El ancho máximo es 70,49 mm y el alto máximo es 57,31 mm. El PDF coloca dos columnas de cuatro fotos de 84,68 × 62,31 mm. El nombre y el teléfono van centrados encima de cada foto.
 
-La interfaz y el PDF usan el mismo trazado y la misma función de posición en `orbit-backend/src/memopet-geometria.js`. El generador comprueba las franjas de la cabeza detectada contra el perfil del corazón, con 1,5 mm de margen interior. Si el contorno es desproporcionado para la cara, por ejemplo porque incluye un mueble, propone un encuadre aproximado y pide revisión. Cuando solo reconoce la silueta, intenta incluir todo el primer plano. Si falla la detección, usa la foto completa. Una foto que ya se recibió cortada requiere revisión o reemplazo.
+La interfaz y el PDF usan el mismo trazado en `orbit-backend/src/memopet-geometria.js` y las mismas posiciones en `orbit-backend/src/memopet-hoja.js`. Una sola foto, ampliada proporcionalmente, cubre incluso el espacio exterior al corte. El generador comprueba el contorno de la cabeza con un margen interior de 1,5 mm.
+
+### Corrección automática del encuadre
+
+El maquetador prueba desplazamientos y ampliaciones antes de emitir un aviso. Si el contorno incluye el cuerpo u otros objetos, usa ambos ojos y la nariz como referencia. Si solo encuentra una silueta alta, prioriza su parte superior. En composiciones que ocupan varias franjas horizontales puede aislar el retrato central.
+
+Si falta espacio para las orejas, el generador puede prolongar una franja de los bordes en la copia de trabajo. El PDF conserva una sola fotografía por puesto. En **Foto de la familia** se ve el original sin ese margen. Un ajuste manual parte de la prueba visible y **Regenerar automáticamente** recalcula todo desde el original.
+
+La comprobación final distingue los rasgos visibles del contorno completo. Cuando no se pueden comprobar las orejas, el margen o ambos ojos con certeza, la prueba queda en revisión. Si la foto ya venía cortada, puede hacer falta otra toma. La revisión de brillo y detalle solo mide los píxeles de la fotografía recibida.
 
 ### Control de calidad
 
-Cada vez que se genera la prueba, Studio muestra los avisos junto a **Aprobar para imprimir**. Los demás resultados se pueden desplegar. Se analiza la foto orientada que se imprime dentro del corazón y se excluye el fondo desenfocado de relleno. La imagen de la familia se conserva sin retoques de luz ni de enfoque.
+Cada vez que se genera la prueba, Studio muestra los avisos junto a **Aprobar para imprimir**. Los demás resultados se pueden desplegar. Se analiza la zona visible dentro del corazón. La imagen de la familia se conserva sin retoques de luz ni de enfoque.
 
 - **Curador** mide el detalle de la silueta y, si localiza la cara, contrasta el enfoque en la zona de los ojos y el hocico. Usa la varianza del laplaciano y la exigencia configurada. Si falta la detección o hay pocos píxeles visibles, se requiere revisión.
 - **Director de arte** informa el brillo medio de la cara o, si no hay rasgos fiables, de la foto visible. Avisa cuando el promedio en escala de 0 a 255 está por debajo de 50 o por encima de 210, o si al menos un cuarto de la muestra está en sombras profundas (0 a 12) o altas luces (245 a 255). En mascotas de pelaje muy claro u oscuro, revisa si aún se distinguen los ojos, la nariz y el pelo.
@@ -30,7 +38,11 @@ Los umbrales son orientativos. La revisión humana está activa de forma predete
 
 En **Studio → Inicio**, Clara, la presentadora virtual del equipo, resume el último turno completo en hora de Bogotá. El informe está disponible desde las 6 a. m. y conserva el mismo cierre durante la noche siguiente. Los enlaces de cada producto abren su cola actual.
 
-El informe cuenta el último resultado terminado por ítem durante la franja. Una repetición del mismo ítem, sus copias y las tres opciones de un photobook cuentan una sola vez. Las piezas generadas se dividen en aprobadas y en revisión. Los errores y bloqueos se cuentan aparte. Si se aprueba durante el día una prueba que quedó para revisión, el cierre conserva el estado anterior. La API de Administración y Coordinación devuelve solo fechas y cantidades.
+El informe cuenta el último resultado terminado por ítem durante la franja. Una repetición del mismo ítem, sus copias y las tres opciones de un photobook cuentan una sola vez. Se detallan altares, Memopets, photobooks, postales y afiches. Las copias son ejemplares previstos para impresión. Cada pareja de postales aporta dos ejemplares.
+
+El promedio de generación divide la suma de los tiempos registrados entre los pedidos generados con duración conocida. Excluye la espera en cola, los intentos fallidos y la impresión física. Una pieza generada después de un error o bloqueo en el mismo turno cuenta como recuperada.
+
+Los errores y bloqueos al cierre se muestran aparte. Si una prueba se aprueba durante el día, el cierre conserva el estado anterior y el detalle indica que ya se resolvió. Desde cada caso puedes localizar el pedido en la cola. Solo Administración y Coordinación tienen acceso al informe con los nombres de las mascotas y sus avisos. Clara lee cantidades y prioridades con una voz local en español cuando el dispositivo dispone de ella.
 
 ## Alcance y operación
 

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import express from 'express'
+import sharp from 'sharp'
 import pg from 'pg'
 import { PDFDocument, PrintScaling } from 'pdf-lib'
 import { requireRol } from '../src/auth.js'
@@ -62,13 +63,13 @@ async function baseLocal(t) {
   return { db, motor: await conectarMotor(), segundo: await conectarMotor() }
 }
 
-async function abrirApi(t, db) {
+async function abrirApi(t, db, deps) {
   const app = express(), persona = randomUUID()
   app.use(express.json())
   rutasImpresos(app, (req, _res, next) => {
     req.personal = { id: persona, rol: req.get('rol') }
     next()
-  }, requireRol, db)
+  }, requireRol, db, deps)
   const server = app.listen(0, '127.0.0.1')
   await new Promise(resolve => server.once('listening', resolve))
   t.after(() => server.close())
@@ -253,4 +254,76 @@ test('Studio genera postales y afiches privados desde las fotos del pedido y val
   await db.query("UPDATE servicios SET estado='CANCELADO'")
   assert.equal((await api('/' + luna.id)).status, 404)
   assert.deepEqual(await (await api()).json(), [])
+})
+
+test('Un corte puede resolverse con una carga posterior de la mascota. El editor conserva el origen y permite restaurarlo', {
+  skip: !port, timeout: 180000,
+}, async t => {
+  const {db,motor}=await baseLocal(t)
+  const [mascota,servicio,id,otro,postal,afiche]=Array.from({length:6},()=>randomUUID())
+  await db.query("INSERT INTO mascotas VALUES($1,NULL,'Michi',NULL)",[mascota])
+  await db.query("INSERT INTO servicios VALUES($1,$2,'EN_PRODUCCION','2026-12-01',NULL)",[servicio,mascota])
+  await db.query("INSERT INTO recordatorios VALUES($1,'Postales',NULL,true,false,2),($2,'Afiche',NULL,true,false,6)",[postal,afiche])
+  const urls=[foto(servicio,id,0),foto(servicio,id,1)]
+  const alternativa=foto(servicio,otro,4)
+  await db.query(`INSERT INTO servicio_recordatorios VALUES
+    ($1,$2,$3,'EN_PROCESO','PLAN',1,$4,$5),($6,$2,$7,'LISTO','PLAN',1,NULL,NULL)`,
+    [id,servicio,postal,urls[0],urls,otro,afiche])
+  const imagen=background=>sharp({create:{width:1200,height:900,channels:3,background}}).jpeg().toBuffer()
+  const originales=await Promise.all(['#996644','#448888','#555588'].map(imagen))
+  const descargar=t.mock.fn(async url=>originales[[...urls,alternativa].indexOf(url)])
+  const detectar=async bytes=>({x0:0,y0:0,x1:1,y1:1,detalle:180,cabeza:bytes===originales[0]
+    ? {x:.09,y:.33,fin:.56,tocaBorde:true,rasgos:[[.01,.33],[.17,.33],[.09,.46]]}
+    : {x:.5,y:.33,fin:.56,tocaBorde:false,rasgos:[[.42,.33],[.58,.33],[.5,.46]]}})
+  const api=await abrirApi(t,motor,{descargar})
+  const procesar=()=>procesarImpresos(motor,(r,reglas)=>elaborarImpreso(r,reglas,{descargar,detectar}))
+  const ver=async()=> (await api('/'+id)).json()
+  const editar=(p,fotos)=>api('/'+id+'/generar','ADMIN',{version:p.version,ajustes:{fotos}})
+  const cargar=url=>db.query('UPDATE servicio_recordatorios SET imagen_cliente_url=$1,imagenes_cliente_urls=$2 WHERE id=$3',
+    [url,url?[url]:[],otro])
+  assert.equal(await procesar(),1)
+  const pendiente=await ver()
+  assert.equal(pendiente.estado,'REVISION')
+  assert.match(pendiente.encuadres.find(e=>e.indice===0).avisos.join(' '),/otra toma/)
+  assert.equal(await procesar(),0)
+  await cargar(alternativa)
+  assert.equal((await ver()).estado,'PENDIENTE')
+  assert.equal(await procesar(),1)
+  const prueba=await ver()
+  assert.equal(prueba.estado,'REVISION')
+  const nueva=prueba.encuadres.find(e=>e.indice===0).sustitucion
+  assert.equal(nueva.pieza,'afiche')
+  assert.equal(nueva.indice,0)
+  assert.doesNotMatch(JSON.stringify(prueba),/huella"[ ]*:|\/object\/public|pendientes"/)
+  const ruta='/'+id+'/foto?version='+prueba.version+'&indice='
+  assert.equal((await api(ruta+'0','PRODUCTOR')).status,403)
+  assert.equal((await api(ruta+'1')).status,409)
+  assert.equal((await api(ruta+'-1')).status,400)
+  const retrato=await api(ruta+'0')
+  assert.equal(retrato.headers.get('content-type'),'image/jpeg')
+  assert.equal(retrato.headers.get('cache-control'),'private, no-store')
+  assert.equal(descargar.mock.calls.at(-1).arguments[0],alternativa)
+  const fotos=[1,0].map(indice=>({indice,modo:'manual',x:50,y:50,zoom:1,auto:true,nitidez:0,brillo:0,color:0}))
+  assert.equal((await editar(prueba,[fotos[1],{...fotos[1],original:true}])).status,400)
+  assert.equal((await editar(prueba,fotos)).status,202)
+  assert.equal((await api(ruta+'0')).status,409)
+  assert.equal(await procesar(),1)
+  const editada=await ver()
+  assert.deepEqual(editada.encuadres[1].sustitucion,nueva)
+  assert.equal(descargar.mock.calls.at(-1).arguments[0],alternativa)
+  assert.equal((await editar(editada,[fotos[0],{...fotos[1],original:true}])).status,202)
+  assert.equal(await procesar(),1)
+  assert.equal((await ver()).encuadres[1].sustitucion,undefined)
+  assert.equal(descargar.mock.calls.at(-1).arguments[0],urls[0])
+  // Una nueva carga del pedido restablece el modo automático.
+  await db.query('UPDATE servicio_recordatorios SET imagen_cliente_url=$1,imagenes_cliente_urls=$2 WHERE id=$3',
+    [urls[1],[...urls].reverse(),id])
+  assert.equal(await procesar(),1)
+  const ultima=await ver()
+  assert.ok(ultima.encuadres.some(e=>e.sustitucion))
+  await cargar(null)
+  assert.equal((await api('/'+id+'/aprobar','ADMIN',{version:ultima.version})).status,409)
+  assert.equal((await ver()).estado,'PENDIENTE')
+  assert.equal(await procesar(),1)
+  assert.equal((await ver()).encuadres.some(e=>e.sustitucion),false)
 })

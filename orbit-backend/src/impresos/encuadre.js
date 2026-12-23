@@ -1,4 +1,6 @@
 import sharp from 'sharp'
+import { componerRostro } from './rostro.js'
+import { protegerPerfil } from './margen.js'
 import { ajustesValidos, calcularEncuadre } from '../altar-foto.js'
 
 // Mapa de píxeles exteriores acumulados. Una consulta comprueba la franja
@@ -137,7 +139,7 @@ function acercar(visible, {w,h,mw,mh}, marco, cabeza, detalle) {
 
 // w,h son píxeles tras orientar el original. mw,mh son milímetros de impresión.
 // left,top,width,height van a sharp.extract e interior son fracciones del marco.
-export async function encuadreImpreso({w,h,mw,mh}, {sujeto,completa,ajustes,marco,detalle}={}) {
+export async function encuadreImpreso({w,h,mw,mh}, {sujeto,completa,ajustes,marco,detalle,minimo=255,pareja}={}) {
   if (![w,h].every(Number.isSafeInteger) || ![w,h,mw,mh].every(n => Number.isFinite(n) && n>0))
     throw Error('MEDIDAS')
   if (ajustes && !ajustesValidos({mejorar:true, ...ajustes})) throw Error('AJUSTES')
@@ -146,7 +148,17 @@ export async function encuadreImpreso({w,h,mw,mh}, {sujeto,completa,ajustes,marc
   const medidas = {w,h,mw,mh}
   const base = calcularEncuadre(medidas, 'rectangulo', {sujeto:zonas ? sujeto : null, completa, ajustes})
   const visible = await zonaVisible(marco, mw, mh)
-  if (!base.completa) {
+  const automatico = !manual && !completa && ajustes?.modo!=='completa'
+  const dentro=(l,t,r,b)=>visible(Math.floor(l*N),Math.floor(t*N),Math.ceil(r*N),Math.ceil(b*N))
+  const rasgos = automatico && sujeto?.cabeza?.rasgos?.length===3
+  if (rasgos) {
+    const rostro=componerRostro(medidas,marco,sujeto.cabeza,
+      franjas({cabeza:{...sujeto.cabeza,tocaBorde:false}}),dentro,minimo,pareja)
+    if (rostro) return rostro
+  }
+  const perfil=automatico && !sujeto?.cabeza && detalle ? protegerPerfil(medidas,sujeto,detalle,dentro) : null
+  if (perfil && !perfil.sinEspacio) return perfil
+  if (!base.completa && !rasgos && !perfil) {
     const width = Math.max(1,Math.round(Math.min(w,h*mw/mh)/base.zoom))
     const height = Math.max(1,Math.round(Math.min(h,w*mh/mw)/base.zoom))
     const ventana = {width, height, left:Math.round((w-width)*base.x/100), top:Math.round((h-height)*base.y/100)}
@@ -161,7 +173,7 @@ export async function encuadreImpreso({w,h,mw,mh}, {sujeto,completa,ajustes,marc
           : sujeto.cabeza ? 'Rostro y orejas dentro del marco.' : 'Primer plano visible. Verifica el rostro.'}
     }
   }
-  if (!completa && ajustes?.modo!=='completa') {
+  if (automatico && !rasgos && !perfil) {
     const alternativa = acercar(visible,medidas,marco,sujeto?.cabeza,detalle)
     if (alternativa) return alternativa
   }
@@ -169,6 +181,7 @@ export async function encuadreImpreso({w,h,mw,mh}, {sujeto,completa,ajustes,marc
   return {completa:true, left:0, top:0, width:w, height:h, zoom:1, x:50, y:50, interior,
     ppp:Math.floor(25.4*Math.min(w/(mw*interior.w),h/(mh*interior.h))), revisar:true,
     texto:ajustes?.modo==='completa' || completa ? 'Foto completa. Revisa el tamaño de la mascota.'
+      : rasgos || perfil ? 'El marco taparía un ojo o parte del hocico. Revisa la foto completa.'
       : !zonas ? 'Sin detección segura. Revisa la foto completa.'
       : 'El primer plano no cabe en el marco. Se conservó la foto completa.'}
 }

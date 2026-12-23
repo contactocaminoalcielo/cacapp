@@ -114,19 +114,19 @@ function DisenoImpreso({ pieza, abrirCola, sucio }) {
       {postal ? <MuestraPostales /> : (
         <figure className="grid justify-items-center gap-4 rounded-2xl bg-[#EFF8F6] p-5">
           <div className="w-full max-w-[304px] shadow-md"><MuestraAfiche /></div>
-          <figcaption className="text-center text-xs text-slate-600">Los números indican dónde va cada foto.</figcaption>
+          <figcaption className="text-center text-xs text-slate-600">Los números identifican los espacios del afiche.</figcaption>
         </figure>
       )}
       <div className="max-w-xl space-y-5 text-sm leading-6 text-slate-700">
         <div>
           <h2 className="font-serif text-2xl text-[#0B1D4F]">{postal ? 'Postales personalizadas' : 'Afiche de huella'}</h2>
           <p className="mt-2">{postal
-            ? 'Cada copia incluye dos postales con el nombre de la ficha, una foto y una frase por postal.'
-            : 'El nombre de la ficha encabeza el afiche. El curador elige la foto central entre las cinco primeras según su nitidez, proporción y resolución. Las otras cuatro forman los dedos. La sexta va en el corazón. Si ajustas el orden, se conserva tu elección.'}</p>
+            ? 'El Curador compara el encuadre y el detalle de cada foto para equilibrar la pareja. Cada postal lleva una foto, el nombre de la ficha y una frase.'
+            : 'El nombre de la ficha encabeza el afiche. El Curador compara cómo encaja cada foto y cuánto detalle conserva en los seis espacios de la plantilla, desde el centro de la huella hasta los cuatro dedos y el corazón.'}</p>
         </div>
         <div>
           <h3 className="flex items-center gap-2 font-bold text-[#0B1D4F]"><SlidersHorizontal size={16} /> En la prueba</h3>
-          <p className="mt-1">Puedes elegir la foto de cada espacio, corregir el encuadre y ajustar luz, nitidez y color.{postal && ' Elige entre fondo dorado y mármol para la pareja.'}</p>
+          <p className="mt-1">El informe explica la selección. Puedes intercambiar o repetir fotos, corregir el encuadre y ajustar la luz, la nitidez y el color. Orbit conserva tu selección manual.{postal && ' Elige entre fondo dorado y mármol para la pareja.'}</p>
         </div>
         <div>
           <h3 className="flex items-center gap-2 font-bold text-[#0B1D4F]"><Printer size={16} /> Al imprimir</h3>
