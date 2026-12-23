@@ -24,11 +24,13 @@ async function candidato(entrada,datos,marco,activo,minimo,pareja) {
   const lateral=marco.id?.startsWith('lateral')
   const central=marco.id==='principal', corazon=marco.id==='corazon'
   const peso=central ? 3 : lateral ? .75 : corazon ? 1 : 1.35
-  const mirada=e.mirada ?? (foco ? (foco.y*h-e.top)/e.height : .39)
+  const mx=e.margen?.left || 0, my=e.margen?.top || 0
+  const ancho=e.width+mx+(e.margen?.right || 0), alto=e.height+my+(e.margen?.bottom || 0)
+  const mirada=e.mirada ?? (foco ? (foco.y*h-e.top+my)/alto : .39)
   const tamano=e.tamano ?? (sujeto?.cabeza ?
     (sujeto.cabeza.fin-sujeto.cabeza.bordes?.[0]?.[1])*h/e.height : null)
   const sinOjos=!sujeto?.cabeza
-  const distancia=foco ? Math.abs((foco.x*w-e.left)/e.width-.5) : .5
+  const distancia=foco ? Math.abs((foco.x*w-e.left+mx)/ancho-.5) : .5
   const coste=e.coste ?? (e.completa ? 4 : (sinOjos ? .14 : .04)+distancia**2*3+3*(mirada-.39)**2)
   // El centro se imprime mucho más grande. Un primer plano nítido puede
   // servir ahí, pero sin rasgos es especialmente arriesgado en el corazón.
@@ -36,8 +38,28 @@ async function candidato(entrada,datos,marco,activo,minimo,pareja) {
   if (central) valor+=1.7*area-1.5*Math.max(0,1-e.ppp/minimo)
   if (corazon && sinOjos) valor-=2.4
   if (!central && !lateral && sinOjos) valor-=.5
+  // En los dedos laterales preferir los perfiles orientados hacia la
+  // almohadilla. Dar prioridad siempre a que el hocico quepa entero.
+  if (lateral) {
+    const c=sujeto?.cabeza
+    const giro=c?.rasgos?.length===3 ? Math.max(-1,Math.min(1,12*(c.rasgos[2][0]-c.x))) : e.perfil || 0
+    valor+=.14*giro*(marco.id==='lateralIzquierda' ? 1 : -1)
+  }
   if (e.completa) valor-=12
-  return {entrada,e,valor,mirada,tamano:Number.isFinite(tamano) ? tamano : null}
+  return {entrada,e,valor,mirada,tamano:Number.isFinite(tamano) ? tamano : null,w,h}
+}
+
+// Medir la luz entre los ojos y el hocico antes de añadir el fondo.
+// Los controles manuales también pueden desplazar el rostro fuera del recorte.
+export function zonaRostro({entrada,e,w,h}) {
+  const puntos=entrada.sujeto?.cabeza?.rasgos
+  if (!Array.isArray(puntos) || puntos.length!==3 ||
+      !puntos.every(p=>Array.isArray(p) && p.length===2 && p.every(Number.isFinite))) return
+  const [a,b,n]=puntos.map(([x,y])=>[x*w-e.left,y*h-e.top])
+  if ([a,b,n].some(([x,y])=>x<0 || y<0 || x>=e.width || y>=e.height)) return
+  const distancia=Math.hypot(a[0]-b[0],a[1]-b[1])
+  return {x:(a[0]+b[0]+n[0])/3/e.width,y:(a[1]+b[1]+n[1])/3/e.height,
+    rx:Math.min(.5,distancia/e.width),ry:Math.min(.5,1.06*distancia/e.height)}
 }
 
 function desequilibrio(a,b) {
