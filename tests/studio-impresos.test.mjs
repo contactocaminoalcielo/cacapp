@@ -26,12 +26,12 @@ const modulos = registerHooks({
     return siguiente(id, contexto)
   },
   load(url,contexto,siguiente) {
-    if (url===editor.href) return { shortCircuit:true, format:'module', source:code+'\nexport { Editor, elegirOrigen }' }
+    if (url===editor.href) return { shortCircuit:true, format:'module', source:code+'\nexport { Editor, elegirOrigen, AccesoPrueba }' }
     return siguiente(url,contexto)
   },
 })
 const { PIEZAS, armarPiezas, piezaDeFila } = await import('../src/lib/studio.js')
-const { RevisarImpreso, Editor, elegirOrigen } = await import(editor.href)
+const { RevisarImpreso, Editor, elegirOrigen, AccesoPrueba } = await import(editor.href)
 modulos.deregister()
 
 const urls = ['centro.jpg','lateral.jpg','cortada.jpg','cuatro.jpg','cinco.jpg','seis.jpg']
@@ -97,7 +97,30 @@ test('Una foto adicional usada como reemplazo no aparece duplicada entre las fot
   assert.match(restaurada,/value="foto-6"/)
 })
 
-test('La opción de reencuadrar solo aparece en pruebas anteriores a la versión 4 sin ajustes ni aprobación',()=>{
+test('Producción enlaza la prueba correcta solo para quien gestiona Studio y conserva su pestaña',()=>{
+  const enlace=(dato,puedeRevisar=true)=>renderToStaticMarkup(createElement(AccesoPrueba,{id:'pedido',dato,puedeRevisar}))
+  for (const pieza of ['postales','afiche']) {
+    const dato={id:'pedido',pieza,estado:'REVISION'}
+    const html=enlace(dato)
+    assert.ok(html.includes('href="/studio?v=cola&amp;pieza='+pieza+'&amp;pedido=pedido&amp;revisar=1"'))
+    assert.match(html,/target="_blank"/)
+    assert.match(html,/Abrir prueba en Studio/)
+    assert.equal(enlace(dato,false),'')
+    for (const variante of [{estado:'APROBADO'},{estado:'SIN_FOTO'},{id:'ajeno'},{pieza:'altar'}])
+      assert.equal(enlace({...dato,...variante}),'')
+  }
+  assert.equal(enlace(null),'')
+})
+
+test('Se puede repetir la prueba automática de ambos impresos hasta que se edite o se apruebe',()=>{
+  for (const pieza of [afiche,{...afiche,pieza:'postales',fondo:'marmol',encuadres:afiche.encuadres.slice(0,2)}]) {
+    assert.match(revisar(pieza),/Generar otra prueba con los agentes/)
+    for (const cambio of [{ajustes:{fotos:[]}},{estado:'APROBADO'},{estado:'GENERANDO'},{estado:'EN_COLA'}])
+      assert.doesNotMatch(revisar({...pieza,...cambio}),/Generar otra prueba con los agentes|Reencuadrar con los agentes/)
+  }
+})
+
+test('Las pruebas de versiones anteriores ofrecen actualizar el encuadre sin pisar ediciones ni aprobaciones',()=>{
   const anterior={...afiche,informe:[{clave:'curador',activo:true,revisionEncuadre:3}],
     encuadres:afiche.encuadres.map(({sustitucion,...e})=>e)}
   assert.match(revisar(anterior),/Reencuadrar con los agentes/)

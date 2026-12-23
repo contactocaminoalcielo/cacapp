@@ -4,7 +4,7 @@
 
 1. En **Diseños**, consulta los dos papeles de las postales, su reverso y la posición de las seis fotos del afiche.
 2. En **Agentes**, el piloto automático prepara un PDF por pedido cuando llegan las fotos solicitadas por el catálogo. Con el piloto en pausa se puede generar desde la cola. Los cambios de configuración se comparten con el resto del taller.
-3. En **Cola → Postales** o **Cola → Afiche**, abre la prueba. Pulsa la imagen para ampliarla. Cada posición indica qué foto se utilizó, su resolución en papel y los ajustes aplicados.
+3. En **Cola → Postales** o **Cola → Afiche**, abre la prueba. Desde **Producción**, Administración y Coordinación pueden usar **Abrir prueba en Studio** en el pedido. Se abre en otra pestaña. Pulsa la imagen para ampliarla. Cada posición indica qué foto se utilizó, su resolución en papel y los ajustes aplicados.
 4. En **Ajustar fotos**, selecciona una posición, la imagen de origen y el modo de encuadre. En manual puedes variar la ampliación y desplazar la imagen sobre el espacio sobrante. Cambia la luz, la intensidad de color o la nitidez. Para conservar el aspecto original, desmarca el retoque automático y deja los tres valores en cero. Al generar la nueva prueba se retira la anterior.
 5. Comprueba el nombre, las orejas, el rostro y las frases. Al aprobar se habilita la descarga individual en Studio y Producción. En **Cola → Postales → Armar lote** puedes reunir entre dos y cuatro pedidos aprobados en el orden que marques, con todas sus copias. El máximo por lote es de 40 parejas y 40 MiB.
 6. Imprime al 100 % con el ajuste de página desactivado. Valida el registro de las dos caras y el color en papel antes de una tirada. El taller no imprime físicamente, no envía mensajes ni cambia el inventario o los estados de Producción.
@@ -17,6 +17,8 @@
 Se usa el nombre de la ficha. Los números de foto corresponden al orden del portal. La selección manual tiene prioridad. En **Imagen de origen** se pueden intercambiar dos fotos con sus ajustes, repetir una a propósito o elegir una que no entró en la propuesta. Si el catálogo pide menos fotos que espacios, se repiten en orden y se exige revisión. Para cubrir todos los marcos con fotos distintas, configura dos para las postales y seis para el afiche. Si Producción asignó directamente al pedido un archivo de otra línea, se comprueba el registro de reutilización dentro del servicio.
 
 ## Reemplazo de primeros planos recortados
+
+Para repetir una prueba en revisión sin ajustes manuales, elige **Generar otra prueba con los agentes**. Las versiones antiguas ofrecen **Reencuadrar con los agentes**. Al abrir el enlace solo se consulta la prueba. El nuevo PDF se genera al pulsar el botón y queda sujeto a la revisión del taller.
 
 Con el Curador y el Director activos, una prueba automática comprueba si los ojos o el hocico llegan al borde del archivo original. Para un perfil sin dos ojos visibles, necesita que la silueta y el detalle se concentren junto al mismo extremo. Es una estimación. Si la cara se corta solo por la forma del marco, se ajusta el encuadre.
 

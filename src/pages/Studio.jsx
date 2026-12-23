@@ -154,7 +154,8 @@ function Taller({ personalData }) {
         )}
         {vista === 'agentes' && <Agentes valor={config.agentes} onGuardar={v => guardar('agentes', v)} />}
         {vista === 'disenos' && <Disenos valor={config.disenos} piezas={piezas} pieza={params.get('pieza')} irA={irA} onGuardar={v => guardar('disenos', v)} />}
-        {vista === 'cola' && <Cola key={pedido === null ? 'cola' : params.get('pieza')+'-'+pedido}
+        {vista === 'cola' && <Cola key={pedido === null ? 'cola' : params.toString()}
+          abrirImpreso={params.get('revisar')==='1'}
           cola={cola} inicial={params.get('pieza')} pedido={pedido} pruebaId={pruebaId} cargando={cargando}
           error={errorCola} recargar={cargarDatos}
           onFiltrar={pieza => setParams(pieza === 'todas' ? { v: 'cola' } : { v: 'cola', pieza }, { replace: true })} />}

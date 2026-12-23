@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo, createContext, useContext } from 
 import { useNavigate } from 'react-router-dom'
 import { useConfirm } from '@/contexts/ConfirmContext'
 import { useAuth } from '@/contexts/AuthContext'
+import { getRoleConfig } from '@/lib/roles'
 import Topbar from '@/components/layout/Topbar'
 import { StatCard } from '@/components/ui/card'
 import { Modal } from '@/components/ui/dialog'
@@ -274,7 +275,8 @@ function ModalItem({ item, personal, maquinas, fotos_ok, fotoCofre = null, onClo
         {reqImg && piezaDeFila(item) === 'memopet' && ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
           <MemopetProduccion id={item.id} foto={fotos.imagen_cliente_url || fotos.imagenes_cliente_urls?.[0]} />}
         {reqImg && esImpreso(piezaDeFila(item)) && ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
-          <ImpresoProduccion id={item.id} fotos={JSON.stringify([fotos.imagen_cliente_url,fotos.imagenes_cliente_urls])} />}
+          <ImpresoProduccion id={item.id} fotos={JSON.stringify([fotos.imagen_cliente_url,fotos.imagenes_cliente_urls])}
+            puedeRevisar={getRoleConfig(personalData?.rol).gestionaStudio} />}
 
         {/* Foto para el cofre cenizario de los restos cálcicos (Compets, migr.
             205). Va SIEMPRE que exista, sin depender de que este ítem lleve
