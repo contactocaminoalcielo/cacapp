@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { restantes } from '../memorial/noche.mjs'
 import { pool, log } from './db.js'
 import { despertarAltares } from './studio-altares.js'
 import { VERSION_MOLDE } from './memopet-geometria.js'
@@ -8,6 +9,12 @@ import {
 
 const uuid = s => typeof s === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(s)
 const MAX_BYTES_LOTE = 40 * 1024 * 1024
+
+// El mismo reloj del Photobook, de 22:00 a 06:00 en Bogotá. Un retrato
+// iniciado durante el turno puede terminar después de las seis.
+export function enTurnoMemopet(ahora = Date.now()) {
+  return restantes(ahora) > 0
+}
 
 // El contacto es el de la familia que recibe la solicitud de fotos.
 // Solo se quita el prefijo colombiano si quedan los diez dígitos nacionales.
@@ -24,7 +31,7 @@ function contacto(...numeros) {
 // la ficha. El portal, las ofertas aceptadas y los reemplazos convergen aquí.
 // Para reutilizar una foto (migr. 220), se exige trazabilidad en Producción y
 // que figure en otra línea del propio servicio. El motor valida además la URL.
-async function pedidos(db, { ids = null, archivo, soloConFoto = false } = {}) {
+async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManuales = false } = {}) {
   let binario = ''
   if (archivo === 'lote') {
     // Limitar el peso antes de transferir a Node y componer en memoria.
@@ -59,6 +66,7 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false } = {}) {
       LEFT JOIN public.clientes c ON c.id_cliente=m.cliente_id
       LEFT JOIN LATERAL (SELECT * FROM public.studio_memopets WHERE item=sr.id ORDER BY numero DESC LIMIT 1) t ON true
      WHERE ($1::uuid[] IS NULL OR sr.id=ANY($1::uuid[]))
+       ${soloManuales ? "AND t.estado='EN_COLA'" : ''}
        ${soloConFoto ? 'AND (sr.imagen_cliente_url IS NOT NULL OR cardinality(sr.imagenes_cliente_urls)>0)' : ''}
        AND sr.estado IN ('PENDIENTE','EN_PROCESO') AND sr.origen IS DISTINCT FROM 'REMOVIDO'
        AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND s.fecha_ingreso >= DATE '2026-06-09'
@@ -109,11 +117,16 @@ async function reservar(db, {r, reglas, vigente, estado}, manual = false) {
   return rowCount ? version : null
 }
 
-export async function procesarMemopets(db = pool, elaborar = elaborarMemopet) {
-  for (const p of await pedidos(db,{soloConFoto:true})) {
+export async function procesarMemopets(db = pool, elaborar = elaborarMemopet, ahora = Date.now) {
+  // EN_COLA corresponde a una solicitud explícita de Studio, incluso con el
+  // piloto pausado. El horario del piloto se vuelve a comprobar al reservar.
+  const soloManuales = !enTurnoMemopet(ahora())
+  for (const p of await pedidos(db,{soloConFoto:true, soloManuales})) {
     const {r, reglas, estado, vigente} = p
-    const reintento = vigente && r.reintentar && r.intentos < 3
-    if (estado !== 'EN_COLA' && !(reglas.automatico && (estado === 'PENDIENTE' || reintento))) continue
+    if (estado !== 'EN_COLA') {
+      const reintento = vigente && r.reintentar && r.intentos < 3
+      if (!reglas.automatico || (estado !== 'PENDIENTE' && !reintento) || !enTurnoMemopet(ahora())) continue
+    }
     const version = await reservar(db,p)
     if (!version) continue
     const inicio = Date.now()
@@ -179,8 +192,10 @@ export function rutasMemopets(app, auth, rol, db = pool) {
     return res.status(202).json({estado:'EN_COLA',version})
   }))
   app.post(base+'/:id/aprobar', auth, coord, ruta('aprobar',async (p,req,res) => {
+    // El informe nocturno usa actualizado como hora de fin de la generación.
+    // Una aprobación posterior queda fechada por separado en aprobado_en.
     const {rowCount} = await db.query(`UPDATE public.studio_memopets SET estado='APROBADO',
-      aprobado_por=$3, aprobado_en=now(), actualizado=now()
+      aprobado_por=$3, aprobado_en=now()
       WHERE item=$1 AND version=$2 AND estado='REVISION'
         AND numero=(SELECT max(numero) FROM public.studio_memopets WHERE item=$1)`,[p.r.id,p.r.version,req.personal.id])
     if (!rowCount) return res.status(409).json({error:'Esta prueba ya no está en revisión.'})

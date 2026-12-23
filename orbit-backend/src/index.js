@@ -46,6 +46,7 @@ import {
 import { estadoPdf } from './pdf.js'
 import { despertarAltares, rutasAltares } from './studio-altares.js'
 import { rutasMemopets } from './studio-memopets.js'
+import { informeNoche } from './studio-informe.js'
 import { certificadoEntregaPdf } from './pdf-plantillas/certificado-entrega.js'
 import { cedulaMascotaPdf } from './pdf-plantillas/cedula-mascota.js'
 import { datosPortalPlanta, guardarEleccionPlanta, enviarAvisoPlanta, responderRestosVisita,
@@ -283,6 +284,11 @@ app.post('/cedulas/tanda', requireAuth, requireRol('COORDINADOR', 'ADMIN', 'PROD
 // Orbit Studio — photobook automático (migración 257). Mismos roles que ven la
 // pestaña /studio en el frontend (src/lib/roles.js).
 const rolStudio = requireRol('COORDINADOR', 'ADMIN')
+app.get('/studio/informe-noche', requireAuth, rolStudio, async (_req, res) => {
+  res.set('Cache-Control', 'private, no-store')
+  try { res.json(await informeNoche(pool)) }
+  catch (e) { errorInterno(res, 'studio/informe-noche', e) }
+})
 app.post('/studio/photobook/generar',              requireAuth, rolStudio, generarPhotobook)
 app.get('/studio/photobook/:id/archivo/:nombre',   requireAuth, rolStudio, archivoPhotobook)
 app.post('/studio/photobook/:id/elegir',           requireAuth, rolStudio, elegirPhotobook)
