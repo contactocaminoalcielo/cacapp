@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
 import sharp from 'sharp'
-import {PDFDocument} from 'pdf-lib'
+import {PDFDocument,rgb} from 'pdf-lib'
 import {reglasRetrato} from '../src/studio-retrato.js'
 import {elaborarImpreso,ajustesValidos} from '../src/impresos/motor.js'
-import {lotePostales} from '../src/impresos/pdf.js'
+import {lotePostales,postales} from '../src/impresos/pdf.js'
 
 const storage=(process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/,'')
 const pedido=(pieza,n)=>({
@@ -48,6 +49,41 @@ test('Se aplica EXIF antes del encuadre y repetir fotos del catálogo siempre ex
   assert.equal(salida.estado,'REVISION')
   assert.equal(salida.informe.find(i=>i.clave==='curador').revisar,true)
   assert.ok(salida.encuadres.every(e=>e.indice===0 && e.ppp===300))
+})
+
+test('Cuatro mascotas conservan sus dos columnas y su dorso, y solo la prueba lleva ocho marcas por cara',async()=>{
+  const pedidos=[]
+  const w=postales.w, h=postales.h
+  for (let i=0;i<4;i++) {
+    const pdf=await PDFDocument.create()
+    for (let cara=0;cara<2;cara++) {
+      const pagina=pdf.addPage([w,h])
+      for (let j=0;j<2;j++) {
+        const color=rgb((i+1)/5,(j+1)/3,(cara+1)/3)
+        pagina.drawRectangle({x:w/2*j,y:h*3/4,width:w/2,height:h/4,color})
+      }
+    }
+    pedidos.push({binario:Buffer.from(await pdf.save()),cantidad:1})
+  }
+  const orden=[2,1,3,0]
+  for (const prueba of [true,false]) {
+    const pdf=await lotePostales(orden.map(i=>pedidos[i]),{prueba})
+    assert.equal((await PDFDocument.load(pdf)).getPageCount(),2)
+    for (let cara=0;cara<2;cara++) {
+      const png=execFileSync(process.env.STUDIO_PDFTOPPM || 'pdftoppm',
+        ['-f',String(cara+1),'-singlefile','-scale-to','1190','-png','-'],
+        {input:pdf,windowsHide:true,timeout:30000,maxBuffer:4*1024*1024})
+      const {data,info}=await sharp(png).removeAlpha().raw().toBuffer({resolveWithObject:true})
+      const pixel=(x,y)=>[...data.subarray(3*(Math.floor(y)*info.width+Math.floor(x)),3*(Math.floor(y)*info.width+Math.floor(x)+1))]
+      const cerca=(a,b)=>a.every((v,i)=>Math.abs(v-b[i])<=2)
+      for (const [fila,indice] of orden.entries()) for (let j=0;j<2;j++) {
+        const x=j*info.width/2,y=fila*info.height/4
+        const esperado=[51*(indice+1),85*(j+1),85*(cara+1)]
+        assert.ok(cerca(pixel(x+210,y+150),esperado),'Orden de las dos fotos y los reversos')
+        assert.ok(cerca(pixel(x+(cara ? 186 : 16),y+18),prueba?[31,56,87]:esperado),'Marca en cada pieza')
+      }
+    }
+  }
 })
 
 test('La huella prioriza la foto nítida que cabe en el centro y respeta las posiciones guardadas',async()=>{
