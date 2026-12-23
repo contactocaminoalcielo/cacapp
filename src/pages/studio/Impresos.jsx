@@ -162,13 +162,26 @@ function Editor({pieza,urls,guardar,cancelar,ocupado}) {
   })))
   const actual = fotos[pos]
   const cambiar = cambios => setFotos(fs=>fs.map((f,i)=>i===pos ? {...f,...cambios} : f))
+  const nombres = posiciones[pieza.pieza]
+  const usadas = new Set(fotos.map(f=>f.indice))
+  const intercambiables = fotos.map((f,i)=>i).filter(i=>fotos[i].indice!==actual.indice)
+  function elegirFoto(valor) {
+    const [accion,numero] = valor.split('-')
+    const destino = Number(numero)
+    if (accion==='intercambiar') {
+      // Cada foto conserva sus ajustes al pasar al otro marco.
+      setFotos(fs=>fs.map((f,i)=>i===pos ? fs[destino] : i===destino ? fs[pos] : f))
+    } else if (destino!==actual.indice) {
+      cambiar(inicial(destino))
+    }
+  }
   const marco = fondo ? postales.plantillas[fondo==='marmol' ? 1 : 0] : afiche.fotos[pos]
   return <fieldset disabled={ocupado} className="grid min-w-0 gap-4 md:grid-cols-[1.2fr_1fr]">
     <div className="min-w-0 space-y-3">
       <div className="flex flex-wrap gap-2" role="group" aria-label="Posición en la plantilla">
-        {posiciones[pieza.pieza].map((nombre,i)=><button key={nombre} type="button" aria-pressed={pos===i}
+        {nombres.map((nombre,i)=><button key={nombre} type="button" aria-pressed={pos===i}
           className="min-h-11 cursor-pointer rounded-xl bg-slate-100 px-3 text-xs font-bold text-slate-700 aria-pressed:bg-[#0B1D4F] aria-pressed:text-white"
-          onClick={()=>elegir(i)}>{nombre}</button>)}
+          onClick={()=>elegir(i)}>{nombre} · Foto {fotos[i].indice+1}</button>)}
       </div>
       <figure className="rounded-xl bg-slate-100 p-4">
         <Encuadre key={actual.indice} marco={marco} ajuste={actual} foto={urls[actual.indice]}/>
@@ -176,10 +189,19 @@ function Editor({pieza,urls,guardar,cancelar,ocupado}) {
           {actual.modo==='manual' ? 'Encuadre manual' : 'Foto original'} · La nueva prueba mostrará el retoque y el recorte finales.
         </figcaption>
       </figure>
-      <div className="grid grid-cols-2 gap-2">
+      <div className={fondo ? 'grid gap-2 sm:grid-cols-2' : 'grid gap-2'}>
         <label>Imagen de origen
-          <select className={select} value={actual.indice} onChange={e=>cambiar(inicial(Number(e.target.value)))}>
-            {urls.map((_,i)=><option key={i} value={i}>Foto {i+1}</option>)}
+          <select className={select} value={'foto-'+actual.indice} onChange={e=>elegirFoto(e.target.value)}>
+            <option value={'foto-'+actual.indice}>Foto {actual.indice+1}</option>
+            {intercambiables.length>0 && <optgroup label="Intercambiar con">
+              {intercambiables.map(i=><option key={i} value={'intercambiar-'+i}>Foto {fotos[i].indice+1} · {nombres[i]}</option>)}
+            </optgroup>}
+            {usadas.size<urls.length && <optgroup label="Fotos sin usar">
+              {urls.map((_,i)=>!usadas.has(i) && <option key={i} value={'foto-'+i}>Foto {i+1}</option>)}
+            </optgroup>}
+            {intercambiables.length>0 && <optgroup label="Repetir en este espacio">
+              {urls.map((_,i)=>usadas.has(i) && i!==actual.indice && <option key={i} value={'foto-'+i}>Repetir foto {i+1}</option>)}
+            </optgroup>}
           </select>
         </label>
         {fondo && <label>Fondo del par
@@ -211,8 +233,8 @@ function Editor({pieza,urls,guardar,cancelar,ocupado}) {
         <p className="text-xs leading-5 text-slate-600">{actual.auto ? 'Con nitidez en cero, el agente elige la intensidad. La luz y el color se suman al ajuste automático.' :
           'Deja los tres controles en cero para conservar el color y la nitidez originales.'}</p>
       </div>
-      <Button type="button" variant="ghost" className="min-h-11 text-slate-700" onClick={()=>cambiar(inicial(pos%urls.length))}>
-        <RotateCcw size={14}/>Restablecer esta posición
+      <Button type="button" variant="ghost" className="min-h-11 text-slate-700" onClick={()=>cambiar(inicial(actual.indice))}>
+        <RotateCcw size={14}/>Restablecer ajustes de esta foto
       </Button>
       <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-3">
         <Button type="button" className="min-h-11" variant="secondary" onClick={cancelar}>Cancelar</Button>
@@ -246,6 +268,7 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
   const [intento,setIntento] = useState(0)
   const [ampliar,setAmpliar] = useState(false)
   const lista = ['APROBADO','REVISION'].includes(estado)
+  const opciones = pieza.informe?.find(a=>a.clave==='curador')?.opciones
   const urls = fila?.imagenes_cliente_urls?.filter(Boolean) || []
   if (!urls.length && fila?.imagen_cliente_url) urls.push(fila.imagen_cliente_url)
   useEffect(()=>{
@@ -301,14 +324,17 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
             <h3 className="text-base font-bold text-[#0B1D4F]">{pieza.fondo
               ? cantidad(pieza.cantidad)+' · '+(pieza.fondo==='marmol' ? 'Mármol' : 'Dorado')+' · Frente y reverso'
               : pieza.cantidad+(pieza.cantidad===1 ? ' afiche' : ' afiches')+' · 29,7 × 43 cm'}</h3>
+            {opciones>1 && <p className="text-sm text-slate-700">
+              El equipo comparó {opciones} distribuciones para elegir la posición de cada foto.
+            </p>}
             <div className="divide-y divide-slate-200 rounded-xl border border-slate-200">
               {pieza.encuadres.map((e,i)=><details key={i} className="px-3">
                 <summary className="cursor-pointer py-3 text-[13px] font-semibold">
-                  {posiciones[pieza.pieza][i]} · {e.ppp} ppp
+                  {posiciones[pieza.pieza][i]} · Foto {e.indice+1} · {e.ppp} ppp
                   {(e.revisar || e.avisos.length>0) && <span className="ml-2 text-xs text-amber-800">Revisar</span>}
                 </summary>
                 <div className="space-y-1 pb-3 text-xs leading-5">
-                  <p>Foto {e.indice+1} · {e.texto}</p>
+                  <p>{e.texto}</p>
                   <p>Luz {e.brillo} % · Color {e.color} % · Nitidez {e.nitidez}</p>
                   {e.avisos.map(a=><p key={a} className="font-semibold text-amber-900">{a}</p>)}
                 </div>
@@ -316,6 +342,10 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
             </div>
             {estado==='APROBADO' ? <Descargar pieza={pieza} actualizar={actualizar}/> : <>
               <p>Comprueba el nombre, el rostro y las orejas en cada foto antes de aprobar.</p>
+              {!pieza.ajustes && opciones==null && <Button type="button" className="min-h-11 w-full"
+                disabled={ocupado} variant="secondary" onClick={()=>accion('generar')}>
+                <RefreshCw size={16}/>Reencuadrar con los agentes
+              </Button>}
               <div className="flex flex-wrap gap-2">
                 <Button type="button" disabled={ocupado || !imagen || urls.length!==pieza.recibidas} onClick={()=>setEditar(true)}
                   variant="secondary" className="min-h-11 grow"><SlidersHorizontal size={16}/>Ajustar fotos</Button>

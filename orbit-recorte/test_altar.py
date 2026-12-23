@@ -19,6 +19,7 @@ class Altar(unittest.TestCase):
         cara = contorno_cabeza(silueta,puntos,conf)
         self.assertEqual(cara['bordes'][0][1], 12/160)
         self.assertFalse(cara['tocaBorde'])
+        self.assertEqual(cara['rasgos'], [[.35, .4625], [.65, .4625], [.5, .65625]])
         self.assertIsNone(contorno_cabeza(silueta,puntos,conf*.4))
         puntos[1,0,0] += 22
         self.assertIsNone(contorno_cabeza(silueta,puntos,conf))

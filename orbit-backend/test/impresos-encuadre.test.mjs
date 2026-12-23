@@ -103,6 +103,36 @@ test('Primer plano incierto, rostro cortado, maquetador apagado o foto completa 
   }
 })
 
+test('Comprueba los dos ojos, su segmento y la nariz en las curvas de los ocho marcos', async () => {
+  const rasgos=[[.434,.372],[.566,.388],[.51,.48]]
+  const cara={...sujeto,cabeza:{...sujeto.cabeza,rasgos}}
+  for (const marco of marcos) {
+    const d=medidas(marco)
+    const e=await encuadreImpreso(d,{marco,sujeto:cara})
+    assert.ok(!e.completa && e.ppp>=255,marco.id)
+    const {x,y,w,h,radio,clip}=marco
+    const figura=clip ? `<path d="${clip}"/>` :
+      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${radio}"/>`
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"
+      viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="none">${figura}</svg>`
+    const alfa=await sharp(Buffer.from(svg)).extractChannel('alpha').raw().toBuffer()
+    for (const [px,py] of [...rasgos,[.5,.38]]) {
+      const i=Math.floor((px*d.w-e.left)*512/e.width)
+      const j=Math.floor((py*d.h-e.top)*512/e.height)
+      for (const o of [-5,0,5]) for (const t of [-5,0,5]) assert.equal(alfa[(j+t)*512+i+o],255)
+    }
+  }
+})
+
+test('Un ojo ya pegado al borde del original exige revisión y evita recortarlo', async () => {
+  const marco=afiche.fotos[5]
+  const cabeza={x:.12,y:.38,fin:.65,tocaBorde:true,bordes:[[0,.15,.41]],
+    rasgos:[[0,.38],[.24,.38],[.12,.49]]}
+  const e=await encuadreImpreso(medidas(marco),{marco,sujeto:{...sujeto,cabeza}})
+  assert.ok(e.completa && e.revisar)
+  assert.match(e.texto,/ojo/)
+})
+
 test('Rechaza medidas y controles manuales que saldrían del original', async () => {
   const d = medidas(postales.plantillas[0])
   await assert.rejects(encuadreImpreso({...d,mh:0}), /MEDIDAS/)

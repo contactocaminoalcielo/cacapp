@@ -264,7 +264,10 @@ def contorno_cabeza(mascara, puntos, confianza):
             continue
         xs = np.flatnonzero(silueta[tramo].any(axis=0))
         bordes.append([round(int(xs[0])/w, 5), round(int(tramo[0])/h, 5), round((int(xs[-1])+1)/w, 5)])
-    return dict(x=round(float(ojos[0])/w, 5), y=round(float(ojos[1])/h, 5),
+    # El centro de los ojos puede estar dentro de una curva y uno de
+    # los ojos fuera. Conservar los tres puntos ya validados en ambas vistas.
+    rasgos = [[round(float(x)/w, 5), round(float(y)/h, 5)] for x, y in (a, b, nariz)]
+    return dict(x=round(float(ojos[0])/w, 5), y=round(float(ojos[1])/h, 5), rasgos=rasgos,
                 fin=fin/h, bordes=bordes, tocaBorde=inicio < h*.01 or
                 any(x < .005 or z > .995 for x, y, z in bordes if y < nariz[1]/h))
 
