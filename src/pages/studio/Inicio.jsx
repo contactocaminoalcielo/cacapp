@@ -9,6 +9,7 @@ import { ArteHero, ArtePieza, AvatarAgente, Etiqueta } from './ui'
 const COLOR_PIEZA = {
   photobook:     ['#1A5CD8', '#DBEAFE', '#F1F6FF'],
   altar:         ['#7C4DDB', '#E5DBFB', '#F7F3FF'],
+  memopet:       ['#BE455B', '#F9D1D7', '#FFF3F4'],
   postales:      ['#D97706', '#FDE9C4', '#FFF9EE'],
   portarretrato: ['#059669', '#CDEFE0', '#F1FBF6'],
 }
@@ -67,7 +68,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
                 Hola{nombre ? <>, <em className="not-italic" style={{ color: '#F5C842' }}>{nombre}</em></> : ''}
               </h1>
               <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-white/80">
-                Orbit prepara el altar y tres versiones del photobook. Tu equipo revisa los diseños y elige cuál imprimir.
+                Orbit prepara el altar de vida, el Memopet y tres versiones del photobook. Tu equipo revisa los diseños y elige cuál imprimir.
               </p>
               <div className="mt-5 grid max-w-md grid-cols-3 gap-2.5">
                 <Dato valor={n(cola.length)} texto="Piezas por diseñar" />
@@ -116,7 +117,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
 
           <p className="mt-4 flex gap-2 rounded-xl bg-[#F4F7FF] px-3 py-2.5 text-[12px] leading-relaxed text-[#2A4A8C]">
             <Info size={15} className="mt-0.5 shrink-0" />
-            <span>{config.agentes.general.autopiloto ? 'Orbit prepara el altar al recibir la foto y programa el photobook cuando la familia confirma las 29 fotos.' : 'Piloto en pausa. Programa los pedidos desde la cola.'} Los tres diseños se generan de 10 p. m. a 6 a. m. de Bogotá.</span>
+            <span>{config.agentes.general.autopiloto ? 'Orbit prepara el altar y el Memopet al recibir cada foto. Cuando la familia confirma las 29 fotos del photobook, lo programa de 10 p. m. a 6 a. m. de Bogotá.' : 'Piloto en pausa. Programa los pedidos desde la cola.'}</span>
           </p>
         </section>
 
@@ -125,18 +126,18 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
           <div className="mb-3 flex items-end justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-bold text-[#0B1D4F]">Piezas del estudio</h2>
-              <p className="text-[12px] text-gray-500">Elige el frente del altar o compara los photobooks de la cola.</p>
+              <p className="text-[12px] text-gray-500">Elige el frente del altar, revisa el encuadre del Memopet o compara los photobooks.</p>
             </div>
           </div>
           <motion.div variants={staggerContainer} initial="initial" animate="animate"
-            className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            className="grid grid-cols-2 gap-3 md:grid-cols-3">
             {piezas.map(p => {
               const [c, s, fondo] = COLOR_PIEZA[p.clave] || COLOR_OTRA
               const primera = p.etapa !== 'proxima'
               const Caja = primera ? 'button' : 'div'
               return (
                 <motion.div key={p.clave} variants={cardVariants} transition={CARD_TRANSITION}>
-                  <Caja {...(primera ? { type: 'button', onClick: () => irA(p.clave === 'photobook' ? 'cola' : 'disenos', p.clave) } : {})}
+                  <Caja {...(primera ? { type: 'button', onClick: () => irA(p.clave === 'altar' ? 'disenos' : 'cola', p.clave) } : {})}
                     className={`studio-card group block w-full overflow-hidden text-left ${primera ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lg' : ''}`}
                     style={primera ? { outline: `2px solid ${c}22`, transition: 'transform .18s ease, box-shadow .18s ease' } : undefined}>
                     <div className="h-[104px] p-2" style={{ background: fondo }}>
@@ -183,7 +184,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-gray-100 bg-gray-50 px-3 py-2.5">
             {humana ? <Lock size={15} className="mt-0.5 shrink-0 text-emerald-600" /> : <LockOpen size={15} className="mt-0.5 shrink-0 text-amber-600" />}
             <p className="text-[11.5px] leading-snug text-gray-600">
-              <strong className="text-gray-800">{humana ? 'Aprobación humana activa.' : 'Aprobación automática de altares.'}</strong>{' '}
+              <strong className="text-gray-800">{humana ? 'Aprobación humana activa.' : 'Aprobación automática de altares y Memopets sin alertas.'}</strong>{' '}
               {humana ? 'Revisa la prueba antes de descargar el PDF.' : 'El equipo siempre elige el photobook antes de descargar el pliego.'}
             </p>
           </div>

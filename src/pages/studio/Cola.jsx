@@ -7,6 +7,7 @@ import { orbitApi } from '@/lib/orbitApi'
 import MiniaturaDigital from '@/components/imagenes/MiniaturaDigital'
 import { sondearVisible } from '@/lib/sondeos'
 import { RevisarAltar, TITULOS } from './Altar'
+import { RevisarMemopet, LoteMemopets, TITULOS_MEMOPET } from './Memopet'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Etiqueta } from './ui'
@@ -134,12 +135,54 @@ function IndicadoresAltar({altares}) {
   </section>
 }
 
-export default function Cola({ cola, inicial, pruebaId, cargando, error, recargar }) {
-  const [filtro, setFiltro] = useState(['altar', 'photobook'].includes(inicial) ? inicial : 'todas')
+// Una lectura por tipo visible al refrescar la cola de Studio (cada 30 s).
+// Solo se acelera el sondeo del taller cuya prueba está abierta.
+function usePruebas(ruta, visible, abierta, cargando) {
+  const [porId, setPorId] = useState({})
+  const [error, setError] = useState('')
+  const secuencia = useRef(0)
+  const actualizar = useCallback(async () => {
+    const turno = ++secuencia.current
+    try {
+      const datos = await orbitApi(ruta)
+      if (turno !== secuencia.current) return
+      setPorId(Object.fromEntries(datos.map(a => [a.id, a])))
+      setError('')
+    } catch (e) {
+      if (turno === secuencia.current) { setError(e.message); setPorId({}) }
+    }
+  }, [ruta])
+  useEffect(() => {
+    if (!visible) { setPorId({}); setError(''); return }
+    if (!cargando && !document.hidden) actualizar()
+    return () => { secuencia.current++ }
+  }, [visible, cargando, actualizar])
+  useEffect(() => {
+    if (!visible || !abierta || cargando) return
+    return sondearVisible(5000, actualizar, { inmediato: false })
+  }, [visible, abierta, cargando, actualizar])
+  return { porId, error, actualizar }
+}
+
+function BotonPrueba({ pieza, dato, abrir }) {
+  const titulos = pieza === 'memopet' ? TITULOS_MEMOPET : TITULOS
+  return (
+    <button type="button" onClick={abrir} disabled={!dato || dato.estado === 'SIN_FOTO'}
+      className="min-h-11 cursor-pointer rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:cursor-default disabled:bg-gray-100 disabled:text-gray-600">
+      {titulos[dato?.estado] || 'Sin estado'}
+    </button>
+  )
+}
+
+const disponibles = PIEZAS.filter(p => p.etapa === 'disponible').map(p => p.clave)
+
+export default function Cola({ cola, inicial, pruebaId, cargando, error, recargar, onFiltrar }) {
+  const filtro = inicial === 'otra' || PIEZAS.some(p => p.clave === inicial) ? inicial : 'todas'
+  const mostrarLibros = filtro === 'todas' || filtro === 'photobook'
   const [prueba, setPrueba] = useState(null)
   const [errorPrueba, setErrorPrueba] = useState(false)
   useEffect(() => {
-    if (!pruebaId || cargando) return
+    if (!mostrarLibros || !pruebaId || cargando) return
     let vigente = true
     cargarPhotobookPrueba(pruebaId).then(f => {
       if (vigente) { setPrueba(f); setErrorPrueba(false) }
@@ -147,27 +190,14 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
       if (vigente) { setPrueba(null); setErrorPrueba(true) }
     })
     return () => { vigente = false }
-  }, [pruebaId, cargando])
-  const [altares, setAltares] = useState({})
-  const [errorMotor, setErrorMotor] = useState('')
-  const [id, setId] = useState(null)
-  const secuencia = useRef(0)
-  const actualizar = useCallback(async () => {
-    const turno = ++secuencia.current
-    try {
-      const datos = await orbitApi('/studio/altares')
-      if (turno !== secuencia.current) return
-      setAltares(Object.fromEntries(datos.map(a => [a.id,a])))
-      setErrorMotor('')
-    } catch (e) {
-      if (turno === secuencia.current) { setErrorMotor(e.message); setAltares({}) }
-    }
-  },[])
-  useEffect(() => {
-    if (cargando) return
-    const detener = sondearVisible(id ? 5000 : 30000, actualizar)
-    return () => { detener(); secuencia.current++ }
-  },[cargando,id,actualizar])
+  }, [mostrarLibros, pruebaId, cargando])
+
+  const [revision, setRevision] = useState(null)
+  const id = revision?.id
+  const visible = pieza => filtro === pieza || (filtro === 'todas' && cola.some(f => piezaDeFila(f) === pieza))
+  const altares = usePruebas('/studio/altares', visible('altar'), revision?.pieza === 'altar', cargando)
+  const memopets = usePruebas('/studio/memopets', visible('memopet'), revision?.pieza === 'memopet', cargando)
+  const talleres = { altar: altares, memopet: memopets }
 
   const [trabajos, setTrabajos] = useState({ disponible: false, porItem: {} })
   const [pidiendo, setPidiendo] = useState('')
@@ -179,10 +209,12 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
     try { setTrabajos(await cargarTrabajos()) }
     catch (e) { setAviso('No se pudo leer el estado de los diseños: ' + e.message) }
   }, [])
-  useEffect(() => { leerTrabajos() }, [leerTrabajos, cola])
+  useEffect(() => {
+    if (mostrarLibros) leerTrabajos()
+  }, [mostrarLibros, leerTrabajos, cola])
 
   // Mientras haya algo generándose se vuelve a mirar cada 4 s; si no, nada.
-  const hayVivos = Object.values(trabajos.porItem).some(t => t.estado === 'GENERANDO')
+  const hayVivos = mostrarLibros && Object.values(trabajos.porItem).some(t => t.estado === 'GENERANDO')
   useEffect(() => {
     if (!hayVivos) return
     return sondearVisible(4000, leerTrabajos, { inmediato: false })
@@ -204,9 +236,9 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
     const cuenta = { todas: cola.length }
     for (const f of cola) { const k = piezaDeFila(f); cuenta[k] = (cuenta[k] || 0) + 1 }
     return [['todas', 'Todas'], ...PIEZAS.map(p => [p.clave, p.nombre]), ['otra', 'Otras']]
-      .filter(([k]) => k === 'todas' || k === 'altar' || k === 'photobook' || cuenta[k])
+      .filter(([k]) => k === 'todas' || k === filtro || disponibles.includes(k) || cuenta[k])
       .map(([k, t]) => [k, t, cuenta[k] || 0])
-  }, [cola])
+  }, [cola, filtro])
 
   const filas = useMemo(() => {
     const lista = filtro === 'todas' ? cola : cola.filter(f => piezaDeFila(f) === filtro)
@@ -219,8 +251,11 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
   }, [cola, filtro])
 
   const listas = cola.filter(tieneFotos).length
-  const mostrarPrueba = pruebaId && ['todas', 'photobook'].includes(filtro) && !cola.some(f => f.id === pruebaId)
+  const mostrarPrueba = pruebaId && mostrarLibros && !cola.some(f => f.id === pruebaId)
   const trabajoPrueba = trabajos.porItem[pruebaId]
+  const tarjetas = talleres[filtro] && filas.length > 0
+  const lote = useMemo(() => filtro === 'memopet'
+    ? filas.map(f => memopets.porId[f.id]).filter(Boolean) : [], [filtro, filas, memopets.porId])
 
   return (
     <div className="space-y-4">
@@ -228,7 +263,9 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
         <div>
           <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">Por diseñar</h2>
           <p className="mt-1 max-w-xl text-[13px] text-gray-600">
-            Orbit genera los tres diseños de 29 fotos entre las 10 p. m. y las 6 a. m. de Bogotá. Elige uno para descargar el PDF de dos páginas con guías de corte.
+            {filtro === 'memopet' ? 'Comprueba que las orejas y el hocico queden dentro del corazón. Revisa el nombre y el teléfono antes de aprobar cada prueba.'
+              : filtro === 'photobook' ? 'Orbit genera los tres diseños de 29 fotos entre las 10 p. m. y las 6 a. m. de Bogotá. Elige uno para descargar el PDF de dos páginas con guías de corte.'
+              : 'Revisa las pruebas y descarga los PDF aprobados. En Producción puedes actualizar el estado de cada pedido.'}
           </p>
         </div>
         <Button variant="secondary" onClick={recargar} disabled={cargando}>
@@ -236,8 +273,11 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
         </Button>
       </div>
 
-      {errorMotor && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Altares · {errorMotor}</p>}
-      {id && altares[id] && <RevisarAltar key={id+'-'+altares[id].version} altar={altares[id]} actualizar={actualizar} cerrar={() => setId(null)}
+      {altares.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Altares · {altares.error}</p>}
+      {memopets.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Memopets · {memopets.error}</p>}
+      {revision?.pieza === 'memopet' && memopets.porId[id] && <RevisarMemopet key={id+'-'+memopets.porId[id].version}
+        memopet={memopets.porId[id]} actualizar={memopets.actualizar} cerrar={() => setRevision(null)} />}
+      {revision?.pieza === 'altar' && altares.porId[id] && <RevisarAltar key={id+'-'+altares.porId[id].version} altar={altares.porId[id]} actualizar={altares.actualizar} cerrar={() => setRevision(null)}
         nombre={cola.find(f => f.id === id)?.servicios?.mascotas?.nombre || 'la mascota'} />}
       {error && (
         <div role="alert" className="flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
@@ -245,7 +285,7 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
         </div>
       )}
 
-      {aviso && (
+      {mostrarLibros && aviso && (
         <div role="alert" className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" /><span>{aviso}</span>
         </div>
@@ -253,8 +293,8 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
 
       <div className="flex flex-wrap items-center gap-2">
         {grupos.map(([k, t, n]) => (
-          <button type="button" key={k} aria-pressed={filtro === k} onClick={() => setFiltro(k)}
-            className={`min-h-9 cursor-pointer rounded-full px-3.5 text-[12.5px] font-bold ${filtro === k ? 'bg-[#0B1D4F] text-white' : 'border border-gray-200 bg-white text-gray-600 hover:border-[#C0D0F0]'}`}>
+          <button type="button" key={k} aria-pressed={filtro === k} onClick={() => onFiltrar(k)}
+            className={`min-h-11 cursor-pointer rounded-full px-3.5 text-[12.5px] font-bold ${filtro === k ? 'bg-[#0B1D4F] text-white' : 'border border-gray-200 bg-white text-gray-600 hover:border-[#C0D0F0]'}`}>
             {t} <span className={filtro === k ? 'text-white/60' : 'text-gray-400'}>{n}</span>
           </button>
         ))}
@@ -280,20 +320,26 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
         </section>
       )}
 
-      {filtro==='altar' && !errorMotor && <IndicadoresAltar altares={altares}/>}
-      {filtro==='altar' && filas.length>0 && <ul className="grid gap-2 md:hidden">
+      {filtro === 'altar' && !altares.error && <IndicadoresAltar altares={altares.porId} />}
+      {filtro === 'memopet' && !memopets.error && (
+        <section className="studio-card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+          <div>
+            <h3 className="font-serif text-xl text-[#0B1D4F]">Memopets para imprimir</h3>
+            <p className="mt-1 text-sm text-slate-700">Hasta ocho fotos por hoja A4. Imprime al 100 %, sin ajustar a la página.</p>
+          </div>
+          <LoteMemopets memopets={lote} actualizar={memopets.actualizar} />
+        </section>
+      )}
+      {tarjetas && <ul className="grid gap-2 md:hidden">
         {filas.map(f=>{
-          const a=altares[f.id]
           return <li key={f.id} className="studio-card flex flex-wrap items-center justify-between gap-3 p-4">
-            <div><strong className="text-sm text-[#0B1D4F]">{f.servicios?.mascotas?.nombre || 'Sin nombre'}</strong>
+            <div className="min-w-0 break-words"><strong className="text-sm text-[#0B1D4F]">{f.servicios?.mascotas?.nombre || 'Sin nombre'}</strong>
               <p className="text-xs text-slate-600">Entrega · {fecha(f.servicios?.fecha_limite_entrega)}</p></div>
-            <Button size="sm" variant="secondary" disabled={!a || a.estado==='SIN_FOTO'} onClick={()=>setId(f.id)}>
-              {a?TITULOS[a.estado]:'Sin estado'}
-            </Button>
+            <BotonPrueba pieza={filtro} dato={talleres[filtro].porId[f.id]} abrir={() => setRevision({ pieza: filtro, id: f.id })} />
           </li>
         })}
       </ul>}
-      <section className={`studio-card overflow-hidden ${filtro==='altar' && filas.length?'hidden md:block':''}`}>
+      <section className={`studio-card overflow-hidden ${tarjetas ? 'hidden md:block' : ''}`}>
         {cargando && !cola.length ? (
           <div className="space-y-2 p-4">{[0, 1, 2, 3, 4].map(i => <div key={i} className="skeleton h-12 rounded-xl" />)}</div>
         ) : !filas.length ? (
@@ -317,7 +363,7 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
                 {filas.map(f => {
                   const s = f.servicios || {}
                   const lista = tieneFotos(f)
-                  const altar = altares[f.id]
+                  const pieza = piezaDeFila(f)
                   return (
                     <tr key={f.id} className="hover:bg-[#F8FAFF]">
                       <td className="px-5 py-3">
@@ -338,13 +384,13 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
                       </td>
                       <td className="px-3 py-3 tabular text-gray-700">{fecha(s.fecha_limite_entrega)}</td>
                       <td className="px-5 py-3 text-right">
-                        {altar ? <button type="button" onClick={() => setId(f.id)} disabled={altar.estado==='SIN_FOTO'}
-                          className="min-h-11 cursor-pointer rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:cursor-default disabled:bg-gray-100 disabled:text-gray-600">
-                          {TITULOS[altar.estado]}</button> : piezaDeFila(f) === 'photobook'
+                        {talleres[pieza]
+                          ? <BotonPrueba pieza={pieza} dato={talleres[pieza].porId[f.id]} abrir={() => setRevision({ pieza, id: f.id })} />
+                          : pieza === 'photobook'
                           ? <Diseno fila={f} trabajo={trabajos.porItem[f.id]} disponible={trabajos.disponible} pidiendo={pidiendo === f.id}
                               alGenerar={() => generar(f)}
                               alVer={() => setViendo({ trabajo: trabajos.porItem[f.id], mascota: s.mascotas?.nombre || 'la mascota' })} />
-                          : <Etiqueta>{piezaDeFila(f)==='altar' ? 'Sin estado' : 'Próximamente'}</Etiqueta>}
+                          : <Etiqueta>Próximamente</Etiqueta>}
                       </td>
                     </tr>
                   )

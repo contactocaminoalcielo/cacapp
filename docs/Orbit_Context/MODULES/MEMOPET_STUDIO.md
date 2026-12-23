@@ -1,0 +1,32 @@
+# Memopet en Orbit Studio
+
+## Del portal a la hoja impresa
+
+1. La familia envía la foto del Memopet. Con el piloto de **Studio → Agentes** activo, se prepara la prueba en segundo plano. Si está en pausa, coordinación puede pedirla en **Studio → Cola → Memopet**.
+2. En **Revisar prueba**, compara la foto de la familia con **En el marco**. Comprueba que la hendidura superior deje espacio por encima de las orejas y que el hocico quede dentro del corazón. **Guía de corte** muestra la fotografía rectangular que se imprime y el rótulo que quedará fuera de la pieza.
+3. Para corregir el resultado, elige **Ajustar foto**, arrastra la imagen o usa los controles de posición y ampliación. **Foto completa** conserva también las esquinas de la imagen. El espacio libre se rellena con un fondo desenfocado. **Generar nueva prueba** reemplaza la versión revisable. **Regenerar automáticamente** descarta la posición manual.
+4. Verifica el nombre y el teléfono. La ficha de la mascota y el WhatsApp del cliente son la fuente del rótulo. Si falta un WhatsApp válido, se usa el teléfono. Los números colombianos de diez dígitos se imprimen sin el prefijo 57. Los datos incompletos se corrigen en la ficha.
+5. Tras aprobar, descarga el PDF desde Studio o desde el ítem en Producción. **Imprimir lote** reúne hasta ocho pedidos aprobados y 40 copias en total, en el orden de selección. Conserva todas las copias de cada pedido. Los PDF de entrada deben sumar como máximo 40 MiB.
+6. Imprime en **A4 vertical, tamaño real, 100 %**, con la opción de ajustar a la página desactivada. Prueba el primer recorte en el marco de MDF antes de imprimir en serie. El trazo negro fino indica la abertura. La foto se extiende por fuera de la guía. Si el montaje necesita un borde de apoyo, confirma ese margen en la pieza física.
+
+## Medidas y controles
+
+La guía se obtuvo de las 14 curvas Bézier del contorno interior de la huella superior izquierda del plano de CorelDRAW. Se giró un cuarto de vuelta hacia la izquierda y se pasó de puntos a milímetros. Las cuatro aberturas del plano coinciden. El ancho máximo es 70,49 mm y el alto máximo es 57,31 mm. El PDF coloca dos columnas de cuatro fotos de 84,68 × 62,31 mm. El nombre y el teléfono van centrados encima de cada foto.
+
+La interfaz y el PDF usan el mismo trazado y la misma función de posición en `orbit-backend/src/memopet-geometria.js`. El generador comprueba las franjas de la cabeza detectada contra el perfil del corazón, con 1,5 mm de margen interior. Si el contorno es desproporcionado para la cara, por ejemplo porque incluye un mueble, propone un encuadre aproximado y pide revisión. Cuando solo reconoce la silueta, intenta incluir todo el primer plano. Si falla la detección, usa la foto completa. Una foto que ya se recibió cortada requiere revisión o reemplazo.
+
+La revisión humana está activa de forma predeterminada. Si se desactiva en Agentes, solo una detección de cabeza fiable sin alertas puede aprobarse automáticamente. Los ajustes manuales, la falta de detalle, la resolución insuficiente y las indicaciones de revisión impiden la aprobación automática.
+
+## Alcance y operación
+
+- Se toman los ítems con foto de Memopet y Memopet Promocion en estado pendiente o en proceso, desde el corte de Producción del 9 de junio de 2026. Al activar el piloto se incluyen los pedidos pendientes de ese período. Se excluyen servicios cancelados o entregados y las compras sin servicio.
+- Cada ítem tiene una foto y entre 1 y 20 copias. Si hay varias fotos diferentes en una misma línea, se pide corregir la selección en Producción. Dos líneas de la misma mascota pueden llevar fotos distintas. Se aceptan la foto propia, la de una oferta aceptada y una reutilización del mismo servicio registrada por Producción.
+- Cada modificación de foto, nombre, contacto, cantidad o reglas invalida el documento anterior. Cambiar la foto reinicia el ajuste. La tabla privada conserva el historial. Solo Administración y Coordinación pueden gestionar el encuadre y aprobar. Producción puede descargar la versión aprobada. El sistema mantiene el estado del pedido y no envía archivos a la familia.
+- En una instalación con Altar de vida operativo, aplica `migrations/265_studio_memopets.sql`, reconstruye `orbit-backend` y `orbit-altar` desde el directorio del backend y publica el frontend. Se reutilizan la configuración de Studio, `STORAGE_PUBLIC_BASE`, `RECORTE_URL` y el modelo de rostro de [Altar de vida](ALTAR_STUDIO.md).
+- Tras confirmar la recepción, el portal despierta el servicio mediante `orbit_altar`. El mismo proceso alterna altares y Memopets, con una composición a la vez, 15 segundos de pausa entre piezas y sondeo cada minuto en reposo. Detener ese servicio pausa ambos talleres. Los cambios de foto desde Producción se detectan también por sondeo. Se admiten hasta tres intentos automáticos tras errores temporales.
+
+## Pruebas
+
+Desde la raíz del proyecto, ejecuta `npm run build` y `node --test orbit-backend/test/memopet.test.mjs tests/studio-memopet.test.mjs tests/studio-altar.test.mjs tests/studio-roles.test.mjs tests/altar-lote.test.mjs`.
+
+Para probar la migración y los permisos, usa un clúster PostgreSQL vacío y desechable en localhost con un puerto propio. Define `ORBIT_MEMOPET_TEST_PORT` con ese puerto y ejecuta `node --test orbit-backend/pruebas/memopets.mjs`. La prueba crea una base nueva con datos ficticios y sustituye la descarga y el detector, manteniendo el generador real de PDF.

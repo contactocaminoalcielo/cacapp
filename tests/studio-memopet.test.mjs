@@ -1,0 +1,68 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+
+// Ejecutar la lógica real de Studio sin inicializar Supabase ni exigir una sesión.
+const sustitutos = new Map([
+  ['@/lib/supabase', 'export const db = {}'],
+  ['@/lib/orbitApi', 'export const orbitApi = null, orbitApiBlob = null'],
+  ['lucide-react', 'export const Images=null, Palette=null, LayoutTemplate=null, Feather=null, ShieldCheck=null, Printer=null'],
+])
+const modulos = registerHooks({
+  resolve(id, contexto, siguiente) {
+    if (id === '@/lib/constants') return { shortCircuit: true, url: new URL('../src/lib/constants.js', import.meta.url).href }
+    if (sustitutos.has(id)) return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(sustitutos.get(id)) }
+    return siguiente(id, contexto)
+  },
+})
+const { db } = await import('@/lib/supabase')
+const { PIEZAS, armarPiezas, piezaDeFila, cargarCola } = await import('../src/lib/studio.js')
+modulos.deregister()
+
+const pieza = (id, nombre, nombre_cliente) => ({ id, nombre, nombre_cliente, requiere_imagen: true, max_fotos: 1 })
+const catalogo = [
+  pieza('plan', 'Memopet', 'Portarretrato de MDF'),
+  pieza('promo', 'Memopet Promocion'),
+  pieza('alias', 'Marco', 'MEMOPET'),
+  pieza('vidrio', 'Portarretrato', 'Cristal con foto'),
+  pieza('altar', 'Altar de vida'),
+  pieza('album', 'Photobook'),
+]
+
+test('Studio reconoce los dos Memopet de catálogo y el nombre de cliente sin mezclar el portarretrato de cristal', () => {
+  assert.equal(PIEZAS.find(p => p.clave === 'memopet')?.etapa, 'disponible')
+  assert.deepEqual(catalogo.map(recordatorios => piezaDeFila({ recordatorios })),
+    ['memopet', 'memopet', 'memopet', 'portarretrato', 'altar', 'photobook'])
+  assert.equal(piezaDeFila({ recordatorios: { nombre: 'Memopetera' } }), 'otra')
+})
+
+test('Inicio cuenta cada ítem una vez y distingue las fotos individuales y en lista', () => {
+  const cola = [
+    { recordatorios: catalogo[0], imagen_cliente_url: 'uno.jpg' },
+    { recordatorios: catalogo[1], imagenes_cliente_urls: [null, 'dos.jpg'] },
+    { recordatorios: catalogo[0] },
+    { recordatorios: catalogo[3] },
+  ]
+  const piezas = armarPiezas(catalogo, cola)
+  const memopet = piezas.find(p => p.clave === 'memopet')
+  assert.deepEqual([memopet.fotos, memopet.pendientes, memopet.conFotos], [1, 3, 2])
+  assert.equal(piezas.find(p => p.clave === 'portarretrato').pendientes, 1)
+  assert.equal(piezas.reduce((n, p) => n + p.pendientes, 0), cola.length)
+  assert.equal(armarPiezas().find(p => p.clave === 'memopet').pendientes, 0)
+})
+
+test('La vista de consulta filtra los Memopets sin pedir fotos, contactos ni datos de la mascota', async () => {
+  let campos
+  const fila = { id:'uno', estado:'PENDIENTE', recordatorios:{ nombre: 'Memopet' }, servicios:{estado:'EN_PRODUCCION'} }
+  db.from = tabla => {
+    assert.equal(tabla, 'servicio_recordatorios')
+    return {
+      select(lista) { campos = lista; return this },
+      neq() { return this }, in() { return this }, eq() { return this }, gte() { return this },
+      order() { return { data: [fila, { ...fila, servicios:{estado:'ENTREGADO'} }] } },
+    }
+  }
+  const filas = await cargarCola({ soloConsulta:true })
+  assert.deepEqual(filas.map(piezaDeFila), ['memopet'])
+  assert.doesNotMatch(campos, /imagen|foto|mascota|cliente_id|contacto|whatsapp|telefono|datos_cliente/i)
+})

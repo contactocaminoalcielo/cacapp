@@ -5,7 +5,7 @@
 // ajustar de cada diseño, y de dónde se lee/guarda. Las vistas están en
 // src/pages/studio/.
 //
-// El altar y el photobook leen los ajustes de Studio guardados en el servidor.
+// Las piezas automáticas leen los ajustes de Studio guardados en el servidor.
 import {
   Images, Palette, LayoutTemplate, Feather, ShieldCheck, Printer,
 } from 'lucide-react'
@@ -69,6 +69,7 @@ export const NIVELES = [
 export const PIEZAS = [
   { clave: 'photobook',     nombre: 'Photobook',     lema: 'Tres diseños oficiales',           patron: /photo\s*book|fotolibro|foto aventura|álbum|album/i, etapa: 'disponible' },
   { clave: 'altar',         nombre: 'Altar de vida', lema: 'Retrato para imprimir',     patron: /\baltar\b/i,             etapa: 'disponible' },
+  { clave: 'memopet',       nombre: 'Memopet',       lema: 'Corazón con guía de corte', patron: /\bmemo\s*pets?\b/i,       etapa: 'disponible' },
   { clave: 'postales',      nombre: 'Postales',      lema: 'Para regalar y guardar',     patron: /postal/i,                etapa: 'proxima' },
   { clave: 'portarretrato', nombre: 'Portarretrato', lema: 'Su mejor foto, con dedicatoria', patron: /portarretrato|cristal/i, etapa: 'proxima' },
 ]
@@ -253,7 +254,7 @@ const esDeEstudio = r =>
 
 /**
  * Las piezas del estudio con sus números reales.
- * Las cuatro base siempre salen (aunque el catálogo no cargue); cualquier otro
+ * Las piezas base siempre salen (aunque el catálogo no cargue); cualquier otro
  * recordatorio con foto del catálogo se suma al final como pieza futura.
  */
 export function armarPiezas(catalogo = [], cola = []) {
@@ -267,7 +268,9 @@ export function armarPiezas(catalogo = [], cola = []) {
     }
   }
   const base = PIEZAS.map(p => {
-    const recs = catalogo.filter(r => esDeEstudio(r) && (p.patron.test(r.nombre || '') || p.patron.test(r.nombre_cliente || '')))
+    // Un Memopet descrito como portarretrato debe contar en una sola pieza.
+    const recs = catalogo.filter(r => esDeEstudio(r) && !usados.has(r.id) &&
+      (p.patron.test(r.nombre || '') || p.patron.test(r.nombre_cliente || '')))
     recs.forEach(r => usados.add(r.id))
     return {
       ...p,

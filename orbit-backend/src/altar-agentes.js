@@ -1,29 +1,13 @@
 import { createHash } from 'node:crypto'
 import { prepararFoto } from './altar-foto.js'
 import { ESTILO_INICIAL, imprimirAltar, mesAnioAltar } from './pdf-plantillas/altar.js'
+import { reglasRetrato, fotoPropia, leerRetrato, detectar } from './studio-retrato.js'
 
-const STORAGE = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/, '')
-const RECORTE = process.env.RECORTE_URL || 'http://orbit-recorte:8789'
-const ROLES = ['curador','director','maquetador','redactor','revisor','preprensa']
-const MAX_BYTES = 25 * 1024 * 1024
 const ESTILOS = {azahar:'Jardín de azahar', herbario:'Herbario', jardin:'Jardín de luz', horizonte:'Horizonte'}
 
-// No se permite que instrucciones libres reescriban los datos de la familia.
-// Se incorporan al dictamen como indicaciones que coordinación debe comprobar.
 export function reglasAltar(config, diseno) {
-  const equipo = {}
-  for (const clave of ROLES) {
-    const a = config?.equipo?.[clave] || {}
-    const dial = clave === 'curador' ? 60 : clave === 'revisor' ? 70 : null
-    equipo[clave] = {
-      activo: a.activo !== false,
-      dial: dial !== null && Number.isFinite(a.dial) ? Math.max(0,Math.min(100,a.dial)) : dial,
-      instrucciones: String(a.instrucciones || '').trim().slice(0,1200),
-    }
-  }
   const estilo = typeof diseno?.estilo === 'string' && Object.hasOwn(ESTILOS,diseno.estilo) ? diseno.estilo : ESTILO_INICIAL
-  return { equipo, estilo, humana: config?.general?.aprobacion_humana !== false,
-    automatico: config?.general?.autopiloto !== false }
+  return { ...reglasRetrato(config), estilo }
 }
 
 export function fuenteAltar(r, {equipo, humana, estilo}) {
@@ -36,14 +20,7 @@ export function fuenteAltar(r, {equipo, humana, estilo}) {
 export function validarAltar(r, hoy = new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Bogota'}).format(new Date())) {
   if (!r.fotos?.length) return 'Falta la foto del altar.'
   if (r.fotos.length !== 1) return 'Hay varias fotos distintas. Deja una sola para este altar.'
-  const base = STORAGE + '/object/public/fotos-clientes/' + r.servicio + '/'
-  const carpetas = [r.id]
-  if (r.oferta) carpetas.push('oferta-' + r.oferta)
-  if (!carpetas.some(c => {
-    const prefijo = base + c + '/'
-    const url = r.fotos[0]
-    return typeof url === 'string' && url.startsWith(prefijo) && /^[\w-]+\.(jpe?g|webp|png|heic|heif)$/i.test(url.slice(prefijo.length))
-  })) return 'No se pudo verificar que la foto pertenece a este altar. Reemplázala desde Producción.'
+  if (!fotoPropia(r)) return 'No se pudo verificar que la foto pertenece a este altar. Reemplázala desde Producción.'
   if (!r.nombre?.trim() || /[\x00-\x1f]/.test(r.nombre)) return 'Revisa el nombre en la ficha de la mascota.'
   const fecha = new Date(r.fecha + 'T12:00:00Z')
   if (!/^\d{4}-\d\d-\d\d$/.test(r.fecha) || !Number.isFinite(+fecha) || fecha.toISOString().slice(0,10) !== r.fecha || r.fecha > hoy)
@@ -52,56 +29,14 @@ export function validarAltar(r, hoy = new Intl.DateTimeFormat('sv-SE',{timeZone:
   return null
 }
 
-async function descargar(url) {
-  const res = await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)})
-  if (!res.ok) throw Error('DESCARGA')
-  let bytes = 0
-  const partes = []
-  for await (const parte of res.body) {
-    if ((bytes += parte.length) > MAX_BYTES) throw Error('IMAGEN')
-    partes.push(parte)
-  }
-  return Buffer.concat(partes)
-}
-
-async function vision(ruta, imagen) {
-  const res = await fetch(RECORTE + ruta, {
-    method:'POST', body:imagen, headers:{'Content-Type':'application/octet-stream'},
-    signal:AbortSignal.timeout(75000), redirect:'error',
-  })
-  if (!res.ok) throw Error('VISION')
-  return res
-}
-
-async function detectar(imagen) {
-  const res = await vision('/encuadre', imagen)
-  const { sujeto:s } = await res.json()
-  if (!s || ![s.x0,s.y0,s.x1,s.y1,s.detalle].every(Number.isFinite) ||
-      s.x0<0 || s.y0<0 || s.x1>1 || s.y1>1 || s.x0>=s.x1 || s.y0>=s.y1) return null
-  return s
-}
-
-function tipo(b) {
-  const cabecera = b.subarray(0,12).toString('hex')
-  if (cabecera.startsWith('ffd8ff')) return 'jpeg'
-  if (cabecera.startsWith('89504e470d0a1a0a')) return 'png'
-  if (cabecera.startsWith('52494646') && cabecera.endsWith('57454250')) return 'webp'
-}
-
 // La IA local mide el primer plano. Los controles de impresión son exactos
 // y se ejecutan incluso cuando un agente está apagado.
 export async function elaborarAltar(r, reglas, deps = {}) {
   const motivo = validarAltar(r)
   if (motivo) return {estado:'BLOQUEADO', motivo}
   const { equipo } = reglas
-  let imagen = await (deps.descargar || descargar)(r.fotos[0])
-  // Los iPhone a veces entregan el HEIC original en vez del JPEG del portal.
-  if (/^ftyp(heic|heix|hevc|heif|mif1|msf1)$/.test(imagen.toString('latin1',4,12))) {
-    const jpeg = await vision('/foto-heic', imagen)
-    imagen = Buffer.from(await jpeg.arrayBuffer())
-  }
-  const mime = tipo(imagen)
-  if (!mime) return {estado:'BLOQUEADO', motivo:'Reemplaza la imagen por un JPG, PNG o WebP válido en Producción.'}
+  const imagen = await leerRetrato(r, deps)
+  if (!imagen) return {estado:'BLOQUEADO', motivo:'Reemplaza la imagen por un JPG, PNG o WebP válido en Producción.'}
   let sujeto = null
   if (equipo.curador.activo) {
     try { sujeto = await (deps.detectar || detectar)(imagen) } catch { /* prueba completa y revisión humana */ }

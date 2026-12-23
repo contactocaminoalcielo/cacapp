@@ -21,6 +21,8 @@ import { RefreshCw, User, Cpu, Lock, Zap, CheckCircle2, Clock, Package, AlertCir
 import ModalPreparaEntrega from '@/components/delivery/ModalPreparaEntrega'
 import FotosDelCliente from '@/components/imagenes/FotosDelCliente'
 import { AltarProduccion } from './studio/Altar'
+import { MemopetProduccion } from './studio/Memopet'
+import { piezaDeFila } from '@/lib/studio'
 import FotoCofreRestos from '@/components/imagenes/FotoCofreRestos'
 import { mapaFotosCofre } from '@/lib/fotoCofreRestos'
 import { cargarItemsCompras, aItemsTablero, ModalItemCompra, MarcaCompra, COMPRA_COLOR, ADICIONAL_COLOR, colorCompra, esAdicional } from '@/components/produccion/ComprasEnProduccion'
@@ -268,6 +270,8 @@ function ModalItem({ item, personal, maquinas, fotos_ok, fotoCofre = null, onClo
         {reqImg && /\baltar\b/i.test([rec?.nombre,rec?.nombre_cliente].join(' ')) &&
           ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
           <AltarProduccion id={item.id} foto={fotos.imagen_cliente_url} />}
+        {reqImg && piezaDeFila(item) === 'memopet' && ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
+          <MemopetProduccion id={item.id} foto={fotos.imagen_cliente_url || fotos.imagenes_cliente_urls?.[0]} />}
 
         {/* Foto para el cofre cenizario de los restos cálcicos (Compets, migr.
             205). Va SIEMPRE que exista, sin depender de que este ítem lleve

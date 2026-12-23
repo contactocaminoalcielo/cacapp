@@ -1,6 +1,7 @@
 // Piezas de interfaz propias del Studio: interruptor, dial, avatar de agente
 // y las ilustraciones. Todo dibujado en SVG/CSS — sin imágenes que cargar.
 import { Minus, Plus } from 'lucide-react'
+import { ALTO, ANCHO, CORAZON } from '../../../orbit-backend/src/memopet-geometria.js'
 
 // ─── Interruptor ─────────────────────────────────────────────────────────────
 export function Interruptor({ activo, onChange, etiqueta, color = '#1A5CD8', disabled = false }) {
@@ -203,6 +204,16 @@ export function ArtePieza({ pieza, c = '#1A5CD8', s = '#DBEAFE' }) {
       {/* planta */}
       <path d="M34 78 l3 -16 h12 l3 16z" fill="#F5C842" opacity=".9" />
       <path d="M43 62 q-10 -8 -6 -20 q8 6 6 20z M43 62 q10 -6 8 -18 q-9 4 -8 18z" fill="#4C9A6A" />
+    </svg>
+  )
+  if (pieza === 'memopet') return (
+    <svg {...marco}>
+      <ellipse cx="80" cy="92" rx="48" ry="5" fill="#0B1D4F" opacity=".08" />
+      <g transform={`translate(80 49) scale(1.16) translate(${-ANCHO/2} ${-ALTO/2})`}>
+        <path d={CORAZON} fill={s} stroke={c} strokeWidth="8" />
+        <path d={CORAZON} fill={s} stroke="#fff" strokeWidth="4" />
+        <Huella x={ANCHO/2} y={ALTO/2 - 2} s="1.35" fill={c} />
+      </g>
     </svg>
   )
   if (pieza === 'postales') return (

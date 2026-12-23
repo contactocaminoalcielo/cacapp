@@ -3,7 +3,9 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, Check, Ruler } from 'lucide-react'
 import { ESTILOS, FORMATOS, PALETAS, TIPOGRAFIAS } from '@/lib/studio'
-import { Interruptor } from './ui'
+import { ArtePieza, Interruptor } from './ui'
+import { ALTO, ANCHO } from '../../../orbit-backend/src/memopet-geometria.js'
+import { Button } from '@/components/ui/button'
 import VistaLibro, { VISTAS } from './VistaLibro'
 import BarraGuardar from './BarraGuardar'
 import { DisenoAltar } from './Altar'
@@ -42,6 +44,24 @@ function Numero({ etiqueta, unidad, valor, min, max, onChange }) {
   )
 }
 
+function DisenoMemopet({ abrirCola, sucio }) {
+  const medida = mm => mm.toLocaleString('es-CO', { maximumFractionDigits: 2 })
+  return (
+    <section className="studio-card grid items-center gap-5 p-5 md:grid-cols-[minmax(220px,1fr)_2fr]">
+      <figure className="rounded-2xl bg-[#FFF3F4] p-4">
+        <div className="h-44"><ArtePieza pieza="memopet" c="#BE455B" s="#F9D1D7" /></div>
+        <figcaption className="text-center text-sm text-slate-700">Abertura del MDF · {medida(ANCHO)} × {medida(ALTO)} mm</figcaption>
+      </figure>
+      <div className="max-w-xl space-y-3 text-sm leading-6 text-slate-700">
+        <h2 className="font-serif text-2xl text-[#0B1D4F]">Memopet</h2>
+        <p>Revisa la foto dentro del corazón de la huella. Si el borde tapa las orejas o el hocico, ajusta el encuadre en la prueba de esa mascota.</p>
+        <p>El PDF incluye la guía de corte, el nombre y el teléfono de contacto. Puedes reunir hasta ocho fotos en una hoja A4. Imprime al 100 % y desactiva el ajuste a la página.</p>
+        <Button className="min-h-11" disabled={sucio} onClick={abrirCola}>Ver Memopets en la cola</Button>
+      </div>
+    </section>
+  )
+}
+
 export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
   const [borrador, setBorrador] = useState(valor)
   useEffect(() => setBorrador(valor), [valor])
@@ -55,10 +75,11 @@ export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
   const fmt = FORMATOS.find(f => f.clave === d.formato) || FORMATOS[0]
   const fotos = piezas.find(p => p.clave === 'photobook')?.fotos
   const interiores = Math.max(1, d.paginas - 2)
+  const seleccion = piezas.find(p => p.clave === pieza && p.etapa === 'disponible')?.clave || 'photobook'
 
   return (
     <div className="space-y-5 pb-16 xl:pb-0">
-      {pieza !== 'altar' && <aside className="studio-card p-5">
+      {seleccion === 'photobook' && <aside className="studio-card p-5">
         <h2 className="font-serif text-xl text-[#0B1D4F]">Photobooks oficiales</h2>
         <p className="mt-1 text-sm text-gray-700">En Cola, Orbit genera Mi fotoaventura, Pasaporte de aventuras y Luz de bosque con las mismas 29 fotos.</p>
         <p className="mt-1 text-xs text-gray-500">Los controles de boceto de esta pantalla solo modifican la vista de prueba. Las tres plantillas de impresión mantienen sus colores, medidas y guías.</p>
@@ -67,8 +88,8 @@ export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
       {/* Qué pieza se está diseñando */}
       <div className="flex flex-wrap items-center gap-2">
         {piezas.map(p => {
-          const disponible = ['photobook','altar'].includes(p.clave)
-          const activa = p.clave === (pieza === 'altar' ? 'altar' : 'photobook')
+          const disponible = p.etapa === 'disponible'
+          const activa = p.clave === seleccion
           return (
             <button type="button" key={p.clave} disabled={!disponible} aria-pressed={activa}
               onClick={() => irA('disenos',p.clave)}
@@ -80,7 +101,8 @@ export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
         })}
       </div>
 
-      {pieza === 'altar' ? <DisenoAltar estilo={borrador.altar.estilo}
+      {seleccion === 'memopet' ? <DisenoMemopet abrirCola={() => irA('cola', 'memopet')} sucio={sucio} /> :
+      seleccion === 'altar' ? <DisenoAltar estilo={borrador.altar.estilo}
         cambiar={estilo => setBorrador(b => ({...b,altar:{...b.altar,estilo}}))}
         abrirCola={() => irA('cola','altar')} sucio={sucio} /> :
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,460px)_minmax(0,1fr)]">

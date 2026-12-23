@@ -1,0 +1,223 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { pool, log } from './db.js'
+import { despertarAltares } from './studio-altares.js'
+import {
+  ajustesMemopetValidos, elaborarMemopet, fuenteMemopet, imprimirLoteMemopets, reglasMemopet,
+} from './memopet.js'
+
+const uuid = s => typeof s === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(s)
+const MAX_BYTES_LOTE = 40 * 1024 * 1024
+
+// El contacto es el de la familia que recibe la solicitud de fotos.
+// Solo se quita el prefijo colombiano si quedan los diez dígitos nacionales.
+function contacto(...numeros) {
+  for (const valor of numeros) {
+    const n = String(valor || '').trim().replace(/[\s().-]/g,'')
+    if (/^\+?57\d{10}$/.test(n)) return n.slice(-10)
+    if (/^\+?\d{7,15}$/.test(n)) return n
+  }
+  return null
+}
+
+// La misma cola que ve Studio, con el último trabajo y los datos actuales de
+// la ficha. El portal, las ofertas aceptadas y los reemplazos convergen aquí.
+// Para reutilizar una foto (migr. 220), se exige trazabilidad en Producción y
+// que figure en otra línea del propio servicio. El motor valida además la URL.
+async function pedidos(db, { ids = null, archivo, soloConFoto = false } = {}) {
+  let binario = ''
+  if (archivo === 'lote') {
+    // Limitar el peso antes de transferir a Node y componer en memoria.
+    binario = `, CASE WHEN sum(octet_length(t.pdf)) OVER () <= ${MAX_BYTES_LOTE} THEN t.pdf END AS binario`
+  } else if (archivo === 'original' || archivo === 'pdf') {
+    binario = ', t.' + archivo + ' AS binario'
+  }
+  const {rows} = await db.query(`
+    SELECT sr.id, s.id AS servicio, m.id_mascota AS mascota, m.nombre, c.whatsapp, c.telefono,
+           coalesce(sr.cantidad,1)::int AS cantidad,
+           array(SELECT DISTINCT u FROM unnest(array_append(sr.imagenes_cliente_urls,sr.imagen_cliente_url)) u
+                 WHERE nullif(u,'') IS NOT NULL ORDER BY u) AS fotos,
+           (SELECT o.oferta_id FROM public.oferta_respuestas o
+             WHERE o.servicio_recordatorio_id=sr.id AND o.servicio_id=s.id LIMIT 1) AS oferta,
+           EXISTS (SELECT 1 FROM public.produccion_imagen_log l
+                    JOIN public.servicio_recordatorios origen ON origen.servicio_id=s.id AND origen.id<>sr.id
+                   WHERE l.servicio_recordatorio_id=sr.id AND l.servicio_id=s.id AND l.cambiado_por IS NOT NULL
+                     AND l.url_nueva=coalesce(sr.imagen_cliente_url,sr.imagenes_cliente_urls[1])
+                     AND origen.origen IS DISTINCT FROM 'REMOVIDO' AND origen.estado<>'NA'
+                     AND (l.url_nueva=origen.imagen_cliente_url OR l.url_nueva=ANY(origen.imagenes_cliente_urls))
+           ) AS reutilizada,
+           (SELECT valor FROM public.studio_config WHERE clave='agentes') AS config,
+           t.numero, t.version, t.fuente, t.foto_clave, t.estado, t.ajustes, t.encuadre,
+           t.motivo, t.informe, t.intentos,
+           (t.estado='GENERANDO' AND t.actualizado < now()-interval '5 minutes') AS interrumpido,
+           (t.estado='ERROR' AND t.actualizado < now()-interval '2 minutes') AS reintentar
+           ${binario}
+      FROM public.servicio_recordatorios sr
+      JOIN public.recordatorios r ON r.id=sr.recordatorio_id
+      JOIN public.servicios s ON s.id=sr.servicio_id
+      JOIN public.mascotas m ON m.id_mascota=s.mascota_id
+      LEFT JOIN public.clientes c ON c.id_cliente=m.cliente_id
+      LEFT JOIN LATERAL (SELECT * FROM public.studio_memopets WHERE item=sr.id ORDER BY numero DESC LIMIT 1) t ON true
+     WHERE ($1::uuid[] IS NULL OR sr.id=ANY($1::uuid[]))
+       ${soloConFoto ? 'AND (sr.imagen_cliente_url IS NOT NULL OR cardinality(sr.imagenes_cliente_urls)>0)' : ''}
+       AND sr.estado IN ('PENDIENTE','EN_PROCESO') AND sr.origen IS DISTINCT FROM 'REMOVIDO'
+       AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND s.fecha_ingreso >= DATE '2026-06-09'
+       AND r.requiere_imagen IS TRUE AND r.solo_nombre IS NOT TRUE AND r.max_fotos>0
+       AND (r.nombre ~* '\\mmemo\\s*pets?\\M' OR r.nombre_cliente ~* '\\mmemo\\s*pets?\\M')
+     ORDER BY (t.estado='EN_COLA') DESC NULLS LAST, s.fecha_limite_entrega NULLS LAST, sr.id`, [ids])
+
+  return rows.map(r => {
+    r.contacto = contacto(r.whatsapp,r.telefono)
+    const reglas = reglasMemopet(r.config)
+    const clave = createHash('sha256').update(JSON.stringify(r.fotos)).digest('hex')
+    if (r.foto_clave !== clave) r.ajustes = null
+    r.foto_clave = clave
+    const vigente = r.fuente === fuenteMemopet(r,reglas)
+    if (r.interrumpido) {
+      r.estado = 'ERROR'
+      r.motivo = 'La generación anterior se interrumpió.'
+      r.reintentar = true
+    }
+    const estado = !r.fotos.length ? 'SIN_FOTO' : vigente ? r.estado : reglas.automatico ? 'PENDIENTE' : 'PAUSADO'
+    return {r, reglas, vigente, estado}
+  })
+}
+
+function resumen({r, vigente, estado}) {
+  return {
+    id:r.id, version:vigente ? r.version : null, estado,
+    nombre:r.nombre, contacto:r.contacto, cantidad:r.cantidad, ajustes:r.ajustes,
+    encuadre:vigente ? r.encuadre : null, motivo:vigente ? r.motivo : null, informe:vigente ? r.informe : [],
+  }
+}
+
+// Cada ajuste y reintento tiene una versión nueva. La clave (item,numero)
+// impide reclamar dos veces el mismo trabajo incluso con lectores simultáneos.
+async function reservar(db, {r, reglas, vigente, estado}, manual = false) {
+  if (!manual && estado === 'EN_COLA') {
+    const {rowCount} = await db.query(`UPDATE public.studio_memopets SET estado='GENERANDO', actualizado=now()
+      WHERE item=$1 AND version=$2 AND estado='EN_COLA'
+      AND numero=(SELECT max(numero) FROM public.studio_memopets WHERE item=$1)`,[r.id,r.version])
+    return rowCount ? r.version : null
+  }
+  const version = randomUUID()
+  const {rowCount} = await db.query(`
+    INSERT INTO public.studio_memopets (item,numero,fuente,version,intentos,estado,ajustes,foto_clave)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(item,numero) DO NOTHING`,
+    [r.id,(r.numero || 0)+1,fuenteMemopet(r,reglas),version,vigente && !manual ? r.intentos+1 : 1,
+      manual ? 'EN_COLA' : 'GENERANDO',r.ajustes,r.foto_clave])
+  return rowCount ? version : null
+}
+
+export async function procesarMemopets(db = pool, elaborar = elaborarMemopet) {
+  for (const p of await pedidos(db,{soloConFoto:true})) {
+    const {r, reglas, estado, vigente} = p
+    const reintento = vigente && r.reintentar && r.intentos < 3
+    if (estado !== 'EN_COLA' && !(reglas.automatico && (estado === 'PENDIENTE' || reintento))) continue
+    const version = await reservar(db,p)
+    if (!version) continue
+    const inicio = Date.now()
+    let resultado
+    try {
+      resultado = await elaborar(r,reglas)
+    } catch (e) {
+      log('[studio/memopet] generar', e.code || e.name)
+      resultado = {estado:'ERROR',motivo:'No se completó el PDF. Comprueba la foto y vuelve a intentar.'}
+    }
+    await db.query(`UPDATE public.studio_memopets SET estado=$3, informe=$4::jsonb, motivo=$5,
+      pdf=$6, original=$7, encuadre=$8, duracion_ms=$9, actualizado=now(),
+      aprobado_en=CASE WHEN $3='APROBADO' THEN now() END
+      WHERE item=$1 AND version=$2 AND estado='GENERANDO'`,
+    [r.id,version,resultado.estado,JSON.stringify(resultado.informe || []),resultado.motivo,
+      resultado.pdf,resultado.original,resultado.encuadre,Date.now()-inicio])
+    return 1
+  }
+  return 0
+}
+
+export function rutasMemopets(app, auth, rol, db = pool) {
+  const base = '/studio/memopets'
+  const coord = rol('ADMIN','COORDINADOR')
+  const produccion = rol('ADMIN','COORDINADOR','PRODUCTOR')
+  const ruta = (accion, fn) => async (req,res) => {
+    res.set('Cache-Control','private, no-store')
+    try {
+      if (!req.params.id) return await fn(null,req,res)
+      if (!uuid(req.params.id)) return res.status(400).json({error:'Identificador de Memopet inválido.'})
+      const [p] = await pedidos(db,{ids:[req.params.id],archivo:accion})
+      if (!p) return res.status(404).json({error:'Este Memopet ya no está pendiente en Producción.'})
+      if (accion !== 'detalle') {
+        const version = req.method === 'POST' ? req.body?.version : req.query.version
+        if ((accion !== 'generar' && !p.vigente) || (version ?? null) !== resumen(p).version)
+          return res.status(409).json({error:'Cambió el Memopet. Actualiza y revisa la nueva prueba.'})
+      }
+      return await fn(p,req,res)
+    } catch (e) {
+      log('[studio/memopet]', accion, e.code || e.name)
+      return res.status(503).json({error:'No se pudo completar la operación. Verifica el taller de Memopets.'})
+    }
+  }
+
+  app.get(base, auth, coord, ruta('lista',async (_p,_req,res) => res.json((await pedidos(db)).map(resumen))))
+  app.get(base+'/:id', auth, produccion, ruta('detalle',(p,_req,res) => res.json(resumen(p))))
+  app.post(base+'/:id/generar', auth, coord, ruta('generar',async (p,req,res) => {
+    if (!p.r.fotos.length || ['APROBADO','GENERANDO','EN_COLA'].includes(p.estado))
+      return res.status(409).json({error:'Actualiza la pieza antes de volver a generar.'})
+    if (req.body?.ajustes !== undefined) {
+      const restablecer = p.estado === 'BLOQUEADO' && req.body.ajustes?.modo === 'auto'
+      if ((!restablecer && p.estado !== 'REVISION') || !ajustesMemopetValidos(req.body.ajustes))
+        return res.status(400).json({error:'Revisa los ajustes y la versión de la prueba.'})
+      p.r.ajustes = req.body.ajustes
+    } else if (p.estado === 'BLOQUEADO' && p.r.ajustes?.modo === 'manual') {
+      // Una foto fuera de la abertura no tiene prueba editable. El reintento
+      // debe volver al encuadre automático para que se pueda corregir.
+      p.r.ajustes = null
+    }
+    const version = await reservar(db,p,true)
+    if (!version) return res.status(409).json({error:'Otro proceso ya tomó esta versión.'})
+    void despertarAltares(db)
+    return res.status(202).json({estado:'EN_COLA',version})
+  }))
+  app.post(base+'/:id/aprobar', auth, coord, ruta('aprobar',async (p,req,res) => {
+    const {rowCount} = await db.query(`UPDATE public.studio_memopets SET estado='APROBADO',
+      aprobado_por=$3, aprobado_en=now(), actualizado=now()
+      WHERE item=$1 AND version=$2 AND estado='REVISION'
+        AND numero=(SELECT max(numero) FROM public.studio_memopets WHERE item=$1)`,[p.r.id,p.r.version,req.personal.id])
+    if (!rowCount) return res.status(409).json({error:'Esta prueba ya no está en revisión.'})
+    return res.json({estado:'APROBADO'})
+  }))
+  app.get(base+'/:id/original', auth, coord, ruta('original',(p,_req,res) => {
+    if (!p.r.binario) return res.status(409).json({error:'La foto de referencia aún no está lista.'})
+    return res.type('image/jpeg').send(p.r.binario)
+  }))
+  app.get(base+'/:id/pdf', auth, produccion, ruta('pdf',(p,_req,res) => {
+    if (p.estado !== 'APROBADO' || !p.r.binario)
+      return res.status(409).json({error:'El Memopet aún no está aprobado para imprimir.'})
+    res.set('Content-Disposition',`attachment; filename="memopet-${p.r.id}.pdf"`)
+    return res.type('application/pdf').send(p.r.binario)
+  }))
+
+  let componiendo = false
+  app.post(base+'/lote', auth, produccion, ruta('lote',async (_p,req,res) => {
+    const items = req.body?.items
+    if (!Array.isArray(items) || items.length < 1 || items.length > 8 ||
+        !items.every(i => uuid(i?.id) && uuid(i.version)) ||
+        new Set(items.map(i => i.id.toLowerCase())).size !== items.length)
+      return res.status(400).json({error:'Elige de uno a ocho Memopets distintos con sus versiones.'})
+    if (componiendo) return res.status(503).json({error:'Se está preparando otro lote. Inténtalo en unos segundos.'})
+    componiendo = true
+    try {
+      // Leer todas las versiones y sus PDF aprobados en una sola consulta.
+      // Conservar el orden seleccionado y todas las copias de cada pedido.
+      const ids = items.map(i => i.id.toLowerCase())
+      const actuales = await pedidos(db,{ids,archivo:'lote'})
+      const lote = ids.map(id => actuales.find(p => p.r.id === id))
+      if (lote.some((p,i) => !p?.vigente || p.estado !== 'APROBADO' || p.r.version !== items[i].version.toLowerCase()))
+        return res.status(409).json({error:'Algún Memopet cambió o aún no está aprobado. Actualiza la lista.'})
+      if (lote.some(p => !p.r.binario) || lote.reduce((n,p) => n+p.r.cantidad,0)>40)
+        return res.status(413).json({error:'Divide el lote en partes de hasta 40 copias y 40 MB.'})
+      const pdf = await imprimirLoteMemopets(lote.map(p => p.r.binario))
+      res.set('Content-Disposition','attachment; filename="memopets.pdf"')
+      return res.type('application/pdf').send(pdf)
+    } finally { componiendo = false }
+  }))
+}

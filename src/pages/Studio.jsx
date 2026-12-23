@@ -4,7 +4,7 @@
 // diseña a mano. La meta es que los agentes de IA los diseñen a partir de las
 // fotos que sube la familia y que el equipo solo imprima, arme y entregue.
 //
-// Los altares y photobooks se revisan en la cola sin cambiar el estado de Producción.
+// Los diseños se revisan en la cola sin cambiar el estado de Producción.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
@@ -144,7 +144,9 @@ function Taller({ personalData }) {
         )}
         {vista === 'agentes' && <Agentes valor={config.agentes} onGuardar={v => guardar('agentes', v)} />}
         {vista === 'disenos' && <Disenos valor={config.disenos} piezas={piezas} pieza={params.get('pieza')} irA={irA} onGuardar={v => guardar('disenos', v)} />}
-        {vista === 'cola' && <Cola cola={cola} inicial={params.get('pieza')} pruebaId={pruebaId} cargando={cargando} error={errorCola} recargar={cargarDatos} />}
+        {vista === 'cola' && <Cola cola={cola} inicial={params.get('pieza')} pruebaId={pruebaId} cargando={cargando}
+          error={errorCola} recargar={cargarDatos}
+          onFiltrar={pieza => setParams(pieza === 'todas' ? { v: 'cola' } : { v: 'cola', pieza }, { replace: true })} />}
       </div>
     </>
   )
