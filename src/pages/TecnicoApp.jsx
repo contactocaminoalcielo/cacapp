@@ -7,6 +7,7 @@ import { db, dbIn, dbTodo } from '@/lib/supabase'
 import { FECHA_CORTE } from '@/lib/constants'
 import { petEmoji, fmt, waLink, calcularEstadoVet, hoyLocalISO, parseDate } from '@/lib/utils'
 import { useAuth } from '@/contexts/AuthContext'
+import { getRoleConfig } from '@/lib/roles'
 import { crearNotificacion } from '@/lib/notificaciones'
 import {
   Phone, MapPin, Clock, CheckCircle, LogOut, Bell,
@@ -3665,9 +3666,11 @@ export default function TecnicoApp() {
             </button>
           </div>
         </div>
-        <Link to="/studio" className="relative mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl bg-white/10 px-3 text-sm font-semibold text-white no-underline active:bg-white/20">
-          <Wand2 size={16} aria-hidden /> Orbit Studio
-        </Link>
+        {getRoleConfig(tecnico?.rol).routes.has('/studio') && (
+          <Link to="/studio" className="relative mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl bg-white/10 px-3 text-sm font-semibold text-white no-underline active:bg-white/20">
+            <Wand2 size={16} aria-hidden /> Orbit Studio
+          </Link>
+        )}
       </div>
 
       {queryErr && (

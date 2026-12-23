@@ -2,7 +2,7 @@
 
 ## Operación
 
-Todos los roles pueden entrar a Orbit Studio. El acceso está en Producción en el menú general, en el menú del CRM y en la cabecera de la aplicación de campo. Administración y Coordinación gestionan los diseños y la impresión. Los demás roles consultan la cola y el avance de los photobooks sin cargar las fotos ni los datos de las familias.
+Todos los roles menos TECNICO pueden entrar a Orbit Studio (David lo quitó de los técnicos el 23-dic-2026). El acceso está en Producción en el menú general, en el menú del CRM y en la cabecera de la aplicación de campo (solo MENSAJERO). Administración y Coordinación gestionan los diseños y la impresión. Los demás roles consultan la cola y el avance de los photobooks sin cargar las fotos ni los datos de las familias.
 
 En **Studio → Agentes**, el piloto automático es compartido con el altar. Respeta el valor guardado y viene activo si no hay una preferencia. Cuando la familia confirma el formulario con 29 fotos de un photobook, el pedido queda en la cola una sola vez. El disparador actúa al pasar la fecha de recepción de vacía a informada. Activarlo no procesa pedidos antiguos.
 

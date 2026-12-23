@@ -36,10 +36,11 @@ const ACCESO_TOTAL = {
 export const ROLE_CONFIG = {
   ADMIN:       ACCESO_TOTAL,
   COORDINADOR: ACCESO_TOTAL,
+  // Sin Studio a propósito (David, 23-dic-2026): al técnico no le sirve en campo.
   TECNICO: {
     isTecnico:  true,
     redirectTo: '/tecnico',
-    routes:     new Set(['/studio']),
+    routes:     new Set([]),
   },
   MENSAJERO: {
     isTecnico:  true,
