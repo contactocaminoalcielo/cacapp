@@ -28,6 +28,9 @@ test('Turno de Bogotá, publicación sin generación, privacidad y fallos sin te
   assert.equal(filas.length,1)
   assert.equal(filas[0].motivo,'rostro')
   assert.equal(filas[0].corte,corte)
+  const instante=new Date(t.inicio+416)
+  const mem=movimientos(t,[{...pieza,tipo:'MEMORIAL',estado:'ERROR',updated_at:instante}],new Map())
+  assert.equal(mem[0].momento,instante.toISOString())
   assert(!JSON.stringify(filas).includes('cliente'))
   assert.equal(movimientos(t,[pieza],new Map([['VIDEO/'+servicio,{...j,updated:t.fin/1000}]])).length,0)
 })
@@ -85,11 +88,11 @@ test('Base real, cierre atómico, consulta por noche y mascota, paginación y bl
     INSERT INTO mascotas VALUES(1,'Lúna'),(2,'Bruno');
     INSERT INTO servicios VALUES('${servicio}',1,'EN_PRODUCCION','2026-12-21');
     INSERT INTO servicio_recordatorios SELECT '${servicio}',k,'PLAN','EN_PROCESO' FROM generate_series(1,3) k;
-    INSERT INTO piezas_digitales VALUES('${servicio}','MEMORIAL','ERROR',null,null,'1080x1920','${fecha(3)}');`)
+    INSERT INTO piezas_digitales VALUES('${servicio}','MEMORIAL','ERROR',null,null,'1080x1920','${fecha(3.416)}');`)
   const migration=await readFile(new URL('../migrations/264_historial_nocturno.sql',import.meta.url),'utf8')
   await db.exec(migration)
   await db.exec(migration)
-  const pet=[pieza,{...pieza,tipo:'MEMORIAL',estado:'ERROR',updated_at:fecha(3)},
+  const pet=[pieza,{...pieza,tipo:'MEMORIAL',estado:'ERROR',updated_at:new Date(fecha(3.416))},
     {...pieza,tipo:'SHORT',estado:'PUBLICADO',publicado_en:fecha(90),enlace:'https://www.youtube.com/watch?v=01234567890',origen:'auto'}]
   const resumenActual=resumen(t,pet,cola,[])
   const filas=movimientos(t,pet,cola)

@@ -34,7 +34,8 @@ function revision(d,j){
 
 export function movimientos(turno,items,motores){
   const dentro=t=>t>=turno.inicio&&t<turno.fin
-  const fecha=t=>t?Date.parse(t):0
+  // pg devuelve Date. Date.parse(Date) pasa por toString() y pierde los milisegundos.
+  const fecha=t=>t instanceof Date?t.getTime():t?Date.parse(t):0
   const vistos=new Set(),filas=[]
   for(const d of items){
     const key=d.tipo+'/'+d.servicio
