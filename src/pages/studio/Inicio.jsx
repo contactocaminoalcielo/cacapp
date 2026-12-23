@@ -1,10 +1,11 @@
-// Studio › Inicio. La portada: saludo, la línea de producción del photobook,
-// las piezas que se van a automatizar y, a la derecha, el equipo y la cola.
+import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { ArrowRight, Camera, FileCheck2, Info, Lock, LockOpen, Sparkles } from 'lucide-react'
+import { ArrowRight, Clock3, ShieldCheck } from 'lucide-react'
 import { AGENTES, piezaDeFila, PIEZAS, tieneFotos } from '@/lib/studio'
 import { cardVariants, CARD_TRANSITION, staggerContainer } from '@/lib/motion'
-import { ArteHero, ArtePieza, AvatarAgente, Etiqueta } from './ui'
+import { ArtePieza, AvatarAgente, Etiqueta } from './ui'
+import InformeNoche from './InformeNoche'
+import './inicio.css'
 
 const COLOR_PIEZA = {
   photobook:     ['#1A5CD8', '#DBEAFE', '#F1F6FF'],
@@ -15,122 +16,82 @@ const COLOR_PIEZA = {
 }
 const COLOR_OTRA = ['#475569', '#E2E8F0', '#F8FAFC']
 
-function Dato({ valor, texto }) {
-  return (
-    <div className="rounded-2xl px-4 py-3" style={{ background: 'rgba(255,255,255,.10)', border: '1px solid rgba(255,255,255,.14)' }}>
-      <div className="text-[24px] font-extrabold leading-none tabular">{valor}</div>
-      <div className="mt-1 text-[11px] font-semibold text-white/70">{texto}</div>
+const TAREAS = {
+  curador: 'Localiza la mascota y comprueba el detalle de la foto. En el photobook analiza las 29 imágenes.',
+  director: 'Comprueba la plantilla del altar y el brillo de la foto en la zona visible del Memopet.',
+  maquetador: 'Ajusta la foto al marco y deja espacio para las orejas y el hocico.',
+  redactor: 'Comprueba el nombre y los datos de la ficha que acompañan la foto.',
+  revisor: 'Verifica la resolución de impresión y avisa si el texto resulta demasiado pequeño.',
+  preprensa: 'Prepara el PDF con las medidas de la pieza y la cantidad de copias del pedido.',
+}
+
+function Equipo({ agentes, irA }) {
+  const { equipo, general } = agentes
+  const activos = AGENTES.filter(a => equipo[a.clave]?.activo).length
+  const [seleccion, setSeleccion] = useState(null)
+  return <section className="studio-card min-w-0 p-4 sm:px-6" aria-labelledby="studio-equipo">
+    <div className="flex flex-wrap items-center justify-between gap-x-3">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <h2 className="text-base font-bold text-[#0B1D4F]" id="studio-equipo">Equipo de agentes</h2>
+        <span className="text-[13px] text-slate-600">{activos} de {AGENTES.length} activos</span>
+      </div>
+      <button type="button" onClick={() => irA('agentes')}
+        className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[13px] font-bold text-[#174daa] hover:bg-blue-50">
+        Configurar agentes <ArrowRight aria-hidden size={15}/>
+      </button>
     </div>
-  )
+    <ol className="studio-equipo-lista my-2 grid gap-2">
+      {AGENTES.map(a => {
+        const activo = !!equipo[a.clave]?.activo
+        const elegido = seleccion?.clave === a.clave
+        return <li key={a.clave} className="min-w-0">
+          <button type="button" aria-expanded={elegido} aria-controls="studio-tarea"
+            onClick={() => setSeleccion(elegido ? null : a)}
+            className={`flex size-full cursor-pointer flex-col items-center rounded-xl border px-1 py-2.5 text-center hover:bg-blue-50 ${elegido ? 'border-blue-400 bg-blue-50' : 'border-transparent'}`}>
+            <AvatarAgente agente={a} activo={activo} size={44}/>
+            <span className="mt-2 text-[13px] font-bold leading-4 text-[#0B1D4F]">{a.nombre}</span>
+            <span className={`mt-1 text-xs ${activo ? 'text-emerald-800' : 'text-slate-600'}`}>{activo ? 'Activo' : 'Apagado'}</span>
+          </button>
+        </li>
+      })}
+    </ol>
+    <p id="studio-tarea" role="status" hidden={!seleccion} className="mb-3 rounded-xl bg-blue-50 px-3 py-2 text-[13px] leading-5 text-blue-950">
+      {seleccion && <><strong>{seleccion.nombre}</strong> · {TAREAS[seleccion.clave]}</>}
+    </p>
+    <div className="grid gap-3 border-t border-slate-100 pt-3 text-[13px] leading-5 text-slate-700 md:grid-cols-2">
+      <p className="flex items-start gap-2">
+        <Clock3 size={16} aria-hidden className="mt-0.5 shrink-0 text-blue-700"/>
+        <span>{general.autopiloto
+          ? <><strong>Piloto activo.</strong> Altares al recibir la foto. Memopets y photobooks de 10 p. m. a 6 a. m. de Bogotá.</>
+          : <><strong>Piloto en pausa.</strong> Puedes solicitar los diseños desde la cola.</>}</span>
+      </p>
+      <p className="flex items-start gap-2">
+        <ShieldCheck size={17} aria-hidden className="mt-0.5 shrink-0 text-blue-700"/>
+        <span>{general.aprobacion_humana
+          ? <><strong>Aprobación humana.</strong> Revisa la prueba antes de descargar el PDF de imprenta.</>
+          : <><strong>Aprobación automática</strong> de altares y Memopets sin alertas. El equipo elige el photobook.</>}</span>
+      </p>
+    </div>
+  </section>
 }
 
-function Tramo({ vivo }) {
-  // Elástico: ocupa lo que sobre entre dos pasos, así la línea siempre cabe.
-  return <span aria-hidden className={`studio-tramo mt-[20px] ${vivo ? 'studio-tramo--vivo' : ''}`} />
-}
-
-function Paso({ children }) {
-  return <div className="flex w-[78px] shrink-0 flex-col items-center text-center">{children}</div>
-}
-
-function Extremo({ icono: Icono, titulo, nota }) {
-  return (
-    <Paso>
-      <span className="grid h-11 w-11 place-items-center rounded-2xl border border-dashed border-[#B9CBEE] bg-[#F4F7FF] text-[#2A4A8C]">
-        <Icono size={19} />
-      </span>
-      <span className="mt-2 text-[11.5px] font-bold leading-tight text-gray-800">{titulo}</span>
-      <span className="text-[10.5px] leading-tight text-gray-500">{nota}</span>
-    </Paso>
-  )
-}
-
-export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) {
-  const equipo = config.agentes.equipo
-  const encendidos = AGENTES.filter(a => equipo[a.clave]?.activo).length
+export default function Inicio({ nombre, config, piezas, cola, cargando, errorCola, irA }) {
   const conFotos = cola.filter(tieneFotos).length
-  const humana = config.agentes.general.aprobacion_humana
-  const n = v => (cargando ? '…' : v)
-
   return (
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_316px]">
-      <div className="min-w-0 space-y-5">
-
-        {/* ── Encabezado ── */}
-        <section className="studio-hero relative overflow-hidden rounded-[24px] text-white">
-          <div className="relative grid items-center gap-2 p-6 md:grid-cols-[minmax(0,1fr)_260px] md:p-8">
-            <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-[0.14em]"
-                style={{ background: 'rgba(245,200,66,.16)', color: '#F5C842', border: '1px solid rgba(245,200,66,.30)' }}>
-                <Sparkles size={12} /> Orbit Studio
-              </span>
-              <h1 className="mt-3 font-serif text-[30px] leading-[1.1] md:text-[36px]">
-                Hola{nombre ? <>, <em className="not-italic" style={{ color: '#F5C842' }}>{nombre}</em></> : ''}
-              </h1>
-              <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-white/80">
-                Orbit prepara el altar de vida, el Memopet y tres versiones del photobook. Tu equipo revisa los diseños y elige cuál imprimir.
-              </p>
-              <div className="mt-5 grid max-w-md grid-cols-3 gap-2.5">
-                <Dato valor={n(cola.length)} texto="Piezas por diseñar" />
-                <Dato valor={n(conFotos)} texto="Con fotos listas" />
-                <Dato valor={`${encendidos}/${AGENTES.length}`} texto="Agentes encendidos" />
-              </div>
-            </div>
-            <div className="hidden h-[220px] md:block"><ArteHero /></div>
-          </div>
-        </section>
-
-        {/* ── Línea de producción ── */}
-        <section className="studio-card p-5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 className="text-[15px] font-bold text-[#0B1D4F]">Línea del altar de vida</h2>
-              <p className="text-[12px] text-gray-500">De las fotos de la familia al archivo de imprenta, un agente a la vez.</p>
-            </div>
-            <button type="button" onClick={() => irA('agentes')}
-              className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[12px] font-bold text-[#1A5CD8] hover:bg-[#EEF3FF]">
-              Configurar agentes <ArrowRight size={13} />
-            </button>
-          </div>
-
-          <div className="mt-4 overflow-x-auto pb-1">
-            <div className="flex min-w-[660px] items-start">
-              <Extremo icono={Camera} titulo="Fotos" nota="Portal de la familia" />
-              {AGENTES.map((a, i) => {
-                const activo = !!equipo[a.clave]?.activo
-                const previo = i === 0 ? activo : activo && !!equipo[AGENTES[i - 1].clave]?.activo
-                return (
-                  <div key={a.clave} className="contents">
-                    <Tramo vivo={previo} />
-                    <Paso>
-                      <AvatarAgente agente={a} activo={activo} />
-                      <span className="mt-2 text-[11.5px] font-bold leading-tight text-gray-800">{a.nombre}</span>
-                      <span className="text-[10.5px] leading-tight text-gray-500">{activo ? 'Encendido' : 'Apagado'}</span>
-                    </Paso>
-                  </div>
-                )
-              })}
-              <Tramo vivo={encendidos === AGENTES.length} />
-              <Extremo icono={FileCheck2} titulo="PDF" nota="Listo para imprimir" />
-            </div>
-          </div>
-
-          <p className="mt-4 flex gap-2 rounded-xl bg-[#F4F7FF] px-3 py-2.5 text-[12px] leading-relaxed text-[#2A4A8C]">
-            <Info size={15} className="mt-0.5 shrink-0" />
-            <span>{config.agentes.general.autopiloto ? 'Orbit prepara el altar y el Memopet al recibir cada foto. Cuando la familia confirma las 29 fotos del photobook, lo programa de 10 p. m. a 6 a. m. de Bogotá.' : 'Piloto en pausa. Programa los pedidos desde la cola.'}</span>
-          </p>
-        </section>
-
+    <div className="studio-portada space-y-5">
+      <InformeNoche nombre={nombre} irA={irA}/>
+      <Equipo agentes={config.agentes} irA={irA}/>
+      <div className="studio-inicio-produccion grid items-start gap-5">
         {/* ── Piezas ── */}
-        <section>
+        <section className="min-w-0">
           <div className="mb-3 flex items-end justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-bold text-[#0B1D4F]">Piezas del estudio</h2>
-              <p className="text-[12px] text-gray-500">Elige el frente del altar, revisa el encuadre del Memopet o compara los photobooks.</p>
+              <p className="text-[13px] text-slate-600">Elige el frente del altar, revisa el encuadre del Memopet o compara los photobooks.</p>
             </div>
           </div>
           <motion.div variants={staggerContainer} initial="initial" animate="animate"
-            className="grid grid-cols-2 gap-3 md:grid-cols-3">
+            className="studio-piezas-inicio grid gap-3">
             {piezas.map(p => {
               const [c, s, fondo] = COLOR_PIEZA[p.clave] || COLOR_OTRA
               const primera = p.etapa !== 'proxima'
@@ -139,7 +100,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
                 <motion.div key={p.clave} variants={cardVariants} transition={CARD_TRANSITION}>
                   <Caja {...(primera ? { type: 'button', onClick: () => irA(p.clave === 'altar' ? 'disenos' : 'cola', p.clave) } : {})}
                     className={`studio-card group block w-full overflow-hidden text-left ${primera ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lg' : ''}`}
-                    style={primera ? { outline: `2px solid ${c}22`, transition: 'transform .18s ease, box-shadow .18s ease' } : undefined}>
+                    style={primera ? { borderColor: `${c}40`, transition: 'transform .18s ease, box-shadow .18s ease' } : undefined}>
                     <div className="h-[104px] p-2" style={{ background: fondo }}>
                       <ArtePieza pieza={p.clave} c={c} s={s} />
                     </div>
@@ -148,12 +109,12 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
                         <h3 className="truncate text-[13.5px] font-bold text-[#0B1D4F]">{p.nombre}</h3>
                         {primera && <ArrowRight size={14} className="shrink-0 text-[#1A5CD8] transition-transform group-hover:translate-x-0.5" />}
                       </div>
-                      <p className="truncate text-[11.5px] text-gray-500">{p.lema || ' '}</p>
+                      <p className="text-xs text-slate-600">{p.lema || ' '}</p>
                       <div className="mt-2.5 flex flex-wrap gap-1">
                         {p.etapa === 'disponible' ? <Etiqueta tono="verde">PDF disponible</Etiqueta> :
                           <Etiqueta tono={primera ? 'oro' : 'gris'}>{primera ? 'En construcción' : 'Próximamente'}</Etiqueta>}
                         {p.fotos ? <Etiqueta tono="azul">{p.fotos} foto{p.fotos > 1 ? 's' : ''}</Etiqueta> : null}
-                        {p.pendientes > 0 && <Etiqueta tono="ambar">{p.pendientes} por hacer</Etiqueta>}
+                        {!errorCola && p.pendientes > 0 && <Etiqueta tono="ambar">{p.pendientes} por hacer</Etiqueta>}
                       </div>
                     </div>
                   </Caja>
@@ -162,41 +123,16 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
             })}
           </motion.div>
         </section>
-      </div>
-
-      {/* ── Columna derecha ── */}
-      <aside className="space-y-5">
-        <section className="studio-card p-5">
+        <aside className="studio-card min-w-0 p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-bold text-[#0B1D4F]">Equipo</h2>
-            <button type="button" onClick={() => irA('agentes')} className="cursor-pointer rounded-md px-1.5 py-1 text-[11.5px] font-bold text-gray-400 hover:text-[#1A5CD8]">Editar</button>
+            <h2 className="text-[15px] font-bold text-[#0B1D4F]">Cola actual</h2>
+            <button type="button" onClick={() => irA('cola')} className="min-h-11 cursor-pointer rounded-lg px-2 text-[13px] font-bold text-[#174daa] hover:bg-blue-50">Ver toda</button>
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-x-2 gap-y-4">
-            {AGENTES.map(a => (
-              <button type="button" key={a.clave} onClick={() => irA('agentes')} title={a.descripcion}
-                className="flex cursor-pointer flex-col items-center rounded-xl py-1 text-center hover:bg-gray-50">
-                <AvatarAgente agente={a} activo={!!equipo[a.clave]?.activo} size={48} />
-                <span className="mt-1.5 text-[11.5px] font-bold leading-tight text-gray-800">{a.nombre}</span>
-                <span className="text-[10px] leading-tight text-gray-400">{a.rol}</span>
-              </button>
-            ))}
-          </div>
-          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-gray-100 bg-gray-50 px-3 py-2.5">
-            {humana ? <Lock size={15} className="mt-0.5 shrink-0 text-emerald-600" /> : <LockOpen size={15} className="mt-0.5 shrink-0 text-amber-600" />}
-            <p className="text-[11.5px] leading-snug text-gray-600">
-              <strong className="text-gray-800">{humana ? 'Aprobación humana activa.' : 'Aprobación automática de altares y Memopets sin alertas.'}</strong>{' '}
-              {humana ? 'Revisa la prueba antes de descargar el PDF.' : 'El equipo siempre elige el photobook antes de descargar el pliego.'}
-            </p>
-          </div>
-        </section>
-
-        <section className="studio-card p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-bold text-[#0B1D4F]">En cola</h2>
-            <button type="button" onClick={() => irA('cola')} className="cursor-pointer rounded-md px-1.5 py-1 text-[11.5px] font-bold text-gray-400 hover:text-[#1A5CD8]">Ver todo</button>
-          </div>
+          {!cargando && !errorCola && cola.length > 0 && <p className="text-[13px] text-slate-600">{conFotos} de {cola.length} con fotos</p>}
           {cargando ? (
             <div className="mt-4 space-y-2">{[0, 1, 2].map(i => <div key={i} className="skeleton h-10 rounded-xl" />)}</div>
+          ) : errorCola ? (
+            <p role="alert" className="text-sm text-amber-900">No se pudo cargar la cola actual.</p>
           ) : !cola.length ? (
             <p className="mt-4 rounded-xl bg-gray-50 px-3 py-5 text-center text-[12px] text-gray-500">No hay piezas con foto por diseñar.</p>
           ) : (
@@ -220,8 +156,8 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
               })}
             </ul>
           )}
-        </section>
-      </aside>
+        </aside>
+      </div>
     </div>
   )
 }

@@ -65,7 +65,7 @@ export default function Agentes({ valor, onGuardar }) {
           texto="Mantenla activa hasta comprobar la impresión del altar y el encaje del Memopet en el MDF. Si la desactivas, solo se aprueban pruebas sin avisos y sin encuadre manual. El equipo sigue eligiendo el photobook."
           activo={borrador.general.aprobacion_humana} onChange={v => general('aprobacion_humana', v)} />
         <Regla icono={Rocket} color="#7C4DDB" titulo="Piloto automático"
-          texto="Preparar el altar y el Memopet al recibir cada foto. Programar los tres diseños del photobook para el turno nocturno al confirmar las 29 fotos."
+          texto="Preparar el altar al recibir la foto. Programar los Memopets y los photobooks con sus 29 fotos para el turno de 10 p. m. a 6 a. m. de Bogotá."
           activo={borrador.general.autopiloto} onChange={v => general('autopiloto', v)} />
       </section>
 

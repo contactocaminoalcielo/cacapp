@@ -263,7 +263,7 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
         <div>
           <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">Por diseñar</h2>
           <p className="mt-1 max-w-xl text-[13px] text-gray-600">
-            {filtro === 'memopet' ? 'Comprueba que las orejas y el hocico queden dentro del corazón. Revisa el nombre y el teléfono antes de aprobar cada prueba.'
+            {filtro === 'memopet' ? 'El turno automático va de 10 p. m. a 6 a. m. de Bogotá. Para adelantar un pedido, ábrelo y elige «Generar ahora».'
               : filtro === 'photobook' ? 'Orbit genera los tres diseños de 29 fotos entre las 10 p. m. y las 6 a. m. de Bogotá. Elige uno para descargar el PDF de dos páginas con guías de corte.'
               : 'Revisa las pruebas y descarga los PDF aprobados. En Producción puedes actualizar el estado de cada pedido.'}
           </p>

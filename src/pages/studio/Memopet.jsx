@@ -9,7 +9,7 @@ import {
 } from '../../../orbit-backend/src/memopet-geometria.js'
 
 export const TITULOS_MEMOPET = {
-  SIN_FOTO:'Esperando foto', PENDIENTE:'En cola', EN_COLA:'En cola', PAUSADO:'Generar', GENERANDO:'Generando…',
+  SIN_FOTO:'Esperando foto', PENDIENTE:'Turno nocturno', EN_COLA:'En cola', PAUSADO:'Generar', GENERANDO:'Generando…',
   REVISION:'Revisar prueba', APROBADO:'PDF aprobado', ERROR:'Reintentar', BLOQUEADO:'Revisar datos',
 }
 
@@ -377,7 +377,11 @@ export function RevisarMemopet({ memopet, actualizar, cerrar }) {
   return <Modal open title={<span className="[overflow-wrap:anywhere]">Memopet de {nombre || 'la mascota'} · {TITULOS_MEMOPET[estado]}</span>} onClose={cerrar} maxWidth="max-w-5xl">
     <div className="space-y-4 text-sm">
       {motivo && <p className="font-semibold text-amber-900">{motivo}</p>}
-      {['PENDIENTE','EN_COLA'].includes(estado) && <p role="status">Orbit generará la prueba en cuanto llegue su turno.</p>}
+      {estado === 'PENDIENTE' && <>
+        <p>Orbit preparará la prueba en el turno de 10 p. m. a 6 a. m. de Bogotá. También puedes adelantar este pedido.</p>
+        <Button type="button" className="min-h-11" disabled={ocupado} onClick={() => accion('generar')}>Generar ahora</Button>
+      </>}
+      {estado === 'EN_COLA' && <p role="status">Orbit generará la prueba en cuanto termine el trabajo en curso.</p>}
       {estado === 'GENERANDO' && <p role="status">Preparando el encuadre y el PDF…</p>}
       {hayPrueba && !original && <p role="status">Cargando la foto…</p>}
       {original?.error && <>

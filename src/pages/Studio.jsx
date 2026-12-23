@@ -140,7 +140,7 @@ function Taller({ personalData }) {
         )}
 
         {vista === 'inicio' && (
-          <Inicio nombre={personalData?.nombre || ''} config={config} piezas={piezas} cola={cola} cargando={cargando} irA={irA} />
+          <Inicio nombre={personalData?.nombre || ''} config={config} piezas={piezas} cola={cola} cargando={cargando} errorCola={errorCola} irA={irA} />
         )}
         {vista === 'agentes' && <Agentes valor={config.agentes} onGuardar={v => guardar('agentes', v)} />}
         {vista === 'disenos' && <Disenos valor={config.disenos} piezas={piezas} pieza={params.get('pieza')} irA={irA} onGuardar={v => guardar('disenos', v)} />}
