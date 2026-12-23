@@ -6,12 +6,27 @@ import {pool} from '../src/db.js'
 import {google} from '../src/cine-google.js'
 import {sql,idFor,read,validate,download} from '../src/cine-cola.js'
 import {sql as sqlShort,identify} from './rules.mjs'
+import {supervisor,registrarCanal} from '../src/supervisor-digital.js'
 import {cierreDiario} from './balance.mjs'
 import {motivos,revision,fuentes,huella,originalesValidos,candidatas} from './reglas.mjs'
 const cerrar=cierreDiario({read,sql,idFor,sqlShort,identify})
 
 const canal=process.env.CANAL
 const youtube=google('/privado',await fs.readFile('/keys/google'))
+const esperaCanal='YouTube pendiente de conexión. Se retomará este corte sin regenerarlo.'
+let listo=false,versionCanal=0
+const comprobar=()=>supervisor(pool,'YOUTUBE',async()=>{
+  await youtube.authorize(canal)
+  return 'OK'
+})
+let salud=comprobar()
+async function canalActual(){
+  // Una autorización nueva no debe esperar al siguiente control programado.
+  const version=await fs.stat('/privado/google.bin').then(s=>s.mtimeMs).catch(()=>0)
+  if(version!==versionCanal){versionCanal=version;salud=comprobar();listo=false}
+  const r=await salud()
+  if(r)listo=r.codigo==='OK'
+}
 const activo=process.env.CALIDAD_ACTIVA==='si' && !!canal
 const servicio=async (id=null,db=pool)=>(await db.query(candidatas,[id])).rows
 async function archivo(file){
@@ -136,7 +151,9 @@ async function guardar(d,o,url,uploadStarted){
 async function procesar(d){
   if(['SUBIENDO','VERIFICAR','PUBLICADO'].includes(d.previa))return
   const o=await datos(d)
-  if(!o||d.anterior===o.corte)return
+  if(!o)return
+  const espera=d.previa==='REVISION'&&d.anterior_detalle===esperaCanal
+  if(d.anterior===o.corte && !(espera && listo))return
   const anotar=(s,t)=>estado(d,o.corte,s,t)
   if(d.tipo!=='MEMORIAL'&&(!d.permiso||!['public','unlisted'].includes(d.visibilidad)))return anotar('PRIVADO',motivos.privado)
   let subiendo=false
@@ -145,7 +162,15 @@ async function procesar(d){
     if(motivo)return anotar('REVISION',motivo)
     await vigente(d,o)
     if(d.tipo==='MEMORIAL')return await guardar(d,o,null)
-    const auth=await youtube.authorize(canal)
+    if(!listo)return await anotar('REVISION',esperaCanal)
+    let auth
+    try{auth=await youtube.authorize(canal)}
+    catch(e){
+      listo=false
+      salud=comprobar()
+      await registrarCanal(pool,'YOUTUBE',e.canal||'VERIFICAR').catch(()=>{})
+      return await anotar('REVISION',esperaCanal)
+    }
     await anotar('SUBIENDO','Aprobado por Calidad. Verificando la carga en YouTube.')
     subiendo=true
     const uploadStarted=Date.now()
@@ -162,6 +187,7 @@ async function ciclo(){
   const db=await pool.connect()
   try{
     if(!(await db.query("SELECT pg_try_advisory_lock(hashtext('calidad-digital-v1')) ok")).rows[0].ok)return
+    await canalActual().catch(()=>{listo=false;console.error('Comprobación de YouTube pendiente')})
     await cerrar(db).catch(()=>console.error('Cierre de digitales pendiente'))
     await db.query("UPDATE public.calidad_digital SET estado='VERIFICAR',detalle='Carga interrumpida. Consultar YouTube Studio.' WHERE estado='SUBIENDO'")
     for(const d of await servicio())try{await procesar(d)}catch{console.error('Revisión pendiente',d.tipo)}

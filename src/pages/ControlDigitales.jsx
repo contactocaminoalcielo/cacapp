@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Clock3, ExternalLink, Film, Instagram, LockKeyhole, Moon, RefreshCw, Search, Youtube } from 'lucide-react'
+import { useConfirm } from '@/contexts/ConfirmContext'
 import { orbitApi } from '@/lib/orbitApi'
 import { Button } from '@/components/ui/button'
 import { buildBoard, duration, selectBoard, states, types, when } from './controlEstados.mjs'
@@ -37,7 +38,7 @@ async function snapshot() {
   return { ...board, missing, ultimo:primary.value.ultimo }
 }
 
-function Detail({ item }) {
+function Detail({ item, retry, pending }) {
   const { state, note, link, published, generated, render, upload, tipo } = item
   const Icon = state === 'error' ? AlertTriangle : state === 'private' ? LockKeyhole :
     state === 'automatic' ? CheckCircle2 : state === 'working' ? Activity : null
@@ -50,6 +51,9 @@ function Detail({ item }) {
       </span>
     </div>
     <p className="text-slate-700 break-words">{note}</p>
+    {item.nuevo===false&&item.sinCorte&&<p className="text-amber-900">Anterior a la publicación automática.</p>}
+    {item.retry && <Button className="min-h-11" variant="secondary" disabled={pending}
+      onClick={()=>retry(item)}>Regenerar {types[tipo].toLowerCase()}</Button>}
     {item.visibilidad && <p className="text-slate-600">YouTube · {item.visibilidad==='public'?'Público':'Oculto'}</p>}
     {(item.ajustada || item.recuperada || item.segundas) && <p className="text-teal-800">
       {[item.ajustada && 'Foto ajustada',item.recuperada && 'Fallo recuperado',item.segundas && 'Segunda lectura visual'].filter(Boolean).join(' · ')}
@@ -122,7 +126,34 @@ function Night({ board, select, pressed }) {
   </section>
 }
 
-export default function ControlDigitales({ services, openOrder }) {
+export default function ControlDigitales({ services, openOrder, vista, disponibles=[], enviar, busy={}, refresh }) {
+  const {confirm}=useConfirm()
+  const [pending,setPending]=useState(false)
+  const [notice,setNotice]=useState('')
+  const [cierre,setCierre]=useState(null)
+  const [enCola,setEnCola]=useState(new Set())
+  const ready=useMemo(()=>new Map(disponibles.map(s=>[s.servicio_id,s])),[disponibles])
+  async function retry(item){
+    if(pending||!item.retry)return
+    const mem=services.find(s=>s.servicio_id===item.servicio)?.piezas?.find(p=>p.tipo==='MEMORIAL')
+    if(item.tipo==='MEMORIAL' && mem?.estado!=='ERROR'){
+      setNotice('El memorial cambió. Actualiza el pedido.');return
+    }
+    if(!await confirm('Se pondrá en la cola nocturna de Bogotá con las fotos del pedido. Esta acción no envía WhatsApp.',
+        {title:'Regenerar '+types[item.tipo].toLowerCase()+' de '+item.mascota,confirmLabel:'Poner en cola'}))return
+    setPending(true)
+    setNotice('')
+    try{
+      const body=mem && item.tipo==='MEMORIAL'?{servicio_id:item.servicio,formato:mem.formato||'1080x1350',ajuste:mem.ajuste_foto||null,fallido:true}:item.retry.body
+      const result=await orbitApi('/digitales/'+item.retry.path,{method:'POST',body})
+      if(item.tipo==='SHORT'&&!['cola','descargando','generando'].includes(result?.state))throw Error('El Short no quedó en cola. Actualiza su estado.')
+      setEnCola(prev=>new Set(prev).add(item.servicio+item.tipo+item.changed))
+      setNotice(types[item.tipo]+' de '+item.mascota+' en cola para el turno nocturno.')
+      setRevision(v=>v+1)
+      await refresh()
+    }catch(e){setNotice(e.message||'No se pudo confirmar el reintento. Actualiza antes de repetir.')}
+    finally{setPending(false)}
+  }
   const [board, setBoard] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -154,9 +185,19 @@ export default function ControlDigitales({ services, openOrder }) {
     run()
     return () => { closed = true; clearTimeout(timer) }
   }, [revision])
-  const result = useMemo(() => board && selectBoard(board, { query, scope, state, type }), [board, query, scope, state, type])
+  useEffect(()=>{
+    if(!vista)return
+    setCierre(vista.fin?vista:null)
+    setScope(vista.fin?'cierre':vista.filtro)
+    setState(['error','private','review'].includes(vista.filtro)?vista.filtro:'')
+    setQuery('');setType('');setPage(1)
+  },[vista])
+  const result = useMemo(() => board && selectBoard(board, { query, scope, state, type, cierre }), [board, query, scope, state, type,cierre])
   const known = useMemo(() => new Set(services.map(s => s.servicio_id)), [services])
   const total = result?.pets.length || 0
+  const pendientes=useMemo(()=>board?.rows.filter(p=>p.sinCorte)||[],[board])
+  const nuevos=pendientes.filter(p=>p.nuevo===true).length
+  const anteriores=pendientes.filter(p=>p.nuevo===false).length
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const current = Math.min(page, pages)
   const start = (current - 1) * pageSize
@@ -171,7 +212,7 @@ export default function ControlDigitales({ services, openOrder }) {
           {board ? 'Última consulta · ' + when(board.now) + ' · Bogotá' : loading ? 'Consultando la producción…' : 'Consulta pendiente'}
         </p>
       </div>
-      <Button className="h-11" variant="secondary" disabled={loading} onClick={() => setRevision(v => v + 1)}>
+      <Button className="h-11" variant="secondary" disabled={loading} onClick={() => {setRevision(v => v + 1);refresh?.()}}>
         <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Actualizar
       </Button>
     </div>
@@ -180,14 +221,24 @@ export default function ControlDigitales({ services, openOrder }) {
       Datos parciales. No se pudo leer la cola de {board.missing.join(' y ')}. Los totales pueden estar incompletos.
     </p>}
     {board && <>
-      <Night board={board} pressed={scope === 'night'} select={() => show(scope === 'night' ? 'all' : 'night')} />
-      <Cierre data={board.ultimo}/>
+      {notice&&<p role="status" className="rounded-xl bg-blue-50 text-blue-950 px-4 py-3">{notice}</p>}
+      {!vista&&<Night board={board} pressed={scope === 'night'} select={() => show(scope === 'night' ? 'all' : 'night')} />}
+      <details open={!vista} className="rounded-xl bg-white border border-slate-200"><summary className="cursor-pointer p-3 text-sm font-medium">Detalle del último cierre y tiempos por producto</summary><Cierre data={board.ultimo}/></details>
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden scroll-mt-20" ref={list}>
         <div className="p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center gap-2 justify-between">
             <h3 className="text-base font-bold text-[#0B1D4F]">Seguimiento por mascota</h3>
             <span aria-live="polite" className="text-sm text-slate-600">{total} pedidos · {state ? result.counts[state] || 0 : result.counts.all} digitales</span>
           </div>
+          {scope==='cierre'&&<p className="text-sm text-slate-600">El resumen conserva las cifras del cierre. La lista refleja el estado actual de cada pieza.</p>}
+          {['faltantes','nuevos','anteriores'].includes(scope)&&<div>
+            <p className="text-sm text-slate-600">Pedidos en proceso con fotos registradas hasta el día del último turno cerrado. Incluye fallos y piezas sin intento registrado.</p>
+            <div className="flex flex-wrap gap-2 mt-2" role="group" aria-label="Sin corte desde la activación de Calidad">
+              {[['faltantes','Todos',pendientes.length],['nuevos','Desde la activación',nuevos],['anteriores','Anteriores',anteriores]].map(([k,txt,n])=>
+                <button key={k} aria-pressed={scope===k} className={'rounded-lg px-3 min-h-11 font-semibold text-sm '+(scope===k?'bg-blue-950 text-white':'bg-slate-100 text-blue-950')}
+                  onClick={()=>show(k)}>{txt} · {n}</button>)}
+            </div>
+          </div>}
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             <label className="relative min-w-0">
               <Search size={16} className="absolute top-3.5 left-3 text-slate-500" />
@@ -195,6 +246,11 @@ export default function ControlDigitales({ services, openOrder }) {
             </label>
             <select className={input} aria-label="Periodo" value={scope} onChange={change(setScope)}>
               <option value="all">Activos e historial reciente</option>
+              {cierre&&<option value="cierre">{({error:'Fallos',generated:'Generados',private:'Privados',review:'En revisión',published:'Publicados'})[cierre.filtro]} · {when(cierre.fin)}</option>}
+              <option value="pendientes">Fallos sin envío</option>
+              <option value="faltantes">Sin corte del último turno o anteriores</option>
+              <option value="nuevos">Sin corte desde la activación</option>
+              <option value="anteriores">Sin corte antes de la activación</option>
               <option value="active">Sin envío registrado</option>
               <option value="night">{board.range.live ? 'Turno en curso' : 'Último turno'}</option>
               <option value="week">Actividad de 7 días</option>
@@ -234,9 +290,11 @@ export default function ControlDigitales({ services, openOrder }) {
                   <p className="text-xs text-slate-600 mt-1">#{group.id.slice(0,8)}{group.sent ? ' · Envío registrado' : ''}</p>
                 </div>
                 {known.has(group.id) && <Button className="md:mt-2 h-11 px-3" variant="secondary" onClick={() => openOrder(group.id)}>Ver pedido</Button>}
+                {!group.sent&&ready.has(group.id)&&<Button className="mt-2 min-h-11" disabled={!!busy['envio:'+group.id]}
+                  onClick={()=>enviar(ready.get(group.id))}>Revisar envío</Button>}
               </div>
               {Object.keys(types).map(k => group.pieces[k] ?
-                <Detail key={k} item={group.pieces[k]} /> :
+                <Detail key={k} item={group.pieces[k]} retry={retry} pending={pending||enCola.has(group.id+k+group.pieces[k].changed)} /> :
                 <span key={k} className="hidden md:block text-slate-400" aria-label="Sin pieza visible">—</span>)}
             </article>)}
           {pages > 1 && <div className="flex flex-wrap gap-2 items-center justify-between p-4 border-t border-slate-200">

@@ -1,3 +1,5 @@
+import { faltaCorte } from '../../orbit-backend/src/supervisor-digital.js'
+import { reintento } from './supervisorDigital.mjs'
 import { youtubeLink } from './shortsGestion.mjs'
 
 export const types = { VIDEO: 'Película', SHORT: 'Short', MEMORIAL: 'Memorial' }
@@ -43,6 +45,7 @@ function status(p, job, link, now) {
   }
   if (q === 'VERIFICAR' || (p.estado === 'PUBLICANDO' && p.fallo))
     return ['error', 'Carga sin confirmar. Verifica ' + (p.tipo === 'MEMORIAL' ? 'Instagram' : 'YouTube Studio') + ' antes de repetir.']
+  if(j==='error'&&p.tipo==='VIDEO'&&/personaje 3D|rostro|parecido/.test(job.error||''))return ['error','Identidad 3D sin confirmar. Revisa raza y fotos del rostro antes de regenerar.']
   if (p.estado === 'ERROR' || ['error','datos','descarga','caducado'].includes(j))
     return ['error', ({ datos:'Revisa el nombre y las tres fotos.', descarga:'Falló la descarga de las fotos.', caducado:'Corte vencido. Requiere regeneración.' })[j] || 'Falló la generación. Revisa los originales y el pedido.']
   if (p.fallo) return ['error', 'Se interrumpió la publicación. Revisa el permiso y la conexión.']
@@ -57,6 +60,7 @@ function status(p, job, link, now) {
   if (p.duplicado) return ['error', 'Hay dos solicitudes para el mismo producto.']
   if (p.reserva || ['cola','en cola','pendiente'].includes(j))
     return ['queue', 'En cola nocturna' + (!p.permiso ? ' · Sin permiso de publicación' : '')]
+  if (job?.template==='retrato-privado')return [p.permiso?'review':'private','Borrador fotográfico privado. Falta confirmar la identidad 3D.']
   if (q === 'REVISION') return ['review', p.detalle || 'Se requiere revisión humana.']
   if (job === null && !q) return ['unknown', 'No se pudo consultar el motor.']
   if (q === 'PRIVADO' || !p.permiso || !p.nuevo) {
@@ -83,7 +87,10 @@ function piece(p, job, now) {
   const problem = state === 'error' ? Math.max(updated, control, Math.round(seconds(job?.at) * 1000)) : 0
   const render = seconds(p.segundos) || seconds(job?.renderSeconds)
   const upload = seconds(p.subida)
-  return { ...p, state, note, link, published, generated, render, upload, problem,
+  const range=night(now)
+  const sinCorte=faltaCorte(p,job,range.live?range.start-day:range.start)
+  return { ...p, state, note, link, published, generated, render, upload, problem, sinCorte,
+    retry:state==='error'?reintento(p,job):null,
     changed: Math.max(published, generated, updated, control, problem), priority: priority.indexOf(state) }
 }
 export function buildBoard({ now, items, VIDEO, SHORT }) {
@@ -106,11 +113,21 @@ export function buildBoard({ now, items, VIDEO, SHORT }) {
 }
 
 const clean = str => str.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
-export function selectBoard(board, { scope, type, state, query }) {
+export function selectBoard(board, { scope, type, state, query, cierre }) {
   const groups = new Map()
   const term = clean(query.trim())
   const counts = { all:0 }
   for (const p of board.rows) {
+    if(scope==='faltantes'&&!p.sinCorte)continue
+    if(scope==='nuevos'&&(!p.sinCorte||p.nuevo!==true))continue
+    if(scope==='anteriores'&&(!p.sinCorte||p.nuevo!==false))continue
+    if(scope==='pendientes'&&(p.enviado || p.state!=='error'))continue
+    if(scope==='cierre'){
+      if(!cierre?.fin)continue
+      const range={start:cierre.fin-8*hour,end:cierre.fin}
+      const t=cierre.filtro==='published'?p.published:cierre.filtro==='error'?p.problem:p.generated
+      if(!during(t,range))continue
+    }
     if (scope === 'night' && !p.night) continue
     if (scope === 'week' && p.changed < board.now - 7 * day) continue
     if (scope === 'active' && p.enviado) continue

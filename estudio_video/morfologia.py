@@ -25,12 +25,13 @@ DOGS={
  'Pastor alemán':(.98,1.18,1,1.09),
  'Dachshund':(.93,1.18,.78,-.94),
 }
-CATS={'Persa':(1.16,.66,.93,.77),'Siamés':(.89,1.08,1,1.12),
+CATS={'American Curl':(.97,1.02,.98,.95),'Persa':(1.16,.66,.93,.77),'Siamés':(.89,1.08,1,1.12),
       'Doméstico de pelo corto':(1,1,1,1),'Maine coon':(1.13,1.04,1,1.09)}
 def key(s):
     return re.sub('[^a-z0-9]','',unicodedata.normalize('NFKD',s or '').encode('ascii','ignore').decode().lower())
 
-ALIASES={'criolla':'criollo','mestizo':'criollo','mestiza':'criollo','buldogfrances':'bulldogfrances','frenchbulldog':'bulldogfrances','frenchie':'bulldogfrances',
+ALIASES={'americancurlpelocorto':'americancurl','americancurldepelocorto':'americancurl',
+ 'americancurlshorthair':'americancurl','criolla':'criollo','mestizo':'criollo','mestiza':'criollo','buldogfrances':'bulldogfrances','frenchbulldog':'bulldogfrances','frenchie':'bulldogfrances',
  'bulldogfrancespuro':'bulldogfrances','frenchpoodle':'poodle','caniche':'poodle','pincher':'pinscher',
  'buldogingles':'bulldogingles','englishbulldog':'bulldogingles',
  'cockerspaniel':'cocker','yorkie':'yorkshireterrier','yorkshire':'yorkshireterrier',
@@ -76,6 +77,9 @@ def adapt(p):
         d['coat']=None
         p['warnings'].append('Sin base de raza compatible o sin dos fotos distintas y claras. Revisar el paisaje sin personaje.')
         return
+    if model['base']=='American Curl':
+        p['privateOnly']=True
+        p['warnings'].append('Verificar en privado el perfil de las orejas del American Curl.')
     if model['base']==FELINO_NEUTRO:
         p.setdefault('breed',None)
         p['privateOnly']=True

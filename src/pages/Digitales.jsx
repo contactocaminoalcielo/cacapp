@@ -5,6 +5,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import CineOrbit from './CineOrbit'
 import ShortsOrbit from './ShortsOrbit'
+import SupervisorDigital from './SupervisorDigital.jsx'
 import ControlDigitales from './ControlDigitales'
 import { MARCO, normalizarAjuste, recorte } from '../../orbit-backend/memorial/encuadre.mjs'
 import Topbar from '@/components/layout/Topbar'
@@ -187,13 +188,25 @@ export default function Digitales() {
   const [params, setParams] = useSearchParams()
   const tab = params.get('shorts') === '1' ? 'shorts' : params.get('videos') === '1' ? 'cine'
     : ['control', 'enviar', 'enviados', 'candidatos'].includes(params.get('tab')) ? params.get('tab') : 'pipeline'
-  const setTab = next => {
+  const [vistaControl,setVistaControl] = useState(null)
+  const setTab = (next,opciones=null) => {
     const query = new URLSearchParams(params)
-    for (const key of ['videos', 'shorts', 'tab']) query.delete(key)
+    for (const key of ['videos', 'shorts', 'tab', 'canal']) query.delete(key)
+    if(next!=='control')setVistaControl(null)
+    if(opciones?.canal)query.set('canal','1')
     if (next === 'cine') query.set('videos', '1')
     else if (next === 'shorts') query.set('shorts', '1')
     else if (next !== 'pipeline') query.set('tab', next)
     setParams(query, { replace: true })
+  }
+  const mostrarSupervisor=(filtro,fin)=>{
+    if(filtro==='canal'){
+      setTab('cine',{canal:true})
+      return
+    }
+    if(filtro==='enviar'){setQ('');setTab('enviar');cargar();return}
+    setVistaControl({filtro,fin})
+    setTab('control')
   }
   const [formato, setFormato] = useState('1080x1350')
   const [candidatos, setCandidatos] = useState([])
@@ -397,6 +410,7 @@ export default function Digitales() {
   const nPieza = useMemo(() => Object.fromEntries(
     ['TODAS', ...TIPOS].map(k => [k, basePieza.filter(pasaPieza(k)).length])), [basePieza])
 
+  const disponibles = useMemo(()=>data.servicios.filter(s=>listoParaEnviar(s)&&!fueEnviado(s)),[data.servicios])
   const listos = useMemo(() => buscados.filter(s => listoParaEnviar(s) && !fueEnviado(s)), [buscados])
   // UN SERVICIO = UNA LÍNEA, y por tanto esta pestaña y el chip "Enviados" del
   // pipeline cuentan exactamente lo mismo: servicios con un envío bueno.
@@ -456,6 +470,7 @@ export default function Digitales() {
           </div>
         )}
 
+        <SupervisorDigital show={mostrarSupervisor} ready={loading?null:disponibles.length}/>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div className="flex gap-1 bg-gray-100 p-1 rounded-xl w-fit flex-wrap">
             {tabs.map(([k, label]) => (
@@ -487,7 +502,8 @@ export default function Digitales() {
           )}
         </div>
 
-        {tab === 'control' ? <ControlDigitales services={data.servicios} openOrder={setDetalleId} />
+        {tab === 'control' ? <ControlDigitales services={data.servicios} openOrder={setDetalleId} vista={vistaControl}
+            disponibles={disponibles} enviar={enviarAuto} busy={busy} refresh={cargar} />
           : tab === 'shorts' ? <ShortsOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} />
           : tab === 'cine' ? <CineOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>
         {/* Buscador + filtros */}

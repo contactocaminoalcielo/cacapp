@@ -14,7 +14,7 @@ const idMeta = valor => typeof valor === 'string' && /^[0-9]+$/.test(valor)
 // Ninguna URL, clave ni respuesta cruda de Meta se escribe en los registros.
 async function graph(path, params, post = false) {
   const token = credencial()
-  if (!token || (post && !estadoIG().ig_configurado)) throw new Error('Instagram en pausa')
+  if (!token || (post && !estadoIG().ig_configurado)) throw Object.assign(new Error('Instagram en pausa'),{canal:token?'INACTIVO':'AUTORIZAR'})
   const datos = new URLSearchParams(params)
   const res = await fetch(ruta + path + (post ? '' : '?' + datos), {
     redirect: 'error', signal: AbortSignal.timeout(25000),
@@ -23,13 +23,13 @@ async function graph(path, params, post = false) {
     body: post ? datos : undefined,
   })
   const json = await res.json()
-  if (!res.ok || json.error) throw new Error('Meta no confirmó la operación')
+  if (!res.ok || json.error) throw Object.assign(new Error('Meta no confirmó la operación'),{canal:json.error?.code===190?'AUTORIZAR':'VERIFICAR'})
   return json
 }
 
 export async function verificarInstagram() {
   const cuenta = await graph(CUENTA, {fields:'id,username'})
-  if (cuenta.id !== CUENTA || cuenta.username !== USUARIO) throw new Error('Cuenta no verificada')
+  if (cuenta.id !== CUENTA || cuenta.username !== USUARIO) throw Object.assign(new Error('Cuenta no verificada'),{canal:'CUENTA'})
   return { cuenta: cuenta.username, ...estadoIG() }
 }
 

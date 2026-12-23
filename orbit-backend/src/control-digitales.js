@@ -27,7 +27,7 @@ WITH cfg AS (
   LEFT JOIN public.piezas_digitales p ON p.servicio_id=r.servicio AND p.tipo=r.tipo
   LEFT JOIN public.calidad_digital q ON q.servicio_id=r.servicio AND q.tipo=r.tipo
 )
-SELECT d.servicio,d.tipo,d.mascota,d.alta,d.fotos,d.proceso,d.duplicado,d.enviado,
+SELECT d.servicio,d.tipo,d.mascota,d.alta,d.fotos,d.proceso,d.duplicado,d.enviado,d.estado_servicio<>'ENTREGADO' vigente,
   d.alta>=d.desde nuevo,d.estado,d.calidad,d.detalle,d.actualizado,d.updated_at,d.generado_en,
   d.aprobado_en,d.publicado_en,d.error IS NOT NULL fallo,
   coalesce(d.control_auto->>'colaNocturna'='true',false) reserva,
@@ -56,12 +56,15 @@ WHERE (d.estado_servicio<>'ENTREGADO' AND NOT d.enviado AND
 ORDER BY d.alta DESC,d.servicio,d.tipo`
 
 let ultimo=null,consultar=0
-export async function controlDigitales(pool) {
-  const { rows } = await pool.query(controlSQL)
+export async function ultimoCierre(pool) {
   if(Date.now()>=consultar){
-    consultar=Date.now()+60000
     const result=await pool.query("SELECT valor FROM public.config_operativa WHERE modulo='BALANCE_DIGITALES' ORDER BY clave DESC LIMIT 1")
     ultimo=result.rows[0]?.valor||null
+    consultar=Date.now()+60000
   }
-  return { now: Date.now(), items: rows, ultimo }
+  return ultimo
+}
+export async function controlDigitales(pool) {
+  const { rows } = await pool.query(controlSQL)
+  return { now: Date.now(), items: rows, ultimo:await ultimoCierre(pool) }
 }

@@ -56,7 +56,10 @@ function Corte({job,run,busy,account,enabled}){
       </div>}
     {job.template==='album-nocturno'&&<p className="text-xs text-stone-600">Álbum oficial · Cierre nocturno de Mono{job.expires?' · Archivo temporal hasta '+new Date(job.expires).toLocaleString('es-CO'):''}</p>}
     {job.quality&&job.verifiedPet&&<p className="flex items-center gap-2 text-sm text-green-800"><CheckCircle2 size={16}/>{format(job.seconds)} · Mascota visible en {job.quality.presence.length} planos animados. Verifique el parecido con las fotos.</p>}
-    {ready&&!job.verifiedPet&&<p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+    {ready&&job.template==='retrato-privado'&&<p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+      Borrador con fotos originales. El parecido 3D sigue sin confirmar. Puedes ver este corte en privado y regenerarlo cuando ajustes las referencias.
+    </p>}
+    {ready&&!job.verifiedPet&&job.template!=='retrato-privado'&&<p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
       Falta verificar la mascota en la portada, las dedicatorias y el cierre. Genere otro corte antes de aprobar o publicar.
     </p>}
     {job.team?.length>0&&<details open className="rounded-lg border p-3 text-sm">
@@ -146,7 +149,7 @@ export default function CineOrbit({services,reload,openOrder,loading}){
     setBusy(true);setMessage('')
     try{
       const result=await orbitApi(base+endpoint,{method:'POST',body})
-      if(endpoint==='google'){window.location.assign(result.url);return}
+      if(endpoint==='google'||endpoint==='reconectar'){window.location.assign(result.url);return}
       await refresh();setMessage(label)
     }catch(e){setMessage(e.message)}finally{setBusy(false)}
   }
@@ -196,9 +199,12 @@ export default function CineOrbit({services,reload,openOrder,loading}){
           {c.digest&&versionPrivada===c.cut&&<Corte key={c.digest} job={c} busy={false}/>}
         </div>)}
       </section>}
-      <details className="bg-white border border-gray-200 p-4 rounded-xl text-sm">
+      <details id="canal-youtube" open={new URLSearchParams(window.location.hash.split('?')[1]).has('canal')} className="bg-white border border-gray-200 p-4 rounded-xl text-sm">
         <summary className="cursor-pointer"><Youtube className="inline text-red-600 mr-2" size={18}/>YouTube · {data.account?.title||'Sin conectar'}{!data.enabled?' · Publicación apagada':''}</summary>
-        {data.admin?data.account?<Button variant="secondary" disabled={busy} onClick={()=>run('desconectar',{},'Canal desconectado de Orbit.')}>Desconectar de Orbit</Button>:
+        {data.admin?data.account?<div className="mt-3 flex flex-wrap items-center gap-3">
+        <p className="w-full text-sm">Para renovar, usa la cuenta que administra este canal y acepta lectura y subida. No hace falta volver a cargar el JSON.</p>
+        <Button disabled={busy} onClick={()=>run('reconectar',{})}>Renovar acceso a YouTube</Button>
+        <Button variant="secondary" disabled={busy} onClick={()=>{if(window.confirm('¿Desconectar el canal y eliminar la conexión guardada? Para renovarla usa «Renovar acceso a YouTube».'))run('desconectar',{},'Canal desconectado de Orbit.')}}>Desconectar de Orbit</Button></div>:
         <div className="mt-3 space-y-3"><p>Activa YouTube Data API v3 en Google Cloud. Crea el cliente OAuth de aplicación web con esta URI exacta.</p>
         <code className="block break-all">{data.redirect}</code>
         <label className="block">Conectar el canal con el JSON de Google <input disabled={busy} type="file" accept=".json" onChange={connect}/></label>

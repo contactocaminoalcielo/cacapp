@@ -6,6 +6,7 @@ import {createReadStream} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {queue,revision,write,read,fail,visiblePet} from './cine-cola.js'
 import {registrarVideoEstudio,consultaSeleccion,huellaSeleccion} from './registro-video.js'
+import {registrarCanal} from './supervisor-digital.js'
 import {redirect} from './cine-google.js'
 
 async function digest(file){
@@ -52,7 +53,8 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
   app.use((_req,res,next)=>{res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});next()})
   app.get('/google/callback',route(async(req,res)=>{
     await google.finish(req.query)
-    res.type('text').send('Canal conectado. Cierra esta pestaña y vuelve a Videos en Digitales.')
+    await registrarCanal(pool,'YOUTUBE','OK').catch(()=>console.error('Lectura de YouTube pendiente'))
+    res.redirect(303,'https://orbit.orbitacac.com/#/digitales?videos=1')
   }))
   app.use(requireAuth,requireRol('COORDINADOR','ADMIN','PRODUCTOR'),express.json({limit:'32kb'}))
   app.get('/proveedores',requireRol('ADMIN'),route(async(_req,res)=>{
@@ -77,13 +79,17 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
   app.post('/google',requireRol('ADMIN'),route(async(req,res)=>{
     res.json({url:google.begin(req.body,req.personal.id)})
   }))
+  app.post('/reconectar',requireRol('ADMIN'),route(async(req,res)=>{
+    res.json({url:await google.reconnect(req.personal.id)})
+  }))
   app.post('/desconectar',requireRol('ADMIN'),route(async(_req,res)=>{
     await google.disconnect()
+    await registrarCanal(pool,'YOUTUBE','AUTORIZAR')
     res.json({ok:true})
   }))
   app.post('/:id/generar',route(async(req,res)=>{
     const p=await jobs.active(req.params.id)
-    await jobs.create(p,req.body?.choice,req.personal.id)
+    await jobs.create(p,req.body?.choice,req.personal.id,req.body?.fallido?{cut:req.body.cut}:null)
     res.json({ok:true})
   }))
   app.get('/correcciones/:cut/:digest',route(async(req,res)=>{

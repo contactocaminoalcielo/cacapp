@@ -8,7 +8,14 @@ export const redirect='https://orbit.orbitacac.com/api/digitales/cine/google/cal
 const api='https://www.googleapis.com/youtube/v3'
 const send=async(url,options={})=>{
   const response=await fetch(url,{signal:AbortSignal.timeout(45000),redirect:'error',...options})
-  if(!response.ok)fail('Google rechazó la solicitud. Revisa la cuenta, los permisos y la cuota.',502)
+  if(!response.ok){
+    const result=await response.json().catch(()=>null)
+    const e=new Error('Google rechazó la solicitud. Revisa la cuenta, los permisos y la cuota.')
+    e.status=502
+    e.safe=true
+    e.canal=['invalid_grant','invalid_client','unauthorized_client'].includes(result?.error)?'AUTORIZAR':'VERIFICAR'
+    throw e
+  }
   return response
 }
 const exchange=async fields=>(await send('https://oauth2.googleapis.com/token',{
@@ -45,23 +52,37 @@ export function google(dir,key){
       prompt:'consent select_account',scope:'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly',
       code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'})
   }
+  async function reconnect(actor){
+    const saved=await load()
+    if(!saved?.account?.id)fail('Conecta primero el canal de YouTube.')
+    const url=begin({web:{client_id:saved.client_id,client_secret:saved.client_secret,redirect_uris:[redirect]}},actor)
+    pending.expected=saved.account.id
+    return url
+  }
   async function finish({state,code}){
     if(!pending||state!==pending.state||Date.now()>pending.expires||!code)fail('Autorización cancelada o vencida.')
-    const {client_id,client_secret,actor,verifier}=pending
+    const {client_id,client_secret,actor,verifier,expected}=pending
     pending=null
     const tokens=await exchange({client_id,client_secret,redirect_uri:redirect,code,
       grant_type:'authorization_code',code_verifier:verifier})
     if(!tokens.refresh_token)fail('Google no concedió acceso para futuras cargas.')
     const account=await channel(tokens.access_token)
+    if(expected && account.id!==expected)fail('Selecciona el canal conectado originalmente. Se conservó la conexión anterior.')
+    if((expected||tokens.scope) && !['youtube.upload','youtube.readonly'].every(s=>tokens.scope?.split(' ').includes('https://www.googleapis.com/auth/'+s)))fail('Falta el permiso de lectura o de carga de YouTube.')
+    {
+      // Validar también el acceso sin sesión antes de sustituir la conexión cifrada.
+      const fresh=await exchange({client_id,client_secret,refresh_token:tokens.refresh_token,grant_type:'refresh_token'})
+      if(!fresh.access_token||(await channel(fresh.access_token)).id!==account.id)fail('No se pudo verificar el canal para las próximas cargas.')
+    }
     await save({client_id,client_secret,actor,refresh_token:tokens.refresh_token,account})
     return account
   }
   async function authorize(id){
     const saved=await load()
-    if(!saved||saved.account.id!==id)fail('Vuelve a confirmar el canal de YouTube.')
+    if(!saved||saved.account.id!==id)throw Object.assign(new Error('Vuelve a confirmar el canal de YouTube.'),{safe:true,status:409,canal:saved?'CUENTA':'AUTORIZAR'})
     const {client_id,client_secret,refresh_token}=saved
     const {access_token}=await exchange({client_id,client_secret,refresh_token,grant_type:'refresh_token'})
-    if((await channel(access_token)).id!==id)fail('El canal conectado cambió.')
+    if((await channel(access_token)).id!==id)throw Object.assign(new Error('El canal conectado cambió.'),{safe:true,status:409,canal:'CUENTA'})
     return headers(access_token)
   }
   async function publish(auth,file,name,channelId,kids,progress,beforePut,privacy='unlisted'){
@@ -98,6 +119,6 @@ export function google(dir,key){
     if(!item||item.id!==id||item.snippet.channelId!==channelId||item.status.privacyStatus!=='unlisted'||item.status.uploadStatus!=='processed')
       fail('Verifica canal y visibilidad antes de entregar.')
   }
-  return {begin,finish,authorize,publish,verify,info:async()=> (await load())?.account||null,
+  return {begin,reconnect,finish,authorize,publish,verify,info:async()=> (await load())?.account||null,
     disconnect:async()=>{pending=null;await fs.rm(file,{force:true})}}
 }

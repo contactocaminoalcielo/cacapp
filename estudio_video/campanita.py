@@ -52,7 +52,7 @@ class Prado:
                     'uniform bool landscape; const bool french=' + ('true' if french else 'false') + ';')
         self.dog=program(FULL,surface)
         put(self.dog[0],coat=tuple(coat or (0.,0.,0.)),landscape=landscape,french=french,
-            beard=breed=='Schnauzer',english=breed=='Bulldog inglés',snoutDrop=drop,
+            curled=felino and breed=='American Curl',beard=breed=='Schnauzer',english=breed=='Bulldog inglés',snoutDrop=drop,
             shape=tuple(float(x) for x in (shape or (1,1,1,1 if felino or french else -1))),bib=bib,faceMask=mask)
         self.grass=program(src('prado.vert'),"""#version 330
 in vec4 shade;in vec2 petal;flat in int flower;out vec4 frag;

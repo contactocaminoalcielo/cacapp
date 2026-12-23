@@ -20,6 +20,7 @@ export function revision(datos,seleccion,resultado,job) {
   }else{
     if(resultado.state!=='revisar'||seleccion?.item!==item||seleccion?.service!==servicio_id||seleccion.name.trim()!==mascota.trim())return motivos.fuente
     if(tipo==='VIDEO'){
+      if(resultado.template==='retrato-privado')return 'Corte fotográfico privado. Revisa el rostro y la raza antes de regenerar en 3D.'
       if(!visiblePet(job,resultado,datos.especie))return 'Falta verificar la mascota en la película. Generar un nuevo corte.'
       const q=resultado.quality
       if(!job||job.actor||job.approval||job.upload||job.mediaReleased||job.service!==servicio_id||
@@ -45,7 +46,7 @@ export const candidatas=`
 SELECT s.id servicio_id, sr.id item, t.tipo, m.nombre mascota, esp.nombre especie,
        to_char(s.fecha_ingreso,'YYYY-MM-DD') fecha,sr.imagen_cliente_url,sr.imagenes_cliente_urls,
        p.id,p.generado_por,p.generado_en,p.mascota_nombre,p.fecha_texto,p.ajuste_foto,p.control_auto,p.archivo_path,
-       q.estado previa,q.corte anterior,q.actualizado,
+       q.estado previa,q.corte anterior,q.actualizado,q.detalle anterior_detalle,
        permiso_actual.id permiso, permiso_actual.visibilidad
 FROM public.config_operativa cfg
 JOIN public.config_operativa mapa ON mapa.modulo='DIGITALES' AND mapa.clave='recordatorios_tipo'

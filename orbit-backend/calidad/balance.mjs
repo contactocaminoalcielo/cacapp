@@ -1,4 +1,5 @@
 import {controlSQL} from '../src/control-digitales.js'
+import {faltaCorte} from '../src/supervisor-digital.js'
 
 // Bogotá UTC-5. Solo se cierra un turno completo, nunca se extrapola uno en curso.
 const hora=3600000,dia=24*hora
@@ -15,11 +16,13 @@ export function resumen(turno,items,motores,piloto){
       segundos:0,medidos:0,ajustes:0,recuperados:0,segundas:0}
   }
   const vistos=new Set()
+  let sinCorte=0
   for(const d of items){
     const key=d.tipo+'/'+d.servicio
     if(vistos.has(key))continue
     vistos.add(key)
     const g=grupos[d.tipo],j=motores.get(key)
+    if(faltaCorte(d,j??undefined,turno.inicio))sinCorte++
     const fecha=Number(d.terminado||j?.updated||j?.at)*1000
     const generado=dentro(Date.parse(d.generado_en)) ||
       (dentro(fecha) && (d.terminado || (j?.state==='revisar' && j.digest)))
@@ -45,7 +48,7 @@ export function resumen(turno,items,motores,piloto){
   const registros=piloto.filter(x=>dentro(x.at))
   const revisados=registros.filter(x=>x.state==='revisado' && Number.isSafeInteger(x.input) && Number.isSafeInteger(x.output))
   const tokens=revisados.reduce((n,x)=>n+x.input+x.output,0)
-  return {...turno,grupos,piloto:{intentos:registros.length,confirmados:revisados.length,tokens}}
+  return {...turno,grupos,sinCorte,piloto:{intentos:registros.length,confirmados:revisados.length,tokens}}
 }
 
 // Se ejecuta en Calidad bajo el mismo bloqueo. Solo metadatos por pedido,

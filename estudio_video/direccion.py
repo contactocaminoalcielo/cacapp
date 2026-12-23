@@ -286,6 +286,9 @@ class Film(Decorado):
         self.sky=self.daybreak()
         self.base=self.table()
         self.leaves=self.shade()
+        if p.get('retratoPrivado'):
+            self.camera=None
+            return
         self.cat=p['character']=='felino'
         self.landscape=p['character']=='paisaje'
         # El servidor usa Mesa sin GPU. Componer texto y fotografías siempre a 1280 × 720.
@@ -331,6 +334,9 @@ class Film(Decorado):
                 try:return self.album(t if i==0 else t+4,t/duration if i%2==0 else 1-t/duration)
                 finally:self.pages=current
             return album_frame
+        if p.get('retratoPrivado'):
+            from retrato_privado import retrato
+            return retrato(folder,p,s,start,self.sky,fit)
         if mode=='end':
             self.camera.ctx.release()
             self.camera=self.new_camera(*((768,324) if os.environ.get('CAMINO_EGL')=='1' else SIZE))
@@ -370,7 +376,8 @@ class Film(Decorado):
 def render(folder,p,progress):
     verify(p)
     if p.get('character') not in ('canino','felino') or not p['direction'].get('model'):
-        raise ValueError('Sin personaje 3D fiable. Revise la raza y seleccione dos fotos distintas con la cara despejada. No se generó un paisaje.')
+        from retrato_privado import preparar_retrato
+        preparar_retrato(p)
     for i,f in enumerate(p['photos']):
         if sha(folder/f'{i}.img')!=f['hash']:raise ValueError('Cambió una fotografía.')
     film=Film(p)
@@ -378,7 +385,7 @@ def render(folder,p,progress):
         equipo.photography(folder,p,film)
         return encode(film,folder,p,progress)
     finally:
-        film.camera.ctx.release()
+        if film.camera is not None:film.camera.ctx.release()
 
 def encode(film,folder,p,progress):
     duration=p['seconds']
@@ -404,7 +411,10 @@ def encode(film,folder,p,progress):
                 for j in range(count):
                     img=shot(j/FPS)
                     if s['style'] in ('title','quote','end') and j==(FPS if s['style']=='end' else count//2):
-                        checks[k//12]=reference(film.camera,shot,j/FPS,img)
+                        if p.get('retratoPrivado'):
+                            checks[k//12]=shot.testigo(img,j/FPS)
+                        else:
+                            checks[k//12]=reference(film.camera,shot,j/FPS,img)
                     if j==count//2:
                         jpg=cv.imencode('.jpg',cv.resize(img,(960,540)))[1]
                         (work/'frame.jpg').write_bytes(jpg.tobytes())
@@ -430,6 +440,8 @@ def encode(film,folder,p,progress):
             abs(float(a['duration'])-duration)>.1 or (v['width'],v['height'])!=(1920,1080)):
             raise ValueError('Archivo incompleto o audio desincronizado.')
         p['qualityReport']=audit(folder,p['scenes'],work/'final.mp4',checks)
+        if p.get('retratoPrivado'):
+            p['qualityReport']['retratos']=p['qualityReport'].pop('presence')
         equipo.quality(p,folder)
         timings['quality']=round(time.monotonic()-started,3)
         (work/'final.mp4').replace(folder/'video.mp4')

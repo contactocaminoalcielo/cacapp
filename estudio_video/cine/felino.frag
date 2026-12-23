@@ -3,7 +3,7 @@
 uniform vec2 size;
 uniform vec3 cam;
 uniform vec3 coat;
-uniform bool landscape;
+uniform bool landscape,curled;
 uniform vec4 shape;
 uniform float bib,faceMask;
 vec3 morph(vec3 q){
@@ -52,7 +52,10 @@ vec2 animal(vec3 p){
    e.xy=rot(.381+.089*sin(clockT*3.8+sign(q.x))+.072*ear)*e.xy;
    e.yz=rot(-.1+.041*sin(clockT*3.))*e.yz;
    float top=clamp((e.y+.09)/.481,0.,1.);
-   float earwidth=.227-.206*top;
+   // La base no cambia. La punta retrocede y se redondea a partir del tercio superior.
+   float curl=curled?smoothstep(.48,1.,top):0.;
+   e.z+=.141*curl;
+   float earwidth=.227-.206*top+.022*curl;
    float shell=length(vec2(e.x,e.z*1.52))-earwidth;
    float outer=-soft(.197-abs(e.y-.136),-shell*.655,.027)-.024;
    float inner=length(vec2(e.x,e.z*1.86-.093))-(earwidth*.84-.021);
@@ -134,6 +137,7 @@ vec3 shade(vec3 p,vec3 rd,float typ){
  if(typ==2.){
     vec3 t=a-vec3(.287,.219,.012);t.y/=shape.w;
     t.xy=rot(.381+.089*sin(clockT*3.8+sign(q.x))+.072*ear)*t.xy;
+    if(curled)t.z+=.141*smoothstep(.48,1.,(t.y+.09)/.481);
     float inner=1.-smoothstep(.106,.132,abs(t.x)+.356*t.y);
     fur=mix(fur,vec3(.831,.394,.317),inner*smoothstep(-.055,.025,t.y)*smoothstep(-.04,.053,t.z+.032));
  }

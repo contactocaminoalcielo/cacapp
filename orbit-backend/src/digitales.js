@@ -388,11 +388,11 @@ const FORMATOS = ['1080x1350', '1080x1920']
 
 // Las solicitudes manuales persisten con el encuadre elegido. Solo el
 // coordinador puede pasar de PENDIENTE a GENERANDO con el turno adquirido.
-export async function generarMemorial({ servicioId, personalId, formato, ajuste }) {
-  return prepararMemorial({ servicioId, personalId, formato, ajuste })
+export async function generarMemorial({ servicioId, personalId, formato, ajuste, fallido=false }) {
+  return prepararMemorial({ servicioId, personalId, formato, ajuste, fallido })
 }
 
-async function prepararMemorial({ servicioId, personalId, formato: formatoReq, ajuste, automatico=false, reserva=null }) {
+async function prepararMemorial({ servicioId, personalId, formato: formatoReq, ajuste, automatico=false, reserva=null, fallido=false }) {
   const ejecutar=automatico||!!reserva
   const estado=ejecutar?'GENERANDO':'PENDIENTE'
   const actor = uuidOrNull(personalId)
@@ -440,6 +440,8 @@ async function prepararMemorial({ servicioId, personalId, formato: formatoReq, a
       "SELECT 1 FROM public.digitales_envios WHERE servicio_id=$1 AND COALESCE(estado,'ENVIADO')='ENVIADO' LIMIT 1",
       [servicioId])).rowCount) return await rechazar('Servicio ya entregado.')
     const desde=corte(cfg)
+    if (fallido && !(await client.query("SELECT 1 FROM public.piezas_digitales WHERE servicio_id=$1 AND tipo='MEMORIAL' AND estado='ERROR' AND publicacion_media_id IS NULL AND url_publica IS NULL AND ig_permalink IS NULL FOR UPDATE",[servicioId])).rowCount)
+      return await rechazar('El memorial cambió. Actualiza su estado.')
     if (automatico && (!desde || !svc.created_at || +new Date(svc.created_at)<Date.parse(desde))) return await rechazar('Fuera de la cola automática.')
     svc.fecha_texto=fechaLarga(svc.ingreso)
     if (!svc.mascota?.trim() || !svc.fecha_texto) return await rechazar('Revisar nombre y fecha de ingreso.')

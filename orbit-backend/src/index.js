@@ -64,8 +64,9 @@ import {
   publicarManual, registrarEnlace, registrarEnvio, enviarAutomatico, previsualizarEnvio, confirmarWhatsApp,
   descartarPieza, servirArchivo, servirCorto, recuperarRendersHuerfanos, jobEnviosDigitales,
 } from './digitales.js'
-import { controlDigitales } from './control-digitales.js'
-import { publicarInstagram, revocarInstagram, publicarRevisados } from './digitales-ig.js'
+import { supervisor, canales } from './supervisor-digital.js'
+import { controlDigitales, ultimoCierre } from './control-digitales.js'
+import { publicarInstagram, revocarInstagram, publicarRevisados, verificarInstagram } from './digitales-ig.js'
 import { analizarCuadre } from './cuadres-ia.js'
 import { verificarWebhook, recibirWebhook, listarEventos } from './whatsapp-cloud-webhook.js'
 import {
@@ -2396,6 +2397,14 @@ app.get('/digitales/candidatos', requireAuth, rolDigitales, async (_req, res) =>
   }
 })
 
+app.get('/digitales/supervisor', requireAuth, rolDigitales, async (_req, res) => {
+  res.set('Cache-Control','private, no-store')
+  try {
+    const [ultimo,estado]=await Promise.all([ultimoCierre(pool),canales(pool)])
+    res.json({ultimo,canales:estado,now:Date.now()})
+  } catch {res.status(503).json({error:'No se pudo consultar al supervisor.'})}
+})
+
 app.get('/digitales/control', requireAuth, rolDigitales, async (_req, res) => {
   res.set('Cache-Control', 'private, no-store')
   try {
@@ -2417,7 +2426,7 @@ app.get('/digitales/servicios', requireAuth, rolDigitales, async (_req, res) => 
 
 app.post('/digitales/generar', requireAuth, rolDigitales, async (req, res) => {
   try {
-    const r = await generarMemorial({ servicioId: req.body.servicio_id, personalId: req.personal.id, formato: req.body.formato, ajuste: req.body.ajuste })
+    const r = await generarMemorial({ servicioId: req.body.servicio_id, personalId: req.personal.id, formato: req.body.formato, ajuste: req.body.ajuste, fallido:req.body.fallido===true })
     res.status(r.status).json(r.body)
   } catch (e) {
     log('[digitales/generar] ERROR', e.message)
@@ -2576,4 +2585,11 @@ app.listen(PORT, () => {
   // Igual con la cola del photobook (Orbit Studio): lo que quedó a medias se marca.
   recuperarPhotobooks()
   setInterval(publicarRevisados,30000).unref()
+  const probarInstagram=supervisor(pool,'INSTAGRAM',async()=>{
+    const r=await verificarInstagram()
+    return r.ig_configurado?'OK':'INACTIVO'
+  })
+  const comprobarIG=()=>probarInstagram()?.catch(()=>log('[digitales] Comprobación de Instagram pendiente.'))
+  comprobarIG()
+  setInterval(comprobarIG,60000).unref()
 })

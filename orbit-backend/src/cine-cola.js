@@ -36,7 +36,7 @@ export const styles=['normal','lectura']
 export function visiblePet(job,r,species){
   const expected={perro:'canino',canino:'canino',gato:'felino',felino:'felino'}[String(species||'').trim().toLowerCase()]
   const q=r?.quality, checks=q?.presence, hashes=job?.hashes
-  if(!expected || r?.character!==expected || !r.model || r.style==='paisaje' || job?.choice==='paisaje' ||
+  if(r?.template==='retrato-privado'||!expected || r?.character!==expected || !r.model || r.style==='paisaje' || job?.choice==='paisaje' ||
     !Array.isArray(hashes)||hashes.length!==5||hashes.some(v=>!/^([0-9a-f]{64})$/.test(v))||
     !q||q.video!==r.digest||!r.digest||q.sources!==hash(hashes.join('|'))||
     !Array.isArray(checks)||checks.length<4||checks.length!==q.shots-5)return false
@@ -165,12 +165,14 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
     const slow=recent.filter(v=>v.choice==='lectura').length
     return {count:recent.length,votes:slow,style:slow>recent.length/2?'lectura':'normal'}
   }
-  async function create(p,choice,actor){
+  async function create(p,choice,actor,retry=null){
     validate(p)
     const id=idFor(p)
     return serial(id,async()=>{
       const {job,result,folder}=await load(id)
       if(job && !actor)return
+      if(retry && (retry.cut!==(job?.cut||null) || (job && result?.state!=='error' && job.mediaReleased!=='caducado')))
+        fail('El corte cambió. Actualiza el supervisor antes de regenerar.')
       if((job?.approval && job.mediaReleased!=='caducado') || job?.upload || (job && !['revisar','error'].includes(result?.state)))fail('Este corte está en proceso o ya se aprobó.')
       if(!styles.includes(choice))fail('Montaje desconocido.',400)
       const cut=randomUUID(),dir=jobDir(cut)

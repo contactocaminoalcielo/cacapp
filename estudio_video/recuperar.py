@@ -15,6 +15,27 @@ def coincide(a,b,solo_apoyo=False):
     # En brazos puede variar el límite del cuerpo. Solo sirve para corroborar especie.
     return iou>.60 or (solo_apoyo and iou>.50 and area>.93*min(first,second))
 
+def medir_rostro(im,box):
+    """Reevaluar el tercio superior a dos escalas si falla la postura de cuerpo entero.
+    Cada encuadre debe superar los controles de ojos, nariz y espejo. Se cuenta como una sola foto.
+    """
+    def leer(b):
+        pose=landmarks(im,b)
+        if pose is None or pose[1].min()<.72:return None
+        return measure(*pose)
+    normal=leer(box)
+    if normal is not None:return normal,False
+    x,y,r,b=box
+    vistas=[]
+    for escala in (.78,.60):
+        margen=(r-x)*(1-escala)*.5
+        t=leer([x+margen,y,r-margen,y+(b-y)*escala])
+        if t is None:return None,False
+        vistas.append(t)
+    if abs(vistas[0][0]-vistas[1][0])>.14:return None,False
+    if np.max(np.abs(np.array(vistas[0][1],dtype=float)-vistas[1][1]))>36:return None,False
+    return vistas[0],True
+
 def recuperar(folder,p):
     if p.get('character')!='paisaje' or p.get('choice')=='paisaje':return
     expected=SPECIES.get((p.get('species') or '').lower().strip())
@@ -29,6 +50,8 @@ def recuperar(folder,p):
     d=p['direction']
     threshold=max(3 if sin_raza else 2,p.get('policy',{}).get('refs',2))
     support=set()
+    d['lecturaFacial']={'fotos':0,'reencuadres':0,'rostros':0}
+    lectura=d['lecturaFacial']
     faces={}
     for i,(f,e) in enumerate(zip(p['photos'],d['evidence'])):
         if f['hash'] in support:continue
@@ -46,12 +69,17 @@ def recuperar(folder,p):
         # Una toma con personas no aporta colores ni medidas. Un segundo animal invalida la toma.
         if e.get('people') or other.get('people') or e.get('portrait') or e['confidence']<.72:continue
         if 'rgb' not in e and not e.get('second'):continue
-        pose=landmarks(im,e['box'])
-        traits=measure(*pose) if pose else None
-        if traits is None or pose[1].min()<.72:continue
+        lectura['fotos']+=1
+        traits,centrado=medir_rostro(im,e['box'])
+        if traits is None:continue
+        lectura['reencuadres']+=int(centrado)
         ratio,color,contrast=traits
         if model['french'] and ratio>.57:continue
         faces[f['hash']]=(i,ratio,color,dict(e,rgb=e.get('rgb',color)))
+    lectura['rostros']=len(faces)
+    p['team'].append(dict(role='Revisión del rostro',decision=(
+        f"{len(faces)} rostros medibles en {lectura['fotos']} referencias. "
+        f"{lectura['reencuadres']} recuperados al centrar la cara. Mínimo de fotos independientes · {threshold}.")))
     if len(support)<threshold or not faces:return
     if threshold>2 and len(faces)<threshold:return
     colors=np.array([t[2] for t in faces.values()])
