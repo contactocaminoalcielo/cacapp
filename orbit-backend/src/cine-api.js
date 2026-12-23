@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto'
 import {queue,revision,write,read,fail,visiblePet} from './cine-cola.js'
 import {registrarVideoEstudio,consultaSeleccion,huellaSeleccion} from './registro-video.js'
 import {registrarCanal} from './supervisor-digital.js'
+import {correcciones} from './cine-correcciones.js'
 import {redirect} from './cine-google.js'
 
 async function digest(file){
@@ -49,6 +50,7 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
   const app=express()
   app.disable('x-powered-by')
   const jobs=queue({pool,root,privateDir,start,pilot})
+  const cambios=correcciones({pool,jobs,root,privateDir,google,enabled,digest})
   const route=fn=>(req,res,next)=>Promise.resolve(fn(req,res)).catch(next)
   app.use((_req,res,next)=>{res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});next()})
   app.get('/google/callback',route(async(req,res)=>{
@@ -74,7 +76,9 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
     res.json(await deliveryBoard({pool,privateDir,start,prepare,enabled}))
   }))
   app.get('/bandeja',route(async(req,res)=>{
-    res.json({...await jobs.list(),account:await google.info(),admin:req.personal.rol==='ADMIN',enabled,redirect})
+    const [board,account]=await Promise.all([jobs.list(),google.info()])
+    board.retakes=await Promise.all(board.retakes.map(c=>cambios.status(c,account)))
+    res.json({...board,account,admin:req.personal.rol==='ADMIN',enabled,redirect})
   }))
   app.post('/google',requireRol('ADMIN'),route(async(req,res)=>{
     res.json({url:google.begin(req.body,req.personal.id)})
@@ -91,6 +95,10 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
     const p=await jobs.active(req.params.id)
     await jobs.create(p,req.body?.choice,req.personal.id,req.body?.fallido?{cut:req.body.cut}:null)
     res.json({ok:true})
+  }))
+  app.post('/correcciones/:cut/publicar',route(async(req,res)=>{
+    await cambios.start(req.params.cut,req.body,req.personal.id)
+    res.status(202).json({ok:true})
   }))
   app.post('/correcciones/:cut/aprobar',route(async(req,res)=>{
     const approvedAt=await jobs.approveRetake(req.params.cut,req.body,req.personal.id,digest)

@@ -111,12 +111,12 @@ export function google(dir,key){
     }
     fail('Revisa el estado de procesamiento en YouTube Studio.')
   }
-  async function verify(channelId,url){
-    const auth=await authorize(channelId)
+  async function verify(channelId,url,privacy='unlisted',auth=null){
+    auth??=await authorize(channelId)
     const id=new URL(url).searchParams.get('v')
     const {items}=await (await send(api+'/videos?part=status,snippet&id='+encodeURIComponent(id),{headers:auth})).json()
     const item=items?.[0]
-    if(!item||item.id!==id||item.snippet.channelId!==channelId||item.status.privacyStatus!=='unlisted'||item.status.uploadStatus!=='processed')
+    if(!item||item.id!==id||item.snippet.channelId!==channelId||!(privacy==='anterior'?['public','unlisted']: [privacy]).includes(item.status.privacyStatus)||item.status.uploadStatus!=='processed')
       fail('Verifica canal y visibilidad antes de entregar.')
   }
   return {begin,reconnect,finish,authorize,publish,verify,info:async()=> (await load())?.account||null,

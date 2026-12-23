@@ -11,11 +11,38 @@ const base='/digitales/cine/'
 const styles={normal:'El vuelo · ritmo habitual',lectura:'Lectura más pausada'}
 const format=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
 
+const uploading=c=>['subiendo','procesando'].includes(c.publication?.state)
+const visibility=p=>p.privacy==='public'?'Público':'Oculto'
+function AvisoCorreccion({job,disponibles,enviar,sending,openOrder}){
+  const p=job.publication
+  if(!p)return null
+  if(p.state==='publicada'){
+    const pedido=disponibles.find(s=>s.servicio_id===p.service&&s.piezas.some(x=>x.tipo==='VIDEO'&&x.url_publica===p.url))
+    return <div className="space-y-2">
+      <p role="status" className="font-semibold text-green-800">Enlace actualizado en Orbit</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <a className="font-semibold text-red-700 underline underline-offset-2" href={p.url} target="_blank" rel="noreferrer">Ver en YouTube</a>
+        {pedido?<Button size="sm" disabled={!!sending['envio:'+p.service]} onClick={()=>enviar(pedido)}>Revisar envío por WhatsApp</Button>:
+          <Button size="sm" variant="secondary" onClick={()=>openOrder(p.service)}>Ver pedido</Button>}
+      </div>
+    </div>
+  }
+  if(uploading(job))return <p role="status" className="flex items-center gap-2 text-blue-900"><Loader2 size={15} className="animate-spin"/>
+    {p.state==='subiendo'?'Subiendo a YouTube…':'YouTube está procesando la corrección…'} El enlace anterior sigue vigente.</p>
+  if(p.state==='bloqueada')return <p className="text-amber-900">{p.reason}</p>
+  if(p.state==='verificar')return <p className="text-amber-900">{p.reason} Carga pendiente de confirmación. Abre la corrección para verificarla sin volver a subirla.</p>
+  return <div className="text-stone-600">
+    <p>{job.approvedAt?'Aprobada en privado · Pendiente de subida':'Pendiente de revisión'} · YouTube {visibility(p).toLowerCase()}</p>
+    {p.reason&&<p role="alert" className="text-amber-900">{p.reason}</p>}
+  </div>
+}
+
 function Corte({job,run,busy,account,enabled}){
   const [src,setSrc]=useState(''),[error,setError]=useState('')
   const [checked,setChecked]=useState(false),[choice,setChoice]=useState(styles[job.choice]?job.choice:'normal')
   const [consent,setConsent]=useState(false),[onlyPet,setOnlyPet]=useState(false)
   const [kids,setKids]=useState(''),[evidence,setEvidence]=useState('')
+  const publication=job.publication
   const ready=!!job.digest
   useEffect(()=>{
     if(!ready)return
@@ -45,7 +72,7 @@ function Corte({job,run,busy,account,enabled}){
     <div className="flex flex-wrap gap-3 justify-between items-center">
       <div><p className="text-xs uppercase tracking-widest text-gray-500">Homenaje · {job.species}</p>
       <h2 className="text-2xl font-semibold text-[#263218]">{job.name}</h2></div>
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1.5 text-xs text-amber-900"><Lock size={13}/> {job.privateOnly?'Solo revisión privada':'Revisión en Orbit'}</span>
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1.5 text-xs text-amber-900"><Lock size={13}/> {job.retake?'Corrección en revisión':job.privateOnly?'Solo revisión privada':'Revisión en Orbit'}</span>
     </div>
     {error&&<p role="alert" className="text-red-700">{error}</p>}
     {ready ? src?<video className="w-full rounded-xl aspect-video bg-stone-950" controls controlsList="nodownload" playsInline src={src} poster={poster||undefined}/>:
@@ -88,17 +115,29 @@ function Corte({job,run,busy,account,enabled}){
       <Button variant="secondary" disabled={busy} onClick={()=>run(job.id+'/generar',{choice},'Nueva versión en cola.')}>{ready?'Crear otro corte':'Reintentar'}</Button>
     </div>}
     {job.retake&&job.verifiedPet&&<div className="space-y-3 border-t border-gray-100 pt-4 text-sm">
-      {job.approvedAt?<p role="status" className="font-semibold text-green-800">Corrección aprobada en privado · {when(job.approvedAt)} · Bogotá</p>:<>
+      {job.approvedAt&&<p className="font-medium text-stone-600">Revisión privada guardada el {when(job.approvedAt)} · Bogotá</p>}
+      {(!job.approvedAt||publication?.revision)&&<label className="flex items-start gap-2">
+        <input type="checkbox" disabled={!src||busy} checked={checked} onChange={e=>setChecked(e.target.checked)}/>
+        Revisé el parecido, las fotos, los textos, el sonido y las advertencias de esta corrección.
+      </label>}
+      {publication?.revision&&<div className="space-y-3 rounded-xl border border-stone-200 p-4">
+        <h3 className="font-semibold flex gap-2 items-center"><Youtube size={18} className="text-red-700"/> {account?.title} · {visibility(publication)}</h3>
+        <p>{publication.privacy==='public'?'Cualquier persona podrá buscar y ver esta película.':'Podrá verla quien tenga el enlace.'} Orbit cambiará el <a className="underline" href={publication.previous} target="_blank" rel="noreferrer">enlace actual</a> al verificar el video. El anterior seguirá en YouTube.</p>
         <label className="flex items-start gap-2">
-          <input type="checkbox" disabled={!src||busy} checked={checked} onChange={e=>setChecked(e.target.checked)}/>
-          Revisé el parecido, las fotos, los textos, el sonido y las advertencias de esta corrección.
+          <input type="checkbox" disabled={!src||busy} checked={onlyPet} onChange={e=>setOnlyPet(e.target.checked)}/>
+          Confirmo que no aparecen personas ni datos privados en el video.
         </label>
-        <Button className="min-h-11" disabled={!checked||!src||busy} onClick={()=>run('correcciones/'+job.cut+'/aprobar',
-          {digest:job.digest,checked,publish:false},'Corrección aprobada en privado. Se conserva el enlace vigente.')}>
-          Aprobar corrección privada
+        <Button className="min-h-11 h-auto py-2 whitespace-normal" disabled={!checked||!src||!onlyPet||busy} onClick={()=>run('correcciones/'+job.cut+'/publicar',
+          {digest:job.digest,revision:publication.revision,privacy:publication.privacy,checked,onlyPet,publish:true,verifyOnly:publication.state==='verificar'},'')}>
+          {publication.state==='verificar'?'Verificar en YouTube y actualizar enlace':'Aprobar y subir a YouTube'}
         </Button>
-      </>}
-      <p className="text-gray-600">Se conserva el enlace de YouTube. Esta decisión no publica ni envía mensajes. Video disponible hasta el {when(job.expires)} · Bogotá.</p>
+        <p className="text-stone-600">WhatsApp requiere otra confirmación cuando estén todos los digitales.</p>
+      </div>}
+      {!job.approvedAt&&<Button className="min-h-10" variant="secondary" disabled={!checked||!src||busy} onClick={()=>run('correcciones/'+job.cut+'/aprobar',
+        {digest:job.digest,checked,publish:false},'Revisión privada guardada. Se conserva el enlace vigente.')}>
+        Guardar solo la revisión privada
+      </Button>}
+      <p className="text-gray-600">Copia temporal hasta el {when(job.expires)} · Bogotá.</p>
     </div>}
     {!job.retake&&job.verifiedPet&&['revisar','aprobado'].includes(job.state)&&<div className="space-y-3 border-t border-gray-100 pt-4 text-sm">
       {job.state==='aprobado'&&<p className="text-green-800 font-semibold">Aprobado en Orbit</p>}
@@ -116,7 +155,7 @@ function Corte({job,run,busy,account,enabled}){
   </article>
 }
 
-export default function CineOrbit({services,reload,openOrder,loading,refreshSupervisor}){
+export default function CineOrbit({services,reload,openOrder,loading,refreshSupervisor,disponibles=[],enviar,sending={}}){
   const [board,setBoard]=useState(null),[filter,setFilter]=useState('active')
   const [search,setSearch]=useState(''),[page,setPage]=useState(0)
   const statusRequest=useRef(0)
@@ -137,6 +176,7 @@ export default function CineOrbit({services,reload,openOrder,loading,refreshSupe
   },[])
   const update=useCallback(()=>{refresh();deliveries();reload()},[refresh,deliveries,reload])
   const [versionPrivada,verPrivada]=useState('')
+  const publishing=data?.retakes?.some(uploading)
   const moving=data&&[...data.jobs,...(data.retakes||[])].some(j=>['generando','en cola','subiendo','procesando'].includes(j.state))
   useEffect(()=>{
     refresh();deliveries()
@@ -145,10 +185,19 @@ export default function CineOrbit({services,reload,openOrder,loading,refreshSupe
   useEffect(()=>{
     const tick=()=>{if(!document.hidden)update()}
     const t=setInterval(tick,90000)
-    const fast=moving?setInterval(()=>{if(!document.hidden)refresh()},20000):null
+    const fast=publishing||moving?setInterval(()=>{if(!document.hidden)refresh()},publishing?8000:20000):null
     document.addEventListener('visibilitychange',tick)
     return()=>{clearInterval(t);clearInterval(fast);document.removeEventListener('visibilitychange',tick)}
-  },[moving,refresh,update])
+  },[moving,publishing,refresh,update])
+  const updated=useRef(new Set())
+  useEffect(()=>{
+    const stale=data?.retakes?.filter(({publication:p})=>p?.state==='publicada'&&!updated.current.has(p.url)&&
+      !services.some(s=>s.servicio_id===p.service&&s.piezas.some(x=>x.tipo==='VIDEO'&&x.url_publica===p.url)))
+    if(stale?.length){
+      stale.forEach(c=>updated.current.add(c.publication.url))
+      deliveries();reload();refreshSupervisor?.()
+    }
+  },[data,services,deliveries,reload,refreshSupervisor])
   const previous=useRef([])
   useEffect(()=>{
     if(!data)return
@@ -164,8 +213,9 @@ export default function CineOrbit({services,reload,openOrder,loading,refreshSupe
     try{
       const result=await orbitApi(base+endpoint,{method:'POST',body})
       if(endpoint==='google'||endpoint==='reconectar'){window.location.assign(result.url);return}
+      if(endpoint.endsWith('/publicar'))verPrivada('')
       await refresh();setMessage(label)
-    }catch(e){setMessage(e.message)}finally{setBusy(false)}
+    }catch(e){if(endpoint.endsWith('/publicar'))await refresh();setMessage(e.message)}finally{setBusy(false)}
   }
   async function connect(e){
     const file=e.target.files?.[0];e.target.value=''
@@ -203,15 +253,15 @@ export default function CineOrbit({services,reload,openOrder,loading,refreshSupe
         {data.last&&<span className="px-3 py-1 text-gray-500">Última lectura {new Date(data.last).toLocaleTimeString('es-CO')}</span>}
       </div>
       {data.problem&&<p className="text-amber-900 flex gap-2"><AlertTriangle/> Hay un problema de sincronización. Orbit volverá a intentarlo.</p>}
-      {!job&&data.retakes?.length>0&&<section aria-label="Correcciones privadas" className="rounded-xl border border-stone-200 bg-white p-4 space-y-2">
-        <h2 className="font-semibold text-[#263218]">Correcciones privadas</h2>
-        <p className="text-sm text-stone-600">Estas versiones permiten revisar el parecido. Los enlaces de YouTube se conservan.</p>
+      {!job&&data.retakes?.length>0&&<section aria-label="Correcciones de video" className="rounded-xl border border-stone-200 bg-white p-4 space-y-2">
+        <h2 className="font-semibold text-[#263218]">Correcciones de video</h2>
+        <p className="text-sm text-stone-600">Revisa cada película antes de subirla. El envío a la familia se confirma por separado.</p>
         {data.retakes.map(c=><div key={c.cut} className="border-t border-stone-100 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><div><strong>{c.name}</strong>
-            {c.digest&&<p className={c.approvedAt?'text-green-800':'text-amber-900'}>{c.approvedAt?'Aprobada en privado · '+when(c.approvedAt):'Pendiente de aprobación privada'}</p>}</div>
-          {c.digest?<Button size="sm" variant="secondary" onClick={()=>verPrivada(versionPrivada===c.cut?'':c.cut)}>{versionPrivada===c.cut?'Cerrar':'Ver corrección'}</Button>:
+            <AvisoCorreccion job={c} disponibles={disponibles} enviar={enviar} sending={sending} openOrder={openOrder}/></div>
+          {uploading(c)||c.publication?.state==='publicada'?null:c.digest?<Button size="sm" variant="secondary" onClick={()=>verPrivada(versionPrivada===c.cut?'':c.cut)}>{versionPrivada===c.cut?'Cerrar':'Ver corrección'}</Button>:
             <span>{c.error||(c.state==='generando'?'Generando · '+c.progress+' %':'En cola')}</span>}</div>
-          {c.digest&&versionPrivada===c.cut&&<Corte key={c.digest} job={c} run={run} busy={busy}/>}
+          {c.digest&&versionPrivada===c.cut&&!uploading(c)&&c.publication?.state!=='publicada'&&<Corte key={c.digest+':'+c.publication?.revision} job={c} run={run} busy={busy} account={data.account}/>}
         </div>)}
       </section>}
       <details id="canal-youtube" open={new URLSearchParams(window.location.hash.split('?')[1]).has('canal')} className="bg-white border border-gray-200 p-4 rounded-xl text-sm">

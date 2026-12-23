@@ -59,7 +59,8 @@ const entregables = s => s.piezas.filter(p => enlaceDe(p))
 const gestionManual = s => !!piezaDe(s, 'MEMORIAL')?.url_entrega
 const claveMensaje = s => {
   const p = piezaDe(s,'MEMORIAL')
-  return gestionManual(s) ? [s.servicio_id,p.aprobado_en,p.url_entrega.split('?')[0]].join('|') : s.servicio_id
+  const base=gestionManual(s) ? [s.servicio_id,p.aprobado_en,p.url_entrega.split('?')[0]] : [s.servicio_id]
+  return [...base,enlaceDe(piezaDe(s,'VIDEO')),enlaceDe(piezaDe(s,'SHORT'))].join('|')
 }
 
 // Una pieza "en proceso" (GENERANDO / PUBLICANDO) que lleva demasiado tiempo así
@@ -194,6 +195,7 @@ export default function Digitales() {
     const query = new URLSearchParams(params)
     for (const key of ['videos', 'shorts', 'tab', 'canal']) query.delete(key)
     if(next!=='control')setVistaControl(null)
+    if(next==='enviar')cargar()
     if(opciones?.canal)query.set('canal','1')
     if (next === 'cine') query.set('videos', '1')
     else if (next === 'shorts') query.set('shorts', '1')
@@ -205,7 +207,7 @@ export default function Digitales() {
       setTab('cine',{canal:true})
       return
     }
-    if(filtro==='enviar'){setQ('');setTab('enviar');cargar();return}
+    if(filtro==='enviar'){setQ('');setTab('enviar');return}
     setVistaControl({filtro,fin})
     setTab('control')
   }
@@ -215,9 +217,9 @@ export default function Digitales() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState({})            // clave → true mientras hace una acción
   const [msg, setMsg] = useState(null)            // {tipo:'ok'|'err', texto}
-  const [enlaces, setEnlaces] = useState({})      // `${servicioId}:${tipo}` → url en edición
+  const [enlaces, setEnlaces] = useState({})      // Borrador ligado al enlace vigente del pedido
   const [manual, setManual] = useState({})        // piezaId → url manual en edición
-  const [mensajes, setMensajes] = useState({})    // servicioId → mensaje editado
+  const [mensajes, setMensajes] = useState({})    // Borrador ligado a las piezas vigentes
   const [tels, setTels] = useState({})            // servicioId → teléfono editado
   const [encuadre, setEncuadre] = useState(null)  // {servicioId, fotoUrl, mascota, ajuste}
   const [detalleId, setDetalleId] = useState(null) // servicio abierto desde la tabla
@@ -307,8 +309,8 @@ export default function Digitales() {
     accion(id, () => orbitApi(`/digitales/${id}/publicar`, { method: 'POST', body: { url } }), 'Enlace registrado.')
   }
 
-  const guardarEnlace = (servicioId, tipo) => {
-    const url = (enlaces[`${servicioId}:${tipo}`] || '').trim()
+  const guardarEnlace = (servicioId, tipo, actual) => {
+    const url = (enlaces[`${servicioId}:${tipo}:${actual || ''}`] || '').trim()
     if (!url) return flash('err', 'Pega el enlace de YouTube primero.')
     accion(`${servicioId}:${tipo}`, () =>
       orbitApi('/digitales/enlace', { method: 'POST', body: { servicio_id: servicioId, tipo, url } }),
@@ -507,7 +509,7 @@ export default function Digitales() {
         {tab === 'control' ? <ControlDigitales services={data.servicios} openOrder={setDetalleId} vista={vistaControl}
             disponibles={disponibles} enviar={enviarAuto} busy={busy} refresh={cargar} />
           : tab === 'shorts' ? <ShortsOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} />
-          : tab === 'cine' ? <CineOrbit refreshSupervisor={()=>setRevisionCanales(n=>n+1)} services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>
+          : tab === 'cine' ? <CineOrbit disponibles={disponibles} enviar={enviarAuto} sending={busy} refreshSupervisor={()=>setRevisionCanales(n=>n+1)} services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>
         {/* Buscador + filtros */}
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -983,10 +985,11 @@ function ServicioCard({
           </div>
         )}
 
-        {/* VIDEO y SHORT — hechos en Canva, publicados a mano en YouTube */}
+        {/* VIDEO y SHORT en YouTube */}
         {['VIDEO', 'SHORT'].filter(t => tipos.includes(t)).map(t => {
           const p = piezaDe(s, t)
           const k = `${s.servicio_id}:${t}`
+          const edicion = `${k}:${p?.url_publica || ''}`
           return (
             <div key={t} className="rounded-xl border border-gray-100 p-3 space-y-2">
               <div className="flex items-center gap-2 text-[13px] font-semibold text-gray-600">
@@ -1001,12 +1004,12 @@ function ServicioCard({
               <div className="flex gap-2">
                 <Input
                   placeholder={`Pega el enlace de YouTube del ${TIPO_LABEL[t].toLowerCase()}`}
-                  value={enlaces[k] ?? (p?.url_publica || '')}
-                  onChange={e => setEnlaces(v => ({ ...v, [k]: e.target.value }))}
+                  value={enlaces[edicion] ?? (p?.url_publica || '')}
+                  onChange={e => setEnlaces(v => ({ ...v, [edicion]: e.target.value }))}
                   className="text-[13px]"
                 />
                 <Button size="sm" variant={p?.url_publica ? 'secondary' : 'default'}
-                  onClick={() => onGuardarEnlace(s.servicio_id, t)} disabled={busy[k]}>
+                  onClick={() => onGuardarEnlace(s.servicio_id, t, p?.url_publica)} disabled={busy[k]}>
                   {busy[k] ? <Loader2 className="animate-spin" size={15} /> : (p?.url_publica ? 'Actualizar' : 'Guardar')}
                 </Button>
               </div>

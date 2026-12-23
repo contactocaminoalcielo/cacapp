@@ -119,6 +119,11 @@ test('API limitadora de roles, huella, aprobación única y publicación apagada
   await fs.writeFile(copy+'/video.mp4','video')
   await write(copy+'/resultado.json',{...checked,privateOnly:true})
   assert.equal((await request('/correcciones/'+job.cut+'/'+digest,'PRODUCTOR')).status,200)
+  const publish='/correcciones/'+job.cut+'/publicar'
+  assert.equal((await request(publish,'',{})).status,401)
+  assert.equal((await request(publish,'VENTAS',{})).status,403)
+  assert.equal((await request(publish,'ADMIN',{digest,checked:true,publish:false})).status,422)
+  assert.equal((await (await request('/bandeja','PRODUCTOR')).json()).retakes[0].publication.state,'bloqueada')
   const approvePrivate=(data={},rol='PRODUCTOR')=>request('/correcciones/'+job.cut+'/aprobar',rol,{digest,checked:true,publish:false,...data})
   const originalBefore=await fs.readFile(jobs.dataFile(id),'utf8')
   assert.equal((await approvePrivate({},'VENTAS')).status,403)
