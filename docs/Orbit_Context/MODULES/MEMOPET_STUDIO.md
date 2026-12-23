@@ -13,7 +13,15 @@
 
 La guía se obtuvo de las 14 curvas Bézier del contorno interior de la huella superior izquierda del plano de CorelDRAW. Se giró un cuarto de vuelta en sentido horario y se pasó de puntos a milímetros. Las cuatro aberturas del plano coinciden. El ancho máximo es 70,49 mm y el alto máximo es 57,31 mm. El PDF coloca dos columnas de cuatro fotos de 84,68 × 62,31 mm. El nombre y el teléfono van centrados encima de cada foto.
 
-La interfaz y el PDF usan el mismo trazado en `orbit-backend/src/memopet-geometria.js` y las mismas posiciones en `orbit-backend/src/memopet-hoja.js`. Una sola foto, ampliada proporcionalmente, cubre incluso el espacio exterior al corte. El generador busca la mayor ampliación compatible con 1,5 mm de margen interior para la cabeza detectada. Cuando el rostro no cabe ni al mínimo, aproxima sus rasgos al centro y pide revisión. Si falla la detección, centra la imagen y exige revisión. Una foto que ya se recibió cortada puede requerir reemplazo.
+La interfaz y el PDF usan el mismo trazado en `orbit-backend/src/memopet-geometria.js` y las mismas posiciones en `orbit-backend/src/memopet-hoja.js`. Una sola foto, ampliada proporcionalmente, cubre incluso el espacio exterior al corte. El generador comprueba el contorno de la cabeza con un margen interior de 1,5 mm.
+
+### Corrección automática del encuadre
+
+El maquetador prueba desplazamientos y ampliaciones antes de emitir un aviso. Si el contorno incluye el cuerpo u otros objetos, usa ambos ojos y la nariz como referencia. Si solo encuentra una silueta alta, prioriza su parte superior. En composiciones que ocupan varias franjas horizontales puede aislar el retrato central.
+
+Si falta espacio para las orejas, el generador puede prolongar una franja de los bordes en la copia de trabajo. El PDF conserva una sola fotografía por puesto. En **Foto de la familia** se ve el original sin ese margen. Un ajuste manual parte de la prueba visible y **Regenerar automáticamente** recalcula todo desde el original.
+
+La comprobación final distingue los rasgos visibles del contorno completo. Cuando no se pueden comprobar las orejas, el margen o ambos ojos con certeza, la prueba queda en revisión. Si la foto ya venía cortada, puede hacer falta otra toma. La revisión de brillo y detalle solo mide los píxeles de la fotografía recibida.
 
 ### Control de calidad
 

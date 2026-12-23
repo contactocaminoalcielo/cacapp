@@ -13,9 +13,9 @@ const { code } = await transformWithOxc(await readFile(editor, 'utf8'), 'Memopet
 const sustitutos = new Map([
   ['@/lib/supabase', 'export const db = {}'],
   ['@/lib/orbitApi', 'export const orbitApi = null, orbitApiBlob = null'],
-  ['lucide-react', 'export const Images=null, Palette=null, LayoutTemplate=null, Feather=null, ShieldCheck=null, Printer=null, CheckCircle2=null, Download=null, Move=null, RefreshCw=null, RotateCcw=null, SlidersHorizontal=null'],
+  ['lucide-react', 'export const Images=null, Palette=null, LayoutTemplate=null, Feather=null, ShieldCheck=null, Printer=null, CheckCircle2=()=>null, Download=null, Move=null, RefreshCw=null, RotateCcw=null, SlidersHorizontal=()=>null'],
   ['@/components/ui/dialog', 'export const Modal = null'],
-  ['@/components/ui/button', 'export const Button = null'],
+  ['@/components/ui/button', 'export const Button = ({children})=>children'],
   ['./HojaMemopets', 'export default null'],
 ])
 const modulos = registerHooks({
@@ -26,14 +26,33 @@ const modulos = registerHooks({
     return siguiente(id, contexto)
   },
   load(url, contexto, siguiente) {
-    if (url === editor.href) return { shortCircuit: true, format:'module', source:code }
+    if (url === editor.href) return { shortCircuit: true, format:'module', source:code+'\nexport { Prueba }' }
     return siguiente(url, contexto)
   },
 })
 const { db } = await import('@/lib/supabase')
 const { PIEZAS, armarPiezas, piezaDeFila, cargarCola } = await import('../src/lib/studio.js')
-const { Marco } = await import(editor.href)
+const { Marco, Prueba } = await import(editor.href)
 modulos.deregister()
+
+test('La comparación recorta solo el borde añadido y conserva la imagen preparada en el corazón', () => {
+  const original = 'blob:familia'
+  const foto = extension => {
+    const encuadre = { x:50, y:50, zoom:1, aspecto:1080/660, extension }
+    const memopet = { nombre:'Luna', estado:'REVISION', cantidad:1, encuadre }
+    return renderToStaticMarkup(createElement(Prueba, { memopet, original }))
+  }
+  const normal = foto(null)
+  const ampliada = foto({ left:100, right:180, top:10, bottom:30, width:800, height:620 })
+  assert.equal(ampliada.split('<figure>')[0], normal.split('<figure>')[0])
+  const referencia = ampliada.match(/<figure>(.*?)<\/figure>/s)[1]
+  assert.match(referencia, /viewBox="0 0 800 620" preserveAspectRatio="xMidYMid meet"/)
+  assert.match(referencia, /<rect width="800" height="620"/)
+  assert.match(referencia, /<image href="blob:familia" x="-100" y="-10" width="1080" height="660" preserveAspectRatio="none" clip-path=/)
+  assert.match(referencia, /espacio en los bordes para proteger la cara/)
+  assert.match(normal, /<img src="blob:familia" alt="Foto original de Luna"/)
+  assert.doesNotMatch(normal, /espacio en los bordes para proteger la cara/)
+})
 
 test('El marco y la guía muestran una sola foto proporcionada, sin relleno ni huecos al arrastrar', () => {
   const izquierda = (ANCHO - FOTO_ANCHO)/2

@@ -100,17 +100,17 @@ export function cabezaValida(c) {
 // El detector entrega franjas normalizadas [izquierda, arriba, derecha].
 // Se protege todo el ancho de cada franja hasta el inicio de la siguiente,
 // con margen para el corte, incluso donde la huella se estrecha sobre las orejas.
-function limitesLaterales(bordes,fin,top,ancho,alto) {
+export function limitesLaterales(bordes,fin,top,ancho,alto,margen=1.5) {
   let min = -Infinity, max = Infinity
   for (const [i, [izq, desde, der]] of bordes.entries()) {
     const hasta = bordes[i+1]?.[1] ?? fin
     // Evitar saltar una fila por redondeo al recuperar la posición desde porcentajes.
-    const ultimo = Math.ceil((top+hasta*alto+1.5)*4-1e-7)
-    for (let k = Math.floor((top+desde*alto-1.5)*4+1e-7); k <= ultimo; k++) {
+    const ultimo = Math.ceil((top+hasta*alto+margen)*4-1e-7)
+    for (let k = Math.floor((top+desde*alto-margen)*4+1e-7); k <= ultimo; k++) {
       const fila = abertura[k]
       if (fila?.length !== 2) return null
-      min = Math.max(min,fila[0]+1.5-izq*ancho)
-      max = Math.min(max,fila[1]-1.5-der*ancho)
+      min = Math.max(min,fila[0]+margen-izq*ancho)
+      max = Math.min(max,fila[1]-margen-der*ancho)
     }
     if (min > max) return null
   }
@@ -125,7 +125,7 @@ export function cabezaEnMarco({x,y,ancho,alto}, cabeza) {
 
 // Buscar de mayor a menor tamaño. Cada posición debe cumplir a la vez el
 // margen interior de la cabeza y la cobertura exterior de la foto impresa.
-function ajustar(aspecto, { bordes, fin, x, y }, maxZoom) {
+function ajustar(aspecto, { bordes, fin, x, y }, maxZoom, margen=1.5) {
   const base = dimensiones({aspecto,zoom:ZOOM_MIN})
   const inicio = bordes[0][1]
   const extension = Math.max(...bordes.map(([a,,b]) => b-a))
@@ -142,7 +142,7 @@ function ajustar(aspecto, { bordes, fin, x, y }, maxZoom) {
     for (let k=0; k<=Math.ceil((hasta-desde)*4); k++) {
       const top = Math.min(hasta,desde+k/4)
       if (top<desde) break
-      const limites = limitesLaterales(bordes,fin,top,ancho,alto)
+      const limites = limitesLaterales(bordes,fin,top,ancho,alto,margen)
       if (!limites) continue
       const min = Math.max(limites.min,izquierda+(FOTO_ANCHO-ancho))
       const max = Math.min(limites.max,izquierda)
@@ -165,10 +165,22 @@ export function completaMemopet(aspecto) {
 
 // Si la cabeza no cabe, conservar todo el campo posible, acercar los
 // rasgos a la zona ancha del MDF y pedir revisión en lugar de añadir fondo.
-function centrarRasgos(aspecto,x,y) {
-  const base = completaMemopet(aspecto)
+function centrarRasgos(aspecto,x,y,zoom=1) {
+  const base = {...completaMemopet(aspecto),zoom}
   const {ancho,alto} = dimensiones(base)
   return limitarEncuadre({...base,x:50+100*(.5-x)*ancho/ANCHO,y:52+100*(.5-y)*alto/ALTO})
+}
+
+// Solo se admiten las tres referencias de la misma cabeza. Las versiones
+// previas del detector no incluían estos puntos.
+export function distanciaOjos(c,aspecto) {
+  if (!cabezaValida(c) || c.rasgos?.length!==3 || !Array.isArray(c.rasgos) ||
+      !c.rasgos.every(p=>Array.isArray(p) && p.length===2 && p.every(n=>Number.isFinite(n) && n>=0 && n<=1))) return 0
+  const [[x1,y1],[x2,y2],[xn,yn]] = c.rasgos
+  const d = Math.hypot(x1-x2,(y1-y2)/aspecto)
+  if (d<.02 || d>.6 || Math.abs((x1+x2)/2-c.x)>.005 || Math.abs((y1+y2)/2-c.y)>.005 ||
+      Math.abs(xn-c.x)>.7*d || yn<=c.y || yn>=c.fin || Math.min(y1,y2)<c.bordes[0][1]) return 0
+  return d
 }
 
 export function encuadrarMemopet(aspecto, sujeto, ajustes) {
@@ -191,14 +203,28 @@ export function encuadrarMemopet(aspecto, sujeto, ajustes) {
       }
       const encuadre = ajustar(aspecto,c,ZOOM_MAX)
       if (encuadre) return {encuadre, modo:'rostro'}
+      // Aprovechar incluso un margen menor si conserva la cabeza. La
+      // validación de impresión sigue exigiendo los 1,5 mm completos.
+      for (const margen of [1,.5,0]) {
+        const rescate = ajustar(aspecto,c,1,margen)
+        if (rescate) return {encuadre:rescate,modo:'recorte'}
+      }
       return {encuadre:centrarRasgos(aspecto,c.x,c.y),modo:'recorte'}
     }
     const {x0,x1,y0,y1} = sujeto
-    if (cabezaValida(c)) return {encuadre:centrarRasgos(aspecto,c.x,c.y),modo:'silueta'}
+    if (cabezaValida(c)) {
+      const d = distanciaOjos(c,aspecto)
+      const ancho = dimensiones(completaMemopet(aspecto)).ancho
+      const zoom = d ? limitar(12/(d*ancho),1,ZOOM_MAX) : 1
+      return {encuadre:centrarRasgos(aspecto,c.x,c.y,zoom),modo:'silueta'}
+    }
     if ([x0,x1,y0,y1].every(Number.isFinite) && x1>x0 && y1>y0) {
       const x = (x0+x1)/2, y = (y0+y1)/2
       const encuadre = ajustar(aspecto,{bordes:[[x0,y0,x1]],fin:y1,x,y},1.6)
-      return {encuadre:encuadre || centrarRasgos(aspecto,x,y),modo:'silueta'}
+      // En un retrato de cuerpo entero, la cabeza se sitúa en el tramo
+      // superior de la silueta. Centrar el cuerpo puede dejarla fuera.
+      const foco = y0+Math.min((y1-y0)/2,.29*aspecto)
+      return {encuadre:encuadre || centrarRasgos(aspecto,x,foco),modo:'silueta'}
     }
   }
   return {encuadre:completaMemopet(aspecto), modo:'completa'}

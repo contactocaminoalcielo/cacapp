@@ -273,6 +273,8 @@ function ControlCalidad({ informe = [] }) {
 
 function Prueba({ memopet, original, accion, ocupado, actualizar }) {
   const { nombre, contacto, estado, encuadre, cantidad } = memopet
+  const { left, right, top, bottom, width, height } = encuadre.extension || {}
+  const recorteOriginal = 'foto-familia-'+useId().replaceAll(':','')
   const [guia, setGuia] = useState(false)
   const [editar, setEditar] = useState(false)
   const [borrador, setBorrador] = useState(null)
@@ -315,7 +317,16 @@ function Prueba({ memopet, original, accion, ocupado, actualizar }) {
       <div className="min-w-0 space-y-3 text-sm">
         <figure>
           <figcaption className="mb-2 font-bold text-[#17365c]">Foto de la familia</figcaption>
-          <img src={original} alt={'Foto original de '+nombre} className="h-44 w-full rounded-xl bg-slate-100 object-contain md:h-52"/>
+          {encuadre.extension ? <>
+            <svg role="img" aria-label={'Foto original de '+nombre} viewBox={`0 0 ${width} ${height}`}
+              preserveAspectRatio="xMidYMid meet" className="block h-44 w-full rounded-xl bg-slate-100 md:h-52">
+              {/* El área de la vista puede ser más ancha o alta que la foto de la familia. */}
+              <defs><clipPath id={recorteOriginal}><rect width={width} height={height}/></clipPath></defs>
+              <image href={original} x={-left} y={-top} width={width+left+right} height={height+top+bottom}
+                preserveAspectRatio="none" clipPath={'url(#'+recorteOriginal+')'}/>
+            </svg>
+            <p className="mt-2 text-xs leading-5 text-slate-600">En la prueba añadimos espacio en los bordes para proteger la cara.</p>
+          </> : <img src={original} alt={'Foto original de '+nombre} className="h-44 w-full rounded-xl bg-slate-100 object-contain md:h-52"/>}
         </figure>
         <p className="break-words text-base text-[#0B1D4F]"><strong>{nombre}</strong> · {contacto}</p>
         <ControlCalidad informe={memopet.informe}/>

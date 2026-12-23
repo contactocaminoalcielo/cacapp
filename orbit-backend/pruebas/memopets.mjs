@@ -270,6 +270,33 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal(await procesar(),1)
   assert.equal((await detalle()).estado,'REVISION')
 
+  await t.test('Solo la prueba vigente puede aportar los bordes al regenerar', async () => {
+    // Simular una extensión elegida por el generador, sin depender del detector.
+    const base = await detalle()
+    const {rows:[archivos]} = await db.query('SELECT pdf,original FROM studio_memopets WHERE version=$1',[base.version])
+    const extension = {left:40,right:60,top:25,bottom:15,width:600,height:610}
+    const encuadre = {...base.encuadre,aspecto:700/650,extension}
+    const simular = async () => {
+      let recibidos
+      assert.equal(await procesarMemopets(db,async row => {
+        recibidos = row.ajustes
+        return {...archivos,estado:'REVISION',encuadre}
+      },()=>dia),1)
+      return recibidos
+    }
+    assert.equal((await generar(base.version)).status,202)
+    await simular()
+    assert.equal((await generar(base.version,ajustes)).status,409)
+    for (const cambio of [ajustes,{...automatico,modo:'completa'},automatico]) {
+      const actual = await detalle()
+      assert.deepEqual(actual.encuadre.extension,extension)
+      assert.equal((await generar(actual.version,{...cambio,extension})).status,400)
+      assert.equal((await generar(actual.version,cambio,'COORDINADOR')).status,202)
+      assert.deepEqual(await simular(),cambio.modo==='auto' ? cambio : {...cambio,extension})
+      assert.deepEqual((await detalle()).ajustes,cambio)
+    }
+  })
+
   await cambiarFoto(foto(s,i))
   await db.query('UPDATE servicio_recordatorios SET imagenes_cliente_urls=array_append(imagenes_cliente_urls,$1) WHERE id=$2',
     [foto(s,i).replace('original.jpg','otra.jpg'),i])

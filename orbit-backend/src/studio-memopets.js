@@ -96,9 +96,10 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManua
 }
 
 function resumen({r, vigente, estado}) {
+  const {modo,x,y,zoom} = r.ajustes || {}
   return {
     id:r.id, version:vigente ? r.version : null, estado,
-    nombre:r.nombre, contacto:r.contacto, cantidad:r.cantidad, ajustes:r.ajustes,
+    nombre:r.nombre, contacto:r.contacto, cantidad:r.cantidad, ajustes:r.ajustes ? {modo,x,y,zoom} : null,
     encuadre:vigente ? r.encuadre : null, motivo:vigente ? r.motivo : null, informe:vigente ? r.informe : [],
   }
 }
@@ -206,10 +207,14 @@ export function rutasMemopets(app, auth, rol, db = pool) {
     if (!p.r.fotos.length || ['APROBADO','GENERANDO','EN_COLA'].includes(p.estado))
       return res.status(409).json({error:'Actualiza la pieza antes de volver a generar.'})
     if (req.body?.ajustes !== undefined) {
-      const restablecer = p.estado === 'BLOQUEADO' && req.body.ajustes?.modo === 'auto'
-      if ((!restablecer && p.estado !== 'REVISION') || !ajustesMemopetValidos(req.body.ajustes))
+      const {ajustes} = req.body
+      const restablecer = p.estado === 'BLOQUEADO' && ajustes?.modo === 'auto'
+      if ((!restablecer && p.estado !== 'REVISION') || !ajustesMemopetValidos(ajustes))
         return res.status(400).json({error:'Revisa los ajustes y la versión de la prueba.'})
-      p.r.ajustes = req.body.ajustes
+      // El editor trabaja sobre la foto de la prueba vigente. Solo el servidor
+      // conoce los bordes añadidos y el modo automático vuelve a calcularlos.
+      const extension = p.vigente && p.r.encuadre?.extension
+      p.r.ajustes = extension && ['manual','completa'].includes(ajustes.modo) ? {...ajustes,extension} : ajustes
     } else if (p.estado === 'BLOQUEADO' && p.r.ajustes?.modo === 'manual') {
       // Una foto fuera de la abertura no tiene prueba editable. El reintento
       // debe volver al encuadre automático para que se pueda corregir.
