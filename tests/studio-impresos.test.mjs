@@ -1,22 +1,110 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
+import { readFile } from 'node:fs/promises'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { transformWithOxc } from 'vite'
 
-// La clasificación de la cola y el catálogo no necesita iniciar una sesión.
+// Renderizar la prueba y el editor reales sin iniciar una sesión.
+const editor = new URL('../src/pages/studio/Impresos.jsx', import.meta.url)
+const { code } = await transformWithOxc(await readFile(editor,'utf8'),'Impresos.jsx')
+const plantillas = await readFile(new URL('../orbit-backend/pdf/impresos/plantillas.json', import.meta.url),'utf8')
 const sustitutos = new Map([
   ['@/lib/supabase', 'export const db = {}'],
   ['@/lib/orbitApi', 'export const orbitApi = null, orbitApiBlob = null'],
   ['@/lib/constants', "export const FECHA_CORTE = '2026-01-01'"],
-  ['lucide-react', 'export const Images=null, Palette=null, LayoutTemplate=null, Feather=null, ShieldCheck=null, Printer=null'],
+  ['lucide-react', 'export const Images=()=>null, Palette=Images, LayoutTemplate=Images, Feather=Images, ShieldCheck=Images, Printer=Images, CheckCircle2=Images, Download=Images, RefreshCw=Images, RotateCcw=Images, SlidersHorizontal=Images'],
+  ['@/components/ui/dialog', 'export const Modal = p=>p.children'],
+  ['@/components/ui/button', 'export const Button = p=>p.children'],
+  ['../../../orbit-backend/pdf/impresos/plantillas.json','export const {afiche,postales}='+plantillas],
 ])
 const modulos = registerHooks({
   resolve(id, contexto, siguiente) {
+    if (id==='@/lib/studio') return { shortCircuit:true, url:new URL('../src/lib/studio.js',import.meta.url).href }
     if (sustitutos.has(id)) return { shortCircuit:true, url:'data:text/javascript,' + encodeURIComponent(sustitutos.get(id)) }
     return siguiente(id, contexto)
   },
+  load(url,contexto,siguiente) {
+    if (url===editor.href) return { shortCircuit:true, format:'module', source:code+'\nexport { Editor, elegirOrigen }' }
+    return siguiente(url,contexto)
+  },
 })
 const { PIEZAS, armarPiezas, piezaDeFila } = await import('../src/lib/studio.js')
+const { RevisarImpreso, Editor, elegirOrigen } = await import(editor.href)
 modulos.deregister()
+
+const urls = ['centro.jpg','lateral.jpg','cortada.jpg','cuatro.jpg','cinco.jpg','seis.jpg']
+const afiche = {
+  pieza:'afiche', nombre:'Mono', cantidad:1, estado:'REVISION', recibidas:6,
+  informe:[{clave:'curador',activo:true,revisionEncuadre:4}],
+  encuadres:[2,0,1,3,4,5].map(indice=>({
+    indice, avisos:[], ppp:300, x:50, y:50, zoom:1,
+    sustitucion:indice===2 ? {pieza:'postales',indice:1,motivo:'falta parte del hocico'} : undefined,
+  })),
+}
+const revisar = pieza => renderToStaticMarkup(createElement(RevisarImpreso,{pieza,fila:{imagenes_cliente_urls:urls}}))
+
+test('La prueba identifica el marco, la procedencia y el motivo del reemplazo sin exponer enlaces',()=>{
+  const html = revisar(afiche)
+  assert.match(html,/Revisa los reemplazos automáticos/)
+  assert.match(html,/Centro · Foto 2 de las postales · 300 ppp/)
+  assert.match(html,/Reemplazo automático de la foto 3/)
+  assert.match(html,/Falta parte del hocico\./)
+  assert.doesNotMatch(html,/\.jpg|Reencuadrar con los agentes/)
+  const aprobado = revisar({...afiche,estado:'APROBADO'})
+  assert.match(aprobado,/Foto 2 de las postales/)
+  assert.doesNotMatch(aprobado,/Revisa los reemplazos|Aprobar para imprimir/)
+})
+
+test('La prueba mantiene el aviso de recorte si no existe una toma apta',()=>{
+  const pieza={...afiche,encuadres:afiche.encuadres.map(e=>e.indice===2 ?
+    {...e,sustitucion:undefined,revisar:true,avisos:['No encontré otra toma adecuada de esta mascota.']} : e)}
+  const html=revisar(pieza)
+  assert.match(html,/Centro · Foto 3 · 300 ppp/)
+  assert.match(html,/No encontré otra toma adecuada/)
+  assert.doesNotMatch(html,/Reemplazo automático|Revisa los reemplazos/)
+})
+
+test('El editor no muestra la foto descartada mientras solicita la elegida y permite restaurarla',()=>{
+  const editar = pieza => renderToStaticMarkup(createElement(Editor,{pieza,urls}))
+  const html = editar(afiche)
+  assert.match(html,/Cargando la foto de reemplazo/)
+  assert.match(html,/Usar la foto original 3/)
+  assert.match(html,/Centro · Foto 2 de las postales/)
+  assert.doesNotMatch(html,/cortada.jpg/)
+  const restaurada = editar({...afiche,ajustes:{fotos:[{indice:2,original:true}]}})
+  assert.match(restaurada,/src="cortada.jpg"/)
+  assert.doesNotMatch(restaurada,/Cargando la foto de reemplazo/)
+})
+
+test('Restaurar una foto movida o repetida afecta solo a su índice y se puede deshacer antes de guardar',()=>{
+  const fotos=[{indice:1},{indice:2,zoom:1.1},{indice:2,zoom:2},{indice:0}]
+  const originales=elegirOrigen(fotos,new Set([2]))
+  assert.deepEqual(originales,[{indice:1},{indice:2,zoom:1.1,original:true},{indice:2,zoom:2,original:true},{indice:0}])
+  assert.deepEqual(elegirOrigen(originales,new Set()),fotos)
+})
+
+test('Una foto adicional usada como reemplazo no aparece duplicada entre las fotos disponibles',()=>{
+  const pieza={...afiche, encuadres:afiche.encuadres.map(e=>e.indice===2 ?
+    {...e,sustitucion:{pieza:'afiche',indice:6,mismoPedido:true}} : e)}
+  const editar = ajustes=>renderToStaticMarkup(createElement(Editor,{pieza:{...pieza,ajustes},urls:[...urls,'siete.jpg']}))
+  const html=editar()
+  assert.match(html,/Foto 7 del afiche/)
+  assert.doesNotMatch(html,/Fotos sin usar|value="foto-6"/)
+  const restaurada=editar({fotos:[{indice:2,original:true}]})
+  assert.match(restaurada,/Fotos sin usar/)
+  assert.match(restaurada,/value="foto-6"/)
+})
+
+test('La opción de reencuadrar solo aparece en pruebas anteriores a la versión 4 sin ajustes ni aprobación',()=>{
+  const anterior={...afiche,informe:[{clave:'curador',activo:true,revisionEncuadre:3}],
+    encuadres:afiche.encuadres.map(({sustitucion,...e})=>e)}
+  assert.match(revisar(anterior),/Reencuadrar con los agentes/)
+  assert.doesNotMatch(revisar(anterior),/Reemplazo automático|Revisa los reemplazos/)
+  assert.doesNotMatch(revisar({...anterior,ajustes:{fotos:[]}}),/Reencuadrar con los agentes/)
+  assert.doesNotMatch(revisar({...anterior,estado:'APROBADO'}),/Reencuadrar con los agentes/)
+})
 
 test('Studio habilita postales y afiches por nombre interno o nombre de cliente', () => {
   for (const [clave, nombres] of [
