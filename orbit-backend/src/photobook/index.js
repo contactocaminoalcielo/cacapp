@@ -7,7 +7,8 @@ import path from 'path'
 import { pool, log } from '../db.js'
 import { variantes, CANTIDAD, medidas } from './oficiales.js'
 import { generarOficiales } from './imprenta.js'
-import { descargar, preparar, esFotoDelPedido } from './fotos.js'
+import { esFotoDelPedido } from './fotos.js'
+import { leerConReintentos } from './reintentos.js'
 import { curar } from './curador.js'
 
 const MOD = '[photobook]'
@@ -71,6 +72,8 @@ const indicesValidos = (indices, fotos) => Array.isArray(indices) && indices.len
 // ─── El trabajo ──────────────────────────────────────────────────────────────
 async function generar(id, { servicio_recordatorio_id: srId, resultado }) {
   const inicio = performance.now()
+  const inicioUTC = new Date().toISOString()
+  const reintentos = []
   const automatico = resultado.automatico === true
   const item = await datosDelItem(srId)
   if (!item) throw new Error('El recordatorio ya no existe')
@@ -97,10 +100,18 @@ async function generar(id, { servicio_recordatorio_id: srId, resultado }) {
   for (const { indice, url } of seleccion) {
     await marcar(id, { estado: 'GENERANDO', progreso: 'Mejorando las fotos (' + (fotos.length + 1) + ' de ' + seleccion.length + ')' })
     try {
-      fotos.push({ id: indice + 1, ...(await preparar(await descargar(url))) })
+      const foto = await leerConReintentos(url, async (intento, causa) => {
+        reintentos.push({ foto: indice + 1, intento, causa })
+        log(MOD, id, 'foto', indice + 1, 'intento', intento, causa)
+        await marcar(id, { progreso: `Reintentando la foto ${indice + 1} (intento ${intento} de 3)` })
+      })
+      fotos.push({ id: indice + 1, ...foto })
     } catch (e) {
-      log(MOD, id, 'No se pudo preparar la foto', indice + 1, e.message)
-      throw new Error('No se pudo abrir la foto ' + (indice + 1) + '. Revísala y vuelve a generar el álbum completo.')
+      const numero = indice + 1
+      log(MOD, id, 'No se pudo preparar la foto', numero, e.motivo || e.name)
+      const fallo = new Error('No se pudo abrir la foto ' + numero + '. Revisa la imagen antes de volver a programar.')
+      if (e.temporal) fallo.fotoTemporal = numero
+      throw fallo
     }
   }
 
@@ -132,6 +143,7 @@ async function generar(id, { servicio_recordatorio_id: srId, resultado }) {
     .map(tipo => fs.promises.stat(path.join(carpeta(id), v + '-' + tipo)))))
   const fin = performance.now()
   const metricas = {
+    inicio_utc: inicioUTC, reintentos, reprogramaciones: resultado.reprogramaciones || 0,
     duracion_ms: Math.round(fin - inicio), fotos_ms: Math.round(preparadas - inicio),
     curador_ms: Math.round(analizadas - preparadas), imprenta_ms: Math.round(fin - analizadas),
     bytes: archivos.reduce((total, a) => total + a.size, 0),
@@ -167,6 +179,7 @@ export async function photobooksNocturnos() {
          FROM public.studio_trabajos t
          JOIN public.servicio_recordatorios sr ON sr.id = t.servicio_recordatorio_id
         WHERE t.pieza = 'photobook' AND t.estado = 'EN_COLA'
+          AND COALESCE((t.resultado->>'reintentar_desde')::timestamptz, '-infinity') <= now()
         ORDER BY t.created_at, t.id`)
     return rows.map(r => ({ id: r.id, lote: lote(r.servicio_id), fecha: +new Date(r.created_at), tipo: 'PHOTOBOOK' }))
   } catch (e) {
@@ -181,12 +194,27 @@ export async function ejecutarPhotobook({ id }) {
   const { rows } = await pool.query(
     `UPDATE public.studio_trabajos SET estado = 'GENERANDO', progreso = 'Revisando las fotos', updated_at = now()
       WHERE id = $1 AND pieza = 'photobook' AND estado = 'EN_COLA'
+        AND COALESCE((resultado->>'reintentar_desde')::timestamptz, '-infinity') <= now()
       RETURNING servicio_recordatorio_id, resultado`, [id])
   if (!rows[0]) return false
+  return procesarReserva(id, rows[0])
+}
+
+async function procesarReserva(id, reserva) {
   try {
-    await generar(id, rows[0])
+    await generar(id, reserva)
     return true
   } catch (e) {
+    // Solo antes del Curador: no repetir llamadas de IA ni una impresión ya terminada.
+    if (e.fotoTemporal && !reserva.resultado.reprogramaciones) {
+      const desde = new Date(Date.now() + 5 * 60000).toISOString()
+      await marcar(id, {
+        estado: 'EN_COLA', progreso: 'Reintento nocturno pendiente para la foto ' + e.fotoTemporal,
+        resultado: { ...reserva.resultado, reprogramaciones: 1, reintentar_desde: desde },
+      })
+      log(MOD, id, 'reprogramado por foto', e.fotoTemporal, desde)
+      return false
+    }
     log(MOD, id, 'falló:', e.message)
     await fs.promises.rm(carpeta(id), { recursive: true, force: true }).catch(() => {})
     await marcar(id, { estado: 'ERROR', progreso: null, error: String(e.message || e).slice(0, 500) })

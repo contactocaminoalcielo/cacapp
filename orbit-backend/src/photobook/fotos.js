@@ -44,7 +44,12 @@ export function esFotoDelPedido(url, item) {
 export async function descargar(url) {
   if (!esUrlDeFotos(url)) throw new Error('La foto no está en el almacenamiento de Orbit')
   const r = await fetch(url, { signal: AbortSignal.timeout(20000), redirect: 'error' })
-  if (!r.ok) throw new Error(`No se pudo descargar (${r.status})`)
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => {})
+    const error = new Error(`No se pudo descargar (${r.status})`)
+    error.status = r.status
+    throw error
+  }
   let bytes = 0
   const partes = []
   for await (const chunk of r.body) {
@@ -52,6 +57,7 @@ export async function descargar(url) {
     if (bytes > MAX_BYTES) throw new Error('La foto pesa demasiado')
     partes.push(chunk)
   }
+  if (!bytes) throw Object.assign(new Error('Foto vacía'), { code: 'FOTO_VACIA' })
   return Buffer.concat(partes)
 }
 
