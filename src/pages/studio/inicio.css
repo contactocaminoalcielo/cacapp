@@ -1,0 +1,55 @@
+/* El ancho útil del taller cambia al abrir o recoger el menú de Orbit. */
+.studio-portada {
+  container: portada / inline-size;
+}
+
+.studio-cierre {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studio-cierre-presentacion {
+  display: grid;
+  align-content: center;
+  align-items: center;
+  grid-template-columns: minmax(80px, 28%) minmax(0, 1fr);
+  grid-template-areas: "retrato titulo" "resumen resumen";
+  gap: 16px;
+  padding: 20px;
+}
+.studio-clara { grid-area: retrato; }
+.studio-cierre-titulo { grid-area: titulo; }
+.studio-cierre-voz { grid-area: resumen; }
+.studio-cierre-presentacion button:focus-visible { outline-color: white; }
+
+.studio-equipo-lista,
+.studio-piezas-inicio { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+@container portada (min-width: 390px) {
+  .studio-equipo-lista { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@container portada (min-width: 540px) {
+  .studio-cierre-presentacion {
+    grid-template-columns: clamp(145px, 18cqi, 196px) minmax(0, 1fr);
+    grid-template-areas: "retrato titulo" "retrato resumen";
+    column-gap: clamp(18px, 2cqi, 32px);
+    padding: 24px;
+  }
+  .studio-piezas-inicio { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@container portada (min-width: 714px) {
+  .studio-equipo-lista { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+@container portada (min-width: 888px) {
+  .studio-cierre { grid-template-columns: minmax(0, 1.55fr) minmax(338px, 1fr); }
+  .studio-inicio-produccion { grid-template-columns: minmax(0, 1fr) 300px; }
+}
+
+@container portada (max-width: 339px) {
+  .studio-cierre-presentacion { padding: 16px; gap: 12px; }
+  .studio-cierre-titulo h1 { font-size: 24px; }
+  .studio-piezas-inicio { grid-template-columns: minmax(0, 1fr); }
+}

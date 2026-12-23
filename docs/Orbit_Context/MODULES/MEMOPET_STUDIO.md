@@ -2,7 +2,7 @@
 
 ## Del portal a la hoja impresa
 
-1. La familia envía la foto del Memopet. Con el piloto de **Studio → Agentes** activo, se prepara la prueba en segundo plano. Si está en pausa, coordinación puede pedirla en **Studio → Cola → Memopet**.
+1. La familia envía la foto del Memopet. Con el piloto de **Studio → Agentes** activo, Orbit prepara las pruebas de 10 p. m. a 6 a. m. de Bogotá, todos los días. Para adelantar una pieza, abre **Studio → Cola → Memopet → Turno nocturno → Generar ahora**. También puedes pedirla manualmente con el piloto en pausa.
 2. En **Revisar prueba**, compara la foto de la familia con **En el marco**. La punta del corazón mira hacia arriba, hacia los dedos de la huella. Comprueba que las orejas quepan en la parte estrecha y el hocico quede por encima de la hendidura inferior. **Guía de corte** muestra la fotografía rectangular que se imprime y el rótulo que quedará fuera de la pieza.
 3. Para corregir el resultado, elige **Ajustar foto**, arrastra la imagen o usa los controles de posición y ampliación. **Foto completa** conserva también las esquinas de la imagen. El espacio libre se rellena con un fondo desenfocado. **Generar nueva prueba** reemplaza la versión revisable. **Regenerar automáticamente** descarta la posición manual.
 4. Verifica el nombre y el teléfono. La ficha de la mascota y el WhatsApp del cliente son la fuente del rótulo. Si falta un WhatsApp válido, se usa el teléfono. Los números colombianos de diez dígitos se imprimen sin el prefijo 57. Los datos incompletos se corrigen en la ficha.
@@ -26,13 +26,19 @@ Cada vez que se genera la prueba, Studio muestra los avisos junto a **Aprobar pa
 
 Los umbrales son orientativos. La revisión humana está activa de forma predeterminada. Si se desactiva en Agentes, solo un encuadre automático de rostro fiable con todos los controles activos y sin avisos puede aprobarse automáticamente. Los ajustes manuales y las indicaciones escritas también requieren revisión humana.
 
+## Informe al inicio del día
+
+En **Studio → Inicio**, Clara, la presentadora virtual del equipo, resume el último turno completo en hora de Bogotá. El informe está disponible desde las 6 a. m. y conserva el mismo cierre durante la noche siguiente. Los enlaces de cada producto abren su cola actual.
+
+El informe cuenta el último resultado terminado por ítem durante la franja. Una repetición del mismo ítem, sus copias y las tres opciones de un photobook cuentan una sola vez. Las piezas generadas se dividen en aprobadas y en revisión. Los errores y bloqueos se cuentan aparte. Si se aprueba durante el día una prueba que quedó para revisión, el cierre conserva el estado anterior. La API de Administración y Coordinación devuelve solo fechas y cantidades.
+
 ## Alcance y operación
 
 - Se toman los ítems con foto de Memopet y Memopet Promocion en estado pendiente o en proceso, desde el corte de Producción del 9 de junio de 2026. Al activar el piloto se incluyen los pedidos pendientes de ese período. Se excluyen servicios cancelados o entregados y las compras sin servicio.
 - Cada ítem tiene una foto y entre 1 y 20 copias. Si hay varias fotos diferentes en una misma línea, se pide corregir la selección en Producción. Dos líneas de la misma mascota pueden llevar fotos distintas. Se aceptan la foto propia, la de una oferta aceptada y una reutilización del mismo servicio registrada por Producción.
 - Cada modificación de foto, nombre, contacto, cantidad o reglas invalida el documento anterior. Cambiar la foto reinicia el ajuste. La tabla privada conserva el historial. Solo Administración y Coordinación pueden gestionar el encuadre y aprobar. Producción puede descargar la versión aprobada. El sistema mantiene el estado del pedido y no envía archivos a la familia.
 - En una instalación con Altar de vida operativo, aplica `migrations/266_studio_memopets.sql`, reconstruye `orbit-backend` y `orbit-altar` desde el directorio del backend y publica el frontend. Se reutilizan la configuración de Studio, `STORAGE_PUBLIC_BASE`, `RECORTE_URL` y el modelo de rostro de [Altar de vida](ALTAR_STUDIO.md).
-- Tras confirmar la recepción, el portal despierta el servicio mediante `orbit_altar`. El mismo proceso alterna altares y Memopets, con una composición a la vez, 15 segundos de pausa entre piezas y sondeo cada minuto en reposo. Detener ese servicio pausa ambos talleres. Los cambios de foto desde Producción se detectan también por sondeo. Se admiten hasta tres intentos automáticos tras errores temporales.
+- Tras confirmar la recepción, el portal despierta el servicio mediante `orbit_altar`. El mismo proceso alterna altares y Memopets, con una composición a la vez, 15 segundos de pausa entre piezas y sondeo cada minuto en reposo. El horario de los altares se mantiene. Detener ese servicio pausa ambos talleres. Los cambios de foto desde Producción se detectan también por sondeo. Los Memopets tienen hasta tres intentos automáticos durante la noche. Una pieza iniciada antes de las 6 a. m. puede terminar después del cierre y aparecerá en la cola.
 
 ## Pruebas
 

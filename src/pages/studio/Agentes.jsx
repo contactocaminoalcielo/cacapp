@@ -65,7 +65,7 @@ export default function Agentes({ valor, onGuardar }) {
           texto="Revisa cada prueba antes de imprimir. Si desactivas esta opción, Orbit puede aprobar altares, Memopets, postales y afiches sin avisos ni ajustes manuales. El equipo sigue eligiendo el photobook."
           activo={borrador.general.aprobacion_humana} onChange={v => general('aprobacion_humana', v)} />
         <Regla icono={Rocket} color="#7C4DDB" titulo="Piloto automático"
-          texto="Prepara postales, afiches, altares y Memopets al recibir las fotos que pide el catálogo. Cuando la familia confirma las 29 del photobook, programa sus tres diseños para el turno nocturno."
+          texto="Prepara postales, afiches y altares al recibir las fotos del catálogo. Programa los Memopets y los photobooks con sus 29 fotos para el turno de 10 p. m. a 6 a. m. de Bogotá."
           activo={borrador.general.autopiloto} onChange={v => general('autopiloto', v)} />
       </section>
 
