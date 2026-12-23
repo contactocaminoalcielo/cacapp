@@ -1,20 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
-import { PDFDocument, PrintScaling, decodePDFRawStream } from 'pdf-lib'
+import { PDFDocument, PDFName, PrintScaling, decodePDFRawStream } from 'pdf-lib'
+import { imprimirMemopet } from '../src/pdf-plantillas/memopet.js'
 import {
   ajustesMemopetValidos, elaborarMemopet, fuenteMemopet, imprimirLoteMemopets,
   reglasMemopet, validarMemopet,
 } from '../src/memopet.js'
 import {
   CORAZON, cabezaEnMarco, colocarFoto, completaMemopet, dentroDeAbertura, encuadrarMemopet,
+  ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, limitarEncuadre, limitesEncuadre,
 } from '../src/memopet-geometria.js'
 import { medirRetrato, revisarBrillo } from '../src/memopet-calidad.js'
 
 const ruta = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/,'')+'/object/public/fotos-clientes/'
 const pedido = {nombre:'Lúa', contacto:'3000000000', id:'i', servicio:'s', cantidad:1, fotos:[ruta+'s/i/a.jpg']}
 const libre = reglasMemopet({general:{aprobacion_humana:false}})
-const cabeza = {x:.65,y:.37,fin:.62,tocaBorde:false,bordes:[[.4,.07,.88],[.39,.26,.91],[.49,.5,.82]]}
+const cabeza = {x:.55,y:.42,fin:.565,tocaBorde:false,bordes:[[.49,.29,.59],[.43,.34,.67],[.48,.5,.62]]}
 const sujeto = {x0:.1,y0:.07,x1:.97,y1:.95,detalle:90,cabeza}
 // Patrón con textura reproducible. El recuadro cubre la zona de ojos y hocico.
 async function patron(centro, ancho=1400, alto=1600) {
@@ -58,17 +60,38 @@ test('la punta de la abertura mira hacia los dedos, con dos lóbulos y la hendid
   }
 })
 
-test('el corazón mide lo mismo que la abertura de Corel y cabe la foto completa aun en formatos extremos', () => {
+function cubrePapel(encuadre) {
+  const f = colocarFoto(encuadre)
+  assert.ok(Math.abs(f.ancho/f.alto-encuadre.aspecto)<1e-8)
+  assert.ok(f.x <= (ANCHO-FOTO_ANCHO)/2 + 1e-8 && f.y <= (ALTO-FOTO_ALTO)/2 + 1e-8)
+  assert.ok(f.x+f.ancho >= (ANCHO+FOTO_ANCHO)/2 - 1e-8 && f.y+f.alto >= (ALTO+FOTO_ALTO)/2 - 1e-8)
+}
+
+test('la abertura de Corel conserva sus medidas y la foto siempre cubre el sangrado rectangular', () => {
   assert.equal(puntos.length,14*200)
   for (const [eje,mm] of [70.48694,57.30623].entries()) {
     const coords = puntos.map(p=>p[eje])
     assert.ok(Math.abs(Math.min(...coords))<.001)
     assert.ok(Math.abs(Math.max(...coords)-mm)<.001)
   }
-  for (const aspecto of [1/6,.35,.75,1,1.6,3,6,30]) {
-    const f = colocarFoto(completaMemopet(aspecto))
-    assert.ok(Math.abs(f.ancho/f.alto-aspecto)<.00001)
-    for (const x of [f.x,f.x+f.ancho/2,f.x+f.ancho]) for (const y of [f.y,f.y+f.alto]) assert.ok(dentro(x,y))
+  for (const aspecto of [1/6,.35,.75,1,FOTO_ANCHO/FOTO_ALTO,1.6,3,6,30]) {
+    assert.deepEqual(completaMemopet(aspecto),{x:50,y:50,zoom:1,aspecto})
+    cubrePapel(completaMemopet(aspecto))
+    cubrePapel(encuadrarMemopet(aspecto,sujeto).encuadre)
+    cubrePapel(encuadrarMemopet(aspecto,{...sujeto,cabeza:null}).encuadre)
+    for (const zoom of [.01,1,1.2,2,3,8]) {
+      const limites = limitesEncuadre({zoom,aspecto})
+      for (const x of [-1e5,1e5]) for (const y of [-1e5,1e5]) {
+        const peticion = {x,y,zoom,aspecto}
+        const final = limitarEncuadre(peticion)
+        assert.equal(final.x,limites.x[x<0 ? 0 : 1])
+        assert.equal(final.y,limites.y[y<0 ? 0 : 1])
+        assert.equal(final.zoom,Math.min(3,Math.max(1,zoom)))
+        assert.deepEqual(limitarEncuadre(final),final)
+        cubrePapel(peticion)
+        cubrePapel(final)
+      }
+    }
   }
 })
 
@@ -76,6 +99,8 @@ test('orejas, laterales y barbilla de un retrato descentrado quedan dentro de la
   for (const aspecto of [.5,.9,1.4,2.1]) {
     const {modo, encuadre} = encuadrarMemopet(aspecto,sujeto)
     assert.equal(modo,'rostro')
+    assert.ok(encuadre.zoom>1)
+    cubrePapel(encuadre)
     const f = colocarFoto(encuadre)
     assert.ok(cabezaEnMarco(f,cabeza))
     for (const [i,[a,b,c]] of cabeza.bordes.entries()) {
@@ -86,6 +111,18 @@ test('orejas, laterales y barbilla de un retrato descentrado quedan dentro de la
   }
   assert.equal(encuadrarMemopet(1,{...sujeto,cabeza:{...cabeza,tocaBorde:true}}).modo,'silueta')
   assert.equal(encuadrarMemopet(1,null).modo,'completa')
+})
+
+test('si las orejas no caben al zoom mínimo se conserva una foto sin relleno y se pide revisión',async()=>{
+  const grande = {x:.65,y:.37,fin:.62,bordes:[[.4,.07,.88],[.39,.26,.91],[.49,.5,.82]]}
+  const detectar = async()=>({...sujeto,cabeza:grande})
+  const r = await elaborarMemopet(pedido,libre,{...deps,detectar})
+  assert.equal(r.encuadre.zoom,1)
+  cubrePapel(r.encuadre)
+  const f = colocarFoto(r.encuadre)
+  assert.ok(dentro(f.x+grande.x*f.ancho,f.y+grande.y*f.alto))
+  assert.equal(r.estado,'REVISION')
+  assert.match(control(r,'maquetador').texto,/ampliación mínima/)
 })
 
 test('un objeto que rodea la cara nunca se aprueba como una silueta fiable',async()=>{
@@ -123,7 +160,7 @@ test('el detalle del cuerpo no encubre una cara sin textura y la resolución se 
 })
 
 test('los diales de los agentes y la aprobación humana se respetan al evaluar la misma imagen',async()=>{
-  const foto = await patron(null,560,640)
+  const foto = await patron(null,980,1120)
   const misma = {detectar:async()=>({...sujeto,detalle:35}),descargar:()=>foto}
   for (const dial of [0,100]) {
     const equipo = {curador:{dial},revisor:{dial}}
@@ -142,7 +179,7 @@ test('los diales de los agentes y la aprobación humana se respetan al evaluar l
 
 test('recupera resolución sin reducir una cara pequeña ni modificar los ajustes manuales',async()=>{
   const cara = {x:.5,y:.5,fin:.6,bordes:[[.4,.39,.6]]}
-  const foto = await patron(null,1080,1440)
+  const foto = await patron(null,1305,1740)
   const retrato = {...sujeto,cabeza:cara}
   const vision = {descargar:()=>foto,detectar:async()=>retrato}
   const {encuadre} = encuadrarMemopet(.75,retrato)
@@ -155,10 +192,10 @@ test('recupera resolución sin reducir una cara pequeña ni modificar los ajuste
   const manual = await elaborarMemopet({...pedido,ajustes:{modo:'manual',x,y,zoom}},libre,vision)
   assert.deepEqual(manual.encuadre,encuadre)
   assert.ok(control(manual,'revisor').revisar)
-  const chica = {...cara,fin:.53,bordes:[[.45,.44,.55]]}
+  const chica = {...cara,fin:.53,bordes:[[.45,.457,.55]]}
   const sinReducir = await elaborarMemopet(pedido,libre,{
-    descargar:()=>patron(null,1305,1740),detectar:async()=>({...sujeto,cabeza:chica})})
-  assert.equal(sinReducir.encuadre.zoom,2.25)
+    descargar:()=>patron(null,2205,2205),detectar:async()=>({...sujeto,cabeza:chica})})
+  assert.equal(sinReducir.encuadre.zoom,3)
   assert.ok(control(sinReducir,'revisor').revisar)
 })
 
@@ -176,7 +213,7 @@ test('el brillo excluye las esquinas fuera de la guía y pide revisión sin mues
 })
 
 test('comprueba el tamaño impreso de la cara, los bordes de origen y la posición manual final',async()=>{
-  const pequena = {x:.5,y:.5,fin:.54,bordes:[[.44,.45,.56]]}
+  const pequena = {x:.5,y:.5,fin:.54,bordes:[[.44,.49,.56]]}
   for (const [c,aviso] of [[pequena,/18 mm/],[{...cabeza,fin:1},/borde/],[{...cabeza,tocaBorde:true},/borde/]]) {
     const r = await elaborarMemopet(pedido,libre,{...deps,detectar:async()=>({...sujeto,cabeza:c})})
     assert.equal(r.estado,'REVISION')
@@ -199,12 +236,12 @@ test('exige foto verificable, nombre, contacto y cantidad antes de descargar', (
 })
 
 test('la revisión se mantiene al desplazar, al faltar el detector y cuando hay ajustes de agentes',async()=>{
-  const ajustes = {modo:'manual',x:50,y:42,zoom:.85}
-  for (const cambio of [{x:null},{y:Infinity},{zoom:5},{propiedad:true},{modo:'otro'}])
+  const ajustes = {modo:'manual',x:-200,y:42,zoom:1}
+  for (const cambio of [{x:null},{y:Infinity},{zoom:.99},{zoom:5},{propiedad:true},{modo:'otro'}])
     assert.equal(ajustesMemopetValidos({...ajustes,...cambio}),false)
   const r = await elaborarMemopet({...pedido,ajustes},libre,deps)
   assert.equal(r.estado,'REVISION')
-  assert.deepEqual(r.encuadre,{x:50,y:42,zoom:.85,aspecto:.875})
+  assert.deepEqual(r.encuadre,{x:50,y:42,zoom:1,aspecto:.875})
   const sinModelo = await elaborarMemopet(pedido,libre,{...deps,detectar:async()=>{throw Error()}})
   assert.equal(sinModelo.estado,'REVISION')
   assert.deepEqual(sinModelo.encuadre,completaMemopet(.875))
@@ -216,6 +253,19 @@ function contenido(page) {
   const streams = page.node.Contents()
   return Array.from({length:streams.size()},(_,i)=>Buffer.from(decodePDFRawStream(streams.lookup(i)).decode()).toString('latin1')).join('')
 }
+test('cada puesto contiene una única imagen con el JPEG original, incluso al arrastrarla al límite',async()=>{
+  const foto = await sharp(await patron(null,900,1600)).jpeg().toBuffer()
+  const {pdf} = await imprimirMemopet({...pedido,cantidad:2},foto,{x:999,y:-999,zoom:1,aspecto:900/1600})
+  const doc = await PDFDocument.load(pdf)
+  const imagenes = doc.context.enumerateIndirectObjects().map(([,o])=>o)
+    .filter(o=>o.dict?.get(PDFName.of('Subtype'))===PDFName.of('Image'))
+  assert.equal(imagenes.length,1)
+  assert.deepEqual(Buffer.from(imagenes[0].getContents()),foto)
+  const ops = contenido(doc.getPage(0))
+  assert.equal(ops.match(/ Do\n/g)?.length,2)
+  assert.equal(ops.match(/ re\nW\nn\n/g)?.length,2)
+})
+
 test('A4 al 100 %, 8 guías por hoja, rótulos legibles y lote que conserva las copias',async()=>{
   const resultado = await elaborarMemopet({...pedido,cantidad:9},libre,deps)
   assert.equal(resultado.estado,'APROBADO')

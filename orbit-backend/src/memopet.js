@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import sharp from 'sharp'
 import { prepararFoto } from './altar-foto.js'
 import { fotoPropia, detectar, leerRetrato } from './studio-retrato.js'
-import { ANCHO, ALTO, VERSION_MOLDE, cabezaValida, colocarFoto, encuadrarMemopet } from './memopet-geometria.js'
+import { VERSION_MOLDE, ZOOM_MIN, ZOOM_MAX, cabezaValida, colocarFoto, encuadrarMemopet } from './memopet-geometria.js'
 import { cuidarResolucion, medirRetrato, revisarBrillo, revisarEncuadre } from './memopet-calidad.js'
 import { imprimirMemopet } from './pdf-plantillas/memopet.js'
 
@@ -20,8 +20,8 @@ export function ajustesMemopetValidos(a) {
   return !!a && typeof a === 'object' && !Array.isArray(a) &&
     Object.keys(a).every(k => ['modo','x','y','zoom'].includes(k)) &&
     ['auto','completa','manual'].includes(a.modo) &&
-    [a.x,a.y].every(v => Number.isFinite(v) && v>=-300 && v<=400) &&
-    Number.isFinite(a.zoom) && a.zoom>=.1 && a.zoom<=3
+    [a.x,a.y].every(Number.isFinite) &&
+    Number.isFinite(a.zoom) && a.zoom>=ZOOM_MIN && a.zoom<=ZOOM_MAX
 }
 
 export function validarMemopet(r) {
@@ -48,15 +48,13 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   let sujeto
   if (equipo.curador.activo) {
     try { sujeto = await (deps.detectar || detectar)(imagen) }
-    catch { /* Se conserva la foto completa y se exige revisión. */ }
+    catch { /* Se centra la foto y se exige revisión. */ }
   }
   const minimo = 150 + Math.round(equipo.revisor.dial*1.5)
   const {encuadre:propuesta,modo} = encuadrarMemopet(aspecto, equipo.maquetador.activo ? sujeto : null, r.ajustes)
   const encuadre = modo==='rostro' && equipo.revisor.activo
     ? cuidarResolucion(propuesta,sujeto.cabeza,width,minimo) : propuesta
   const rect = colocarFoto(encuadre)
-  if (modo==='manual' && (rect.x>ANCHO/2 || rect.y>ALTO/2 || rect.x+rect.ancho<ANCHO/2 || rect.y+rect.alto<ALTO/2))
-    return {estado:'BLOQUEADO',motivo:'La foto debe cubrir el centro del corazón. Restablece el encuadre.'}
   const resultado = await imprimirMemopet(r,preparada.imagen,encuadre)
   if (resultado.motivo) return {estado:'BLOQUEADO',motivo:resultado.motivo}
   const {pdf,ppp,size} = resultado

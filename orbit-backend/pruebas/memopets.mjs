@@ -6,10 +6,12 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import express from 'express'
 import pg from 'pg'
+import sharp from 'sharp'
 import { PDFDocument } from 'pdf-lib'
 import { requireRol } from '../src/auth.js'
 import { procesarMemopets, rutasMemopets } from '../src/studio-memopets.js'
 import { elaborarMemopet } from '../src/memopet.js'
+import { FOTO_ANCHO, FOTO_ALTO, limitesEncuadre } from '../src/memopet-geometria.js'
 
 const port = Number(process.env.ORBIT_MEMOPET_TEST_PORT)
 const dia = Date.parse('2026-12-23T15:00:00-05:00')
@@ -72,6 +74,13 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
     detectar: async()=>null,
   }),()=>instante)
   const lote = (items,rol='PRODUCTOR') => api('/lote',rol,{items})
+  const imprimibles = async (rol='PRODUCTOR') => {
+    const respuesta = await api('/imprimibles',rol)
+    assert.equal(respuesta.status,200)
+    assert.equal(respuesta.headers.get('cache-control'),'private, no-store')
+    return respuesta.json()
+  }
+  const miniatura = (id,version,rol='PRODUCTOR') => api('/'+id+'/miniatura?version='+version,rol)
   const original = v => '/'+i+'/original?version='+v
   const archivo = v => '/'+i+'/pdf?version='+v
   const generar = (version,ajustes,rol='ADMIN') => api('/'+i+'/generar',rol,{version,ajustes})
@@ -81,6 +90,9 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal((await detalle()).contacto,'3000000001')
   assert.equal((await api('','PRODUCTOR')).status,403)
   assert.equal((await api('/'+i,'TECNICO')).status,403)
+  assert.deepEqual(await imprimibles(),[])
+  assert.equal((await miniatura('invalido',randomUUID())).status,400)
+  assert.equal((await miniatura(randomUUID(),randomUUID())).status,404)
   assert.equal((await generar(null)).status,409)
   assert.equal(await procesar(),0)
   await db.query("INSERT INTO studio_config(clave,valor) VALUES('agentes',$1)",[{general:{autopiloto:false}}])
@@ -100,6 +112,8 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal(prueba.informe.length,6)
   assert.ok(prueba.encuadre)
   assert.equal((await api(archivo(prueba.version),'PRODUCTOR')).status,409)
+  assert.equal((await miniatura(i,prueba.version)).status,409)
+  assert.deepEqual(await imprimibles(),[])
   assert.equal((await api(original(prueba.version),'PRODUCTOR')).status,403)
   assert.equal((await api(original(prueba.version))).headers.get('content-type'),'image/jpeg')
   assert.equal((await aprobar(prueba.version,'PRODUCTOR')).status,403)
@@ -109,12 +123,15 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal((await generar(prueba.version,{...ajustes,x:-200})).status,202)
   assert.equal(await procesar(),1)
   const fuera = await detalle()
-  assert.equal(fuera.estado,'BLOQUEADO')
-  assert.equal((await generar(fuera.version)).status,202)
+  assert.equal(fuera.estado,'REVISION')
+  assert.ok(fuera.encuadre.x > -200)
+  assert.equal(fuera.encuadre.x,limitesEncuadre(fuera.encuadre).x[0])
+  const automatico = {modo:'auto',zoom:1,x:50,y:50}
+  assert.equal((await generar(fuera.version,automatico)).status,202)
   assert.equal(await procesar(),1)
   const restaurada = await detalle()
   assert.equal(restaurada.estado,'REVISION')
-  assert.equal(restaurada.ajustes,null)
+  assert.deepEqual(restaurada.ajustes,automatico)
   assert.equal((await generar(restaurada.version,ajustes,'COORDINADOR')).status,202)
   assert.equal((await aprobar(prueba.version)).status,409)
   assert.equal((await api(original(prueba.version))).status,409)
@@ -138,7 +155,26 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal(pdf.headers.get('content-type'),'application/pdf')
   assert.equal((await PDFDocument.load(await pdf.arrayBuffer())).getPageCount(),1)
   const uno = {id:i,version}
-  assert.equal((await lote([uno],'OPERARIO')).status,403)
+  for (const rol of ['OPERARIO','TECNICO','MENSAJERO','COMERCIAL']) {
+    assert.equal((await api('/imprimibles',rol)).status,403)
+    assert.equal((await miniatura(i,version,rol)).status,403)
+    assert.equal((await lote([uno],rol)).status,403)
+  }
+  // Producción recibe solo los datos del rótulo, versión, cantidad y recorte aprobado.
+  const luna = {...uno,nombre:'Luna',contacto:'3000000001',cantidad:1}
+  for (const rol of ['ADMIN','COORDINADOR','PRODUCTOR']) assert.deepEqual(await imprimibles(rol),[luna])
+  assert.equal((await api('/'+i+'/miniatura','PRODUCTOR')).status,409)
+  assert.equal((await miniatura(i,prueba.version)).status,409)
+  assert.equal((await api(original(version),'PRODUCTOR')).status,403)
+  const recorte = await miniatura(i,version)
+  assert.equal(recorte.status,200)
+  assert.equal(recorte.headers.get('cache-control'),'private, no-store')
+  assert.equal(recorte.headers.get('content-type'),'image/jpeg')
+  const imagen = await sharp(Buffer.from(await recorte.arrayBuffer())).metadata()
+  assert.equal(imagen.format,'jpeg')
+  assert.ok(imagen.width>0 && imagen.width<=480)
+  assert.ok(Math.abs(imagen.width/imagen.height-FOTO_ANCHO/FOTO_ALTO)<0.02)
+  assert.equal(imagen.exif,undefined)
   assert.equal((await lote([])).status,400)
   assert.equal((await lote([uno,{id:i.toUpperCase(),version}])).status,400)
   assert.equal((await lote([{id:i,version:randomUUID()}])).status,409)
@@ -164,11 +200,41 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal(otro.estado,'REVISION')
   const dos = {id:i2,version:otro.version}
   assert.equal((await lote([uno,dos])).status,409)
+  assert.deepEqual(await imprimibles(),[luna])
   assert.equal((await api('/'+i2+'/aprobar','COORDINADOR',dos)).status,200)
+  const bruno = {...dos,nombre:'Bruno',contacto:'+15550100202',cantidad:8}
+  assert.deepEqual(new Set(await imprimibles()),new Set([luna,bruno]))
+  for (const copias of [0,-1,1.5,'1',null,9,21]) assert.equal((await lote([{...dos,copias}])).status,400)
+  const parcial = await lote([{...dos,copias:7},uno])
+  assert.equal(parcial.status,200)
+  assert.equal((await PDFDocument.load(await parcial.arrayBuffer())).getPageCount(),1)
+  // El pedido conserva sus ocho copias, incluso después de imprimir un subconjunto.
+  assert.equal((await detalle(i2)).cantidad,8)
   const pliego = await lote([dos,uno])
   assert.equal(pliego.status,200)
   assert.equal((await PDFDocument.load(await pliego.arrayBuffer())).getPageCount(),2)
   assert.equal((await db.query('SELECT estado FROM servicio_recordatorios WHERE id=$1',[i])).rows[0].estado,'EN_PROCESO')
+
+  // El límite de pedidos se valida antes de buscar versiones. El de copias
+  // se aplica a la suma solicitada, incluidas las cantidades por defecto.
+  const inexistentes = Array.from({length:40},()=>({id:randomUUID(),version:randomUUID()}))
+  assert.equal((await lote(inexistentes)).status,409)
+  assert.equal((await lote([...inexistentes,uno])).status,400)
+  const grandes = []
+  for (const id of [randomUUID(),randomUUID()]) {
+    await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'PENDIENTE','PLAN',20,$4,NULL)",
+      [id,s,r,foto(s,id)])
+    assert.equal(await procesar(),1)
+    const pedido = {id,version:(await detalle(id)).version}
+    assert.equal((await api('/'+id+'/aprobar','ADMIN',pedido)).status,200)
+    grandes.push(pedido)
+  }
+  assert.equal((await lote([...grandes,uno])).status,413)
+  const completo = await lote([grandes[0],{...grandes[1],copias:19},uno])
+  assert.equal(completo.status,200)
+  assert.equal((await PDFDocument.load(await completo.arrayBuffer())).getPageCount(),5)
+  await db.query("UPDATE servicio_recordatorios SET estado='LISTO' WHERE id=ANY($1::uuid[])",[grandes.map(p=>p.id)])
+  assert.equal((await miniatura(grandes[0].id,grandes[0].version)).status,404)
 
   // Cambios de ficha, foto y estado invalidan lo anterior. Conservar el
   // ajuste solo durante la vigencia de la foto que se encuadró.
@@ -176,6 +242,8 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal((await detalle()).contacto,'3000000002')
   assert.deepEqual((await detalle()).ajustes,ajustes)
   assert.equal((await api(archivo(version))).status,409)
+  assert.deepEqual(await imprimibles(),[bruno])
+  assert.equal((await miniatura(i,version)).status,409)
   assert.equal((await lote([uno,dos])).status,409)
   // Un pedido pendiente con el piloto activo también permite adelantarlo.
   assert.equal(await procesar(dia),0)
@@ -220,6 +288,7 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   await db.query("UPDATE servicios SET estado='CANCELADO' WHERE id=$1",[s2])
   await db.query("UPDATE servicio_recordatorios SET estado='NA' WHERE id=$1",[i])
   assert.deepEqual(await (await api()).json(),[])
+  assert.deepEqual(await imprimibles(),[])
   assert.equal((await api('/'+i)).status,404)
   assert.equal(await procesar(),0)
 })
