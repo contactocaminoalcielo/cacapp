@@ -30,7 +30,11 @@ Los umbrales son orientativos. La revisión humana está activa de forma predete
 
 En **Studio → Inicio**, Clara, la presentadora virtual del equipo, resume el último turno completo en hora de Bogotá. El informe está disponible desde las 6 a. m. y conserva el mismo cierre durante la noche siguiente. Los enlaces de cada producto abren su cola actual.
 
-El informe cuenta el último resultado terminado por ítem durante la franja. Una repetición del mismo ítem, sus copias y las tres opciones de un photobook cuentan una sola vez. Las piezas generadas se dividen en aprobadas y en revisión. Los errores y bloqueos se cuentan aparte. Si se aprueba durante el día una prueba que quedó para revisión, el cierre conserva el estado anterior. La API de Administración y Coordinación devuelve solo fechas y cantidades.
+El informe cuenta el último resultado terminado por ítem durante la franja. Una repetición del mismo ítem, sus copias y las tres opciones de un photobook cuentan una sola vez. Se detallan altares, Memopets, photobooks, postales y afiches. Las copias son ejemplares previstos para impresión. Cada pareja de postales aporta dos ejemplares.
+
+El promedio de generación divide la suma de los tiempos registrados entre los pedidos generados con duración conocida. Excluye la espera en cola, los intentos fallidos y la impresión física. Una pieza generada después de un error o bloqueo en el mismo turno cuenta como recuperada.
+
+Los errores y bloqueos al cierre se muestran aparte. Si una prueba se aprueba durante el día, el cierre conserva el estado anterior y el detalle indica que ya se resolvió. Desde cada caso puedes localizar el pedido en la cola. Solo Administración y Coordinación tienen acceso al informe con los nombres de las mascotas y sus avisos. Clara lee cantidades y prioridades con una voz local en español cuando el dispositivo dispone de ella.
 
 ## Alcance y operación
 

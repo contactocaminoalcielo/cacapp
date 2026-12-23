@@ -5,7 +5,7 @@
 // fotos que sube la familia y que el equipo solo imprima, arme y entregue.
 //
 // Los diseños se revisan en la cola sin cambiar el estado de Producción.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { AlertTriangle, Bot, HardDrive, ListChecks, Palette, Sparkles } from 'lucide-react'
@@ -43,8 +43,12 @@ export default function Studio() {
 function Taller({ personalData }) {
   const [params, setParams] = useSearchParams()
   const vista = VISTAS.some(([k]) => k === params.get('v')) ? params.get('v') : 'inicio'
-  const irA = useCallback((v, pieza) => {
-    setParams(v === 'inicio' ? {} : pieza ? {v,pieza} : {v})
+  const pedido = vista === 'cola' ? params.get('pedido') : null
+  const irA = useCallback((v, pieza, pedido) => {
+    const destino = v === 'inicio' ? {} : { v }
+    if (pieza) destino.pieza = pieza
+    if (v === 'cola' && pedido) destino.pedido = pedido
+    setParams(destino)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }, [setParams])
 
@@ -56,11 +60,15 @@ function Taller({ personalData }) {
   const [cola, setCola]       = useState([])
   const [cargando, setCargando] = useState(true)
   const [errorCola, setErrorCola] = useState('')
+  const ultimaCarga = useRef(0)
 
   const cargarDatos = useCallback(async () => {
+    const turno = ++ultimaCarga.current
     setCargando(true); setErrorCola('')
     // El catálogo y la cola son independientes: si uno falla, el otro se muestra.
     const [cat, col] = await Promise.allSettled([cargarCatalogo(), cargarCola()])
+    // La lectura de Inicio puede terminar después de abrir el pedido del informe.
+    if (turno !== ultimaCarga.current) return
     if (cat.status === 'fulfilled') setCatalogo(cat.value)
     if (col.status === 'fulfilled') setCola(col.value)
     else setErrorCola(col.reason?.message || 'Error de conexión')
@@ -71,8 +79,10 @@ function Taller({ personalData }) {
     leerConfig()
       .then(r => { setConfig(r.config); setOrigen(r.origen); setPruebaId(r.pruebaId || null) })
       .catch(e => setErrorConfig(e.message || 'No se pudo leer la configuración'))
-    cargarDatos()
-  }, [cargarDatos])
+  }, [])
+
+  // Un pedido de anoche puede haber salido de Producción desde que se abrió Inicio.
+  useEffect(() => { cargarDatos() }, [cargarDatos, pedido])
 
   // Refrescar también cuando el portal agrega el primer trabajo automático.
   useEffect(() => {
@@ -144,7 +154,8 @@ function Taller({ personalData }) {
         )}
         {vista === 'agentes' && <Agentes valor={config.agentes} onGuardar={v => guardar('agentes', v)} />}
         {vista === 'disenos' && <Disenos valor={config.disenos} piezas={piezas} pieza={params.get('pieza')} irA={irA} onGuardar={v => guardar('disenos', v)} />}
-        {vista === 'cola' && <Cola cola={cola} inicial={params.get('pieza')} pruebaId={pruebaId} cargando={cargando}
+        {vista === 'cola' && <Cola key={pedido === null ? 'cola' : params.get('pieza')+'-'+pedido}
+          cola={cola} inicial={params.get('pieza')} pedido={pedido} pruebaId={pruebaId} cargando={cargando}
           error={errorCola} recargar={cargarDatos}
           onFiltrar={pieza => setParams(pieza === 'todas' ? { v: 'cola' } : { v: 'cola', pieza }, { replace: true })} />}
       </div>
