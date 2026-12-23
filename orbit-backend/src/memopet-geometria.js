@@ -32,8 +32,7 @@ export function colocarFoto({ x, y, zoom, aspecto }) {
   return { x: x * ANCHO / 100 - ancho / 2, y: y * ALTO / 100 - alto / 2, ancho, alto }
 }
 
-// Intersecciones con las dos paredes del corazón cada 0,25 mm. Solo usamos
-// las filas anteriores a la hendidura inferior, con un intervalo continuo.
+// Por debajo de la hendidura hay dos intervalos visibles, uno por lóbulo.
 function medirAbertura() {
   const filas = []
   const puntos = CORAZON.match(/-?\d+\.\d+/g).map(Number)
@@ -46,21 +45,61 @@ function medirAbertura() {
       const x1 = bezier(i,t,1-t), y1 = bezier(i+1,t,1-t)
       for (let k = Math.ceil(4*Math.min(y,y1)); k < 4*Math.max(y,y1); k++) {
         const corte = x + (x1-x)*(k/4-y)/(y1-y)
-        const [izq, der] = filas[k] || [ANCHO, 0]
-        filas[k] = [Math.min(izq,corte), Math.max(der,corte)]
+        if (!filas[k]) filas[k] = []
+        filas[k].push(corte)
       }
       x = x1
       y = y1
     }
   }
-  return filas
+  return filas.map(fila => fila.sort((a,b) => a-b))
 }
 const abertura = medirAbertura()
 const limitar = (v,min,max) => Math.max(min, Math.min(max,v))
 
+export function dentroDeAbertura(x,y) {
+  const fila = abertura[Math.round(y*4)]
+  if (!fila) return false
+  for (let i = 0; i < fila.length; i += 2) {
+    if (x >= fila[i] && x <= fila[i+1]) return true
+  }
+  return false
+}
+
+export function cabezaValida(c) {
+  const fracciones = valores => valores.every(v => Number.isFinite(v) && v>=0 && v<=1)
+  return !!c && Array.isArray(c.bordes) && c.bordes.length > 0 && c.bordes.length <= 32 &&
+    fracciones([c.x,c.y,c.fin]) && c.y < c.fin &&
+    c.bordes.every((fila,i) => Array.isArray(fila) && fila.length===3 && fracciones(fila) &&
+      fila[0]<fila[2] && fila[1]<(c.bordes[i+1]?.[1] ?? c.fin)) && c.bordes[0][1] <= c.y
+}
+
 // El detector entrega franjas normalizadas [izquierda, arriba, derecha].
 // Se protege todo el ancho de cada franja hasta el inicio de la siguiente,
 // con margen para el corte, incluso donde la huella se estrecha sobre las orejas.
+function limitesLaterales(bordes,fin,top,ancho,alto) {
+  let min = -Infinity, max = Infinity
+  for (const [i, [izq, desde, der]] of bordes.entries()) {
+    const hasta = bordes[i+1]?.[1] ?? fin
+    // Evitar saltar una fila por redondeo al recuperar la posición desde porcentajes.
+    const ultimo = Math.ceil((top+hasta*alto+1.5)*4-1e-7)
+    for (let k = Math.floor((top+desde*alto-1.5)*4+1e-7); k <= ultimo; k++) {
+      const fila = abertura[k]
+      if (fila?.length !== 2) return null
+      min = Math.max(min,fila[0]+1.5-izq*ancho)
+      max = Math.min(max,fila[1]-1.5-der*ancho)
+    }
+    if (min > max) return null
+  }
+  return {min,max}
+}
+
+// Verificar la posición final, también después de ampliar o arrastrar la foto.
+export function cabezaEnMarco({x,y,ancho,alto}, cabeza) {
+  const limites = limitesLaterales(cabeza.bordes,cabeza.fin,y,ancho,alto)
+  return !!limites && x >= limites.min-1e-6 && x <= limites.max+1e-6
+}
+
 function ajustar(aspecto, { bordes, fin, x, y }, maxZoom, alturaObjetivo = 43) {
   const base = colocarFoto({aspecto, zoom:1, x:50, y:50})
   const inicio = bordes[0][1]
@@ -74,20 +113,10 @@ function ajustar(aspecto, { bordes, fin, x, y }, maxZoom, alturaObjetivo = 43) {
     // del muestreo e incluir la zona ancha inferior en la búsqueda.
     for (let arriba = 3.5; arriba <= 51.5 - (fin-inicio)*alto; arriba += .5) {
       const top = arriba - inicio*alto
-      let min = -Infinity, max = Infinity
-      for (const [i, [izq, desde, der]] of bordes.entries()) {
-        const hasta = bordes[i+1]?.[1] ?? fin
-        const ultimo = Math.ceil((top+hasta*alto+1.5)*4)
-        for (let k = Math.floor((top+desde*alto-1.5)*4); k <= ultimo; k++) {
-          const [a,b] = abertura[k]
-          min = Math.max(min,a+1.5-izq*ancho)
-          max = Math.min(max,b-1.5-der*ancho)
-        }
-        if (min > max) break
-      }
-      if (min > max) continue
+      const limites = limitesLaterales(bordes,fin,top,ancho,alto)
+      if (!limites) continue
       const preferida = ANCHO/2-x*ancho
-      const left = limitar(preferida, min, max)
+      const left = limitar(preferida, limites.min, limites.max)
       // Priorizar un retrato amplio con los ojos centrados y sin bandas de fondo.
       const margen = Math.max(0,left) + Math.max(0,ANCHO-left-ancho) +
         Math.max(0,top) + Math.max(0,ALTO-top-alto)
@@ -113,9 +142,7 @@ export function encuadrarMemopet(aspecto, sujeto, ajustes) {
   }
   if (sujeto && ajustes?.modo !== 'completa') {
     const c = sujeto.cabeza
-    if (c && !c.tocaBorde && c.bordes?.length && c.bordes.length <= 32 &&
-        [c.x,c.y,c.fin].every(v => Number.isFinite(v) && v>=0 && v<=1) && c.y < c.fin &&
-        c.bordes.every(([a,b,d],i) => a>=0 && a<d && d<=1 && b>=0 && b<(c.bordes[i+1]?.[1] ?? c.fin))) {
+    if (cabezaValida(c) && !c.tocaBorde && c.fin<1) {
       // Un rascador o una silla unidos a la silueta pueden ocupar casi
       // toda la foto. Usar los rasgos como referencia para una propuesta
       // revisable cuando la máscara supera mucho el tamaño de la cara.

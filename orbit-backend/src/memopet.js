@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import sharp from 'sharp'
 import { prepararFoto } from './altar-foto.js'
 import { fotoPropia, detectar, leerRetrato } from './studio-retrato.js'
-import { ANCHO, ALTO, VERSION_MOLDE, colocarFoto, encuadrarMemopet } from './memopet-geometria.js'
+import { ANCHO, ALTO, VERSION_MOLDE, cabezaValida, colocarFoto, encuadrarMemopet } from './memopet-geometria.js'
+import { medirRetrato, revisarBrillo, revisarEncuadre } from './memopet-calidad.js'
 import { imprimirMemopet } from './pdf-plantillas/memopet.js'
 
 export { reglasRetrato as reglasMemopet } from './studio-retrato.js'
@@ -10,7 +11,7 @@ export { imprimirLoteMemopets } from './pdf-plantillas/memopet.js'
 
 export function fuenteMemopet(r, {equipo, humana}) {
   return createHash('sha256').update(JSON.stringify([
-    'memopet-v'+VERSION_MOLDE,r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
+    'memopet-v'+VERSION_MOLDE,'calidad-v1',r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
     r.fotos,r.oferta,r.reutilizada,equipo,humana,
   ])).digest('hex')
 }
@@ -62,24 +63,26 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
     informe.push({clave,activo,texto,indicacion:activo ? instrucciones : '',
       revisar:!activo || !!instrucciones || alerta})
   }
-  const borrosa = sujeto && sujeto.detalle < 10 + equipo.curador.dial*.5
-  evaluar('curador', !sujeto ? 'Sin análisis de la mascota. Comprueba el encuadre.'
-    : borrosa ? 'Poco detalle en la foto. Comprueba la nitidez.' : 'Primer plano localizado.', !sujeto || borrosa)
-  evaluar('director','Abertura del MDF de 70,49 × 57,31 mm con guía de corte a tamaño real.')
-  const descripcion = {
-    completa:'Foto completa dentro de la abertura. Comprueba el tamaño de la mascota.',
-    manual:'Ajuste manual. Revisa las orejas y el hocico.',
-    silueta:'Silueta centrada. Comprueba la cabeza y las orejas.',
-    aproximado:'El contorno puede incluir otros objetos. Revisa que las orejas y el hocico estén completos.',
-    rostro:'Se ajustó la silueta de la cabeza al interior del corazón.',
-  }
-  evaluar('maquetador',descripcion[modo],modo!=='rostro')
+  const cabeza = cabezaValida(sujeto?.cabeza) ? sujeto.cabeza : null
+  const medida = await medirRetrato(preparada.imagen,rect,cabeza)
+  const exigencia = 10 + equipo.curador.dial*.5
+  const nitidez = !medida ? 'No hay suficiente área visible para comprobar la nitidez.'
+    : medida.detalle<exigencia ? (cabeza ? 'Poco detalle en el rostro. Revisa el enfoque.' : 'La foto visible tiene poco detalle.')
+    : !sujeto ? 'No se localizó la mascota. Comprueba la nitidez del rostro.'
+    : sujeto.detalle<exigencia ? 'Poco detalle en la mascota. Comprueba la nitidez.' : null
+  evaluar('curador',nitidez || (cabeza ? 'Buen detalle en el rostro y la silueta.' : 'Buen detalle en la silueta.'),!!nitidez)
+  const luz = revisarBrillo(medida,cabeza)
+  evaluar('director',luz.texto,luz.revisar)
+  const aviso = revisarEncuadre(modo,rect,cabeza)
+  evaluar('maquetador',aviso || 'La cabeza queda dentro del corazón con 1,5 mm de margen.',!!aviso)
   evaluar('redactor','Nombre y teléfono de la ficha fuera del área de corte.')
   const minimo = 150 + Math.round(equipo.revisor.dial*1.5)
-  evaluar('revisor',ppp+' ppp efectivos · mínimo '+minimo+' ppp.'+(size<10 ? ' Comprueba el tamaño del texto.' : ''),ppp<minimo || size<10)
+  const resolucion = ppp+' ppp efectivos · mínimo '+minimo+' ppp.'
+  evaluar('revisor',resolucion+(ppp<minimo ? ' Reduce la ampliación o pide una foto de mayor resolución.' : '')+
+    (size<10 ? ' Comprueba el tamaño del texto.' : ''),ppp<minimo || size<10)
   const hojas = Math.ceil(r.cantidad/8)
   const copias = r.cantidad === 1 ? '1 copia' : r.cantidad+' copias'
-  evaluar('preprensa',copias+' en '+(hojas === 1 ? '1 hoja' : hojas+' hojas')+' A4. Imprime al 100 %.')
+  evaluar('preprensa',copias+' en '+(hojas === 1 ? '1 hoja' : hojas+' hojas')+' A4. Guía de 70,49 × 57,31 mm. Imprime al 100 %.')
   const revision = humana || informe.some(a => a.revisar)
   return {estado:revision ? 'REVISION' : 'APROBADO',informe,pdf,original:preparada.original,encuadre}
 }

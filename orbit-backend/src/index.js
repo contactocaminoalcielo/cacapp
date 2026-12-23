@@ -267,7 +267,7 @@ app.post('/compras-recordatorios/:id/entrega',       requireAuth, rolCompras,  p
 app.post('/compras-recordatorios/entregas/:entregaId/completar', requireAuth,
   requireRol('COORDINADOR', 'ADMIN', 'TECNICO', 'MENSAJERO'), completarEntregaCompra)
 
-// Orbit Studio (migr. 258 y 265). Aprobación en Studio, descarga en Producción.
+// Orbit Studio (migr. 258 y 266). Aprobación en Studio, descarga en Producción.
 rutasAltares(app, requireAuth, requireRol)
 rutasMemopets(app, requireAuth, requireRol)
 

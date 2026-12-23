@@ -69,10 +69,11 @@ export default function Agentes({ valor, onGuardar }) {
           activo={borrador.general.autopiloto} onChange={v => general('autopiloto', v)} />
       </section>
 
-      <p className="rounded-xl bg-blue-50 p-4 text-[13px] text-blue-950">
-        En el altar, el Curador usa visión local y su exigencia controla el detalle mínimo. El rigor de Calidad determina la resolución mínima.
-        Un agente apagado, una alerta o una instrucción escrita requieren revisión humana. En el photobook, el Curador usa el nivel y las instrucciones para analizar las 29 fotos.
-      </p>
+      <div className="space-y-1.5 rounded-xl bg-blue-50 p-4 text-[13px] leading-5 text-blue-950">
+        <p>En el <strong>altar y el Memopet</strong>, la exigencia del Curador fija el detalle mínimo y el rigor de Calidad determina la resolución mínima de impresión. Un agente apagado, una alerta o una instrucción escrita requieren revisión humana.</p>
+        <p>Para el <strong>Memopet</strong>, Orbit analiza la nitidez y el brillo dentro del corazón. Cuando detecta el rostro, comprueba su tamaño y la distancia al corte. La foto se imprime sin retoques.</p>
+        <p>En el <strong>photobook</strong>, el Curador usa el nivel y las instrucciones para analizar las 29 fotos.</p>
+      </div>
       <motion.div variants={staggerContainer} initial="initial" animate="animate" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {AGENTES.map((a, i) => {
           const v = borrador.equipo[a.clave]

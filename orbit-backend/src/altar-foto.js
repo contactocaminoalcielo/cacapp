@@ -13,11 +13,12 @@ export function ajustesValidos(a) {
 export async function prepararFoto(bytes, mejorar) {
   const foto = sharp(bytes,{limitInputPixels:40000000}).rotate().flatten({background:'#fff'})
   const original = await foto.clone().resize(1152,1152,{fit:'inside',withoutEnlargement:true}).jpeg({quality:91}).toBuffer()
-  const {channels:[r,g,b]} = await sharp(original).stats()
-  const luz = .213*r.mean + .715*g.mean + .072*b.mean
-  const brillo = !mejorar ? 1 : Math.min(1.13,Math.max(.94, luz<105 ? 1+(105-luz)/350 : luz>177 ? 1-(luz-177)/540 : 1))
+  let brillo = 1
   let impresion = foto.resize(2600,2600,{fit:'inside',withoutEnlargement:true})
   if (mejorar) {
+    const {channels:[r,g,b]} = await sharp(original).stats()
+    const luz = .213*r.mean + .715*g.mean + .072*b.mean
+    brillo = Math.min(1.13,Math.max(.94, luz<105 ? 1+(105-luz)/350 : luz>177 ? 1-(luz-177)/540 : 1))
     if (brillo!==1) impresion = impresion.modulate({brightness:brillo})
     impresion = impresion.sharpen({sigma:.8,m1:.3,m2:.65,x1:2,y2:5,y3:8})
   }

@@ -15,14 +15,23 @@ La guía se obtuvo de las 14 curvas Bézier del contorno interior de la huella s
 
 La interfaz y el PDF usan el mismo trazado y la misma función de posición en `orbit-backend/src/memopet-geometria.js`. El generador comprueba las franjas de la cabeza detectada contra el perfil del corazón, con 1,5 mm de margen interior. Si el contorno es desproporcionado para la cara, por ejemplo porque incluye un mueble, propone un encuadre aproximado y pide revisión. Cuando solo reconoce la silueta, intenta incluir todo el primer plano. Si falla la detección, usa la foto completa. Una foto que ya se recibió cortada requiere revisión o reemplazo.
 
-La revisión humana está activa de forma predeterminada. Si se desactiva en Agentes, solo una detección de cabeza fiable sin alertas puede aprobarse automáticamente. Los ajustes manuales, la falta de detalle, la resolución insuficiente y las indicaciones de revisión impiden la aprobación automática.
+### Control de calidad
+
+Cada vez que se genera la prueba, Studio muestra los avisos junto a **Aprobar para imprimir**. Los demás resultados se pueden desplegar. Se analiza la foto orientada que se imprime dentro del corazón y se excluye el fondo desenfocado de relleno. La imagen de la familia se conserva sin retoques de luz ni de enfoque.
+
+- **Curador** mide el detalle de la silueta y, si localiza la cara, contrasta el enfoque en la zona de los ojos y el hocico. Usa la varianza del laplaciano y la exigencia configurada. Si falta la detección o hay pocos píxeles visibles, se requiere revisión.
+- **Director de arte** informa el brillo medio de la cara o, si no hay rasgos fiables, de la foto visible. Avisa cuando el promedio en escala de 0 a 255 está por debajo de 50 o por encima de 210, o si al menos un cuarto de la muestra está en sombras profundas (0 a 12) o altas luces (245 a 255). En mascotas de pelaje muy claro u oscuro, revisa si aún se distinguen los ojos, la nariz y el pelo.
+- **Maquetador** vuelve a calcular el margen de corte con la posición final. Avisa si la cabeza llega al borde de la imagen original, invade el margen o mide menos de 18 mm de alto en papel, la mitad de la altura buscada.
+- **Control de calidad** calcula la resolución efectiva al tamaño de impresión. Con el rigor predeterminado pide 255 ppp. Si hay poca resolución, reduce la ampliación y revisa otra vez el tamaño del rostro, o solicita la foto original de mayor resolución.
+
+Los umbrales son orientativos. La revisión humana está activa de forma predeterminada. Si se desactiva en Agentes, solo un encuadre automático de rostro fiable con todos los controles activos y sin avisos puede aprobarse automáticamente. Los ajustes manuales y las indicaciones escritas también requieren revisión humana.
 
 ## Alcance y operación
 
 - Se toman los ítems con foto de Memopet y Memopet Promocion en estado pendiente o en proceso, desde el corte de Producción del 9 de junio de 2026. Al activar el piloto se incluyen los pedidos pendientes de ese período. Se excluyen servicios cancelados o entregados y las compras sin servicio.
 - Cada ítem tiene una foto y entre 1 y 20 copias. Si hay varias fotos diferentes en una misma línea, se pide corregir la selección en Producción. Dos líneas de la misma mascota pueden llevar fotos distintas. Se aceptan la foto propia, la de una oferta aceptada y una reutilización del mismo servicio registrada por Producción.
 - Cada modificación de foto, nombre, contacto, cantidad o reglas invalida el documento anterior. Cambiar la foto reinicia el ajuste. La tabla privada conserva el historial. Solo Administración y Coordinación pueden gestionar el encuadre y aprobar. Producción puede descargar la versión aprobada. El sistema mantiene el estado del pedido y no envía archivos a la familia.
-- En una instalación con Altar de vida operativo, aplica `migrations/265_studio_memopets.sql`, reconstruye `orbit-backend` y `orbit-altar` desde el directorio del backend y publica el frontend. Se reutilizan la configuración de Studio, `STORAGE_PUBLIC_BASE`, `RECORTE_URL` y el modelo de rostro de [Altar de vida](ALTAR_STUDIO.md).
+- En una instalación con Altar de vida operativo, aplica `migrations/266_studio_memopets.sql`, reconstruye `orbit-backend` y `orbit-altar` desde el directorio del backend y publica el frontend. Se reutilizan la configuración de Studio, `STORAGE_PUBLIC_BASE`, `RECORTE_URL` y el modelo de rostro de [Altar de vida](ALTAR_STUDIO.md).
 - Tras confirmar la recepción, el portal despierta el servicio mediante `orbit_altar`. El mismo proceso alterna altares y Memopets, con una composición a la vez, 15 segundos de pausa entre piezas y sondeo cada minuto en reposo. Detener ese servicio pausa ambos talleres. Los cambios de foto desde Producción se detectan también por sondeo. Se admiten hasta tres intentos automáticos tras errores temporales.
 
 ## Pruebas

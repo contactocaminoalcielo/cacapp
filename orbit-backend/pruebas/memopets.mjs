@@ -44,7 +44,7 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
     CREATE TABLE produccion_imagen_log (servicio_recordatorio_id uuid, servicio_id uuid, cambiado_por uuid, url_nueva text);
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO orbit_backend;
   `)
-  for (const archivo of ['256_orbit_studio.sql','258_studio_altares.sql','265_studio_memopets.sql','265_studio_memopets.sql'])
+  for (const archivo of ['256_orbit_studio.sql','258_studio_altares.sql','266_studio_memopets.sql','266_studio_memopets.sql'])
     await db.query(leer('../../migrations/'+archivo).toString())
   await db.query('SET ROLE authenticated')
   await assert.rejects(db.query('SELECT * FROM studio_memopets'),{code:'42501'})

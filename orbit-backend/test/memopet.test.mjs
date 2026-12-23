@@ -7,18 +7,27 @@ import {
   reglasMemopet, validarMemopet,
 } from '../src/memopet.js'
 import {
-  CORAZON, colocarFoto, completaMemopet, encuadrarMemopet,
+  CORAZON, cabezaEnMarco, colocarFoto, completaMemopet, dentroDeAbertura, encuadrarMemopet,
 } from '../src/memopet-geometria.js'
+import { medirRetrato, revisarBrillo } from '../src/memopet-calidad.js'
 
 const ruta = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/,'')+'/object/public/fotos-clientes/'
 const pedido = {nombre:'Lúa', contacto:'3000000000', id:'i', servicio:'s', cantidad:1, fotos:[ruta+'s/i/a.jpg']}
 const libre = reglasMemopet({general:{aprobacion_humana:false}})
 const cabeza = {x:.65,y:.37,fin:.62,tocaBorde:false,bordes:[[.4,.07,.88],[.39,.26,.91],[.49,.5,.82]]}
 const sujeto = {x0:.1,y0:.07,x1:.97,y1:.95,detalle:90,cabeza}
-const deps = {
-  descargar:()=>sharp({create:{width:1400,height:1600,channels:3,background:'#cceeff'}}).jpeg().toBuffer(),
-  detectar:async()=>sujeto,
+// Patrón con textura reproducible. El recuadro cubre la zona de ojos y hocico.
+async function patron(centro, ancho=1400, alto=1600) {
+  const pixeles = Buffer.alloc(ancho*alto)
+  for (let y=0; y<alto; y++) for (let x=0; x<ancho; x++) {
+    const nivel = (Math.floor(x/16)+Math.floor(y/16))%2 ? 85 : 175
+    const cara = x/ancho>.33 && x/ancho<.97 && y/alto>.2 && y/alto<.65
+    pixeles[y*ancho+x] = cara && centro ? centro(nivel) : nivel
+  }
+  return sharp(pixeles,{raw:{width:ancho,height:alto,channels:1}}).png().toBuffer()
 }
+const deps = {descargar:()=>patron(), detectar:async()=>sujeto}
+const control = (r,clave) => r.informe.find(a=>a.clave===clave)
 
 // Muestreo independiente de los cúbicos impresos para comprobar la abertura.
 const puntos = []
@@ -44,6 +53,9 @@ test('la punta de la abertura mira hacia los dedos, con dos lóbulos y la hendid
   assert.ok(!dentro(15,1) && !dentro(55,1))
   assert.ok(!dentro(35,56))
   assert.ok(dentro(15,56) && dentro(55,56))
+  for (const [x,y] of [[35,1],[15,1],[35,56],[15,56],[55,56],[35,35],[0,0]]) {
+    assert.equal(dentroDeAbertura(x,y),dentro(x,y))
+  }
 })
 
 test('el corazón mide lo mismo que la abertura de Corel y cabe la foto completa aun en formatos extremos', () => {
@@ -65,6 +77,7 @@ test('orejas, laterales y barbilla de un retrato descentrado quedan dentro de la
     const {modo, encuadre} = encuadrarMemopet(aspecto,sujeto)
     assert.equal(modo,'rostro')
     const f = colocarFoto(encuadre)
+    assert.ok(cabezaEnMarco(f,cabeza))
     for (const [i,[a,b,c]] of cabeza.bordes.entries()) {
       const fin = cabeza.bordes[i+1]?.[1] ?? cabeza.fin
       for (const lado of [a,c]) for (let n=0;n<=10;n++)
@@ -82,6 +95,75 @@ test('un objeto que rodea la cara nunca se aprueba como una silueta fiable',asyn
   assert.equal(r.estado,'REVISION')
   assert.equal(r.informe.find(i=>i.clave==='maquetador').revisar,true)
   assert.ok(r.encuadre.zoom>1)
+})
+
+test('el brillo se mide en el rostro aunque el fondo esté bien iluminado y el enfoque pase',async()=>{
+  for (const [cambio,aviso] of [[v=>v-84,/sombras/],[v=>v/2+165,/zonas claras/]]) {
+    const r = await elaborarMemopet(pedido,libre,{...deps,descargar:()=>patron(cambio)})
+    assert.equal(r.estado,'REVISION')
+    assert.equal(control(r,'curador').revisar,false)
+    assert.equal(control(r,'director').revisar,true)
+    assert.match(control(r,'director').texto,aviso)
+    assert.ok(r.pdf)
+  }
+  for (const parcial of [{sombras:.25},{luces:.25},{brillo:35},{brillo:225}]) {
+    assert.ok(revisarBrillo({brillo:130,sombras:0,luces:0,...parcial},true).revisar)
+  }
+})
+
+test('el detalle del cuerpo no encubre una cara sin textura y la resolución se controla aparte',async()=>{
+  const r = await elaborarMemopet(pedido,libre,{...deps,descargar:()=>patron(()=>125)})
+  assert.equal(r.estado,'REVISION')
+  assert.match(control(r,'curador').texto,/Poco detalle en el rostro/)
+  assert.equal(control(r,'director').revisar,false)
+  assert.equal(control(r,'revisor').revisar,false)
+  const baja = await elaborarMemopet(pedido,libre,{...deps,descargar:()=>patron(null,210,240)})
+  assert.equal(baja.estado,'REVISION')
+  assert.equal(control(baja,'revisor').revisar,true)
+})
+
+test('los diales de los agentes y la aprobación humana se respetan al evaluar la misma imagen',async()=>{
+  const foto = await patron(null,560,640)
+  const misma = {detectar:async()=>({...sujeto,detalle:35}),descargar:()=>foto}
+  for (const dial of [0,100]) {
+    const equipo = {curador:{dial},revisor:{dial}}
+    const reglas = reglasMemopet({general:{aprobacion_humana:false},equipo})
+    const r = await elaborarMemopet(pedido,reglas,misma)
+    assert.equal(control(r,'curador').revisar,dial===100)
+    assert.equal(control(r,'revisor').revisar,dial===100)
+    assert.equal(r.estado,dial===0 ? 'APROBADO' : 'REVISION')
+  }
+  const humana = await elaborarMemopet(pedido,reglasMemopet(),deps)
+  assert.equal(humana.estado,'REVISION')
+  assert.ok(humana.informe.every(a=>!a.revisar))
+  const inactivo = reglasMemopet({general:{aprobacion_humana:false},equipo:{director:{activo:false}}})
+  assert.equal((await elaborarMemopet(pedido,inactivo,deps)).estado,'REVISION')
+})
+
+test('el brillo excluye las esquinas fuera de la guía y pide revisión sin muestra suficiente',async()=>{
+  const rect = {x:0,y:0,ancho:70,alto:57}
+  const imagen = await sharp({create:{width:700,height:570,channels:3,background:'#777'}})
+    .composite([{input:{create:{width:160,height:120,channels:3,background:'#fff'}},left:0,top:0}])
+    .png().toBuffer()
+  const m = await medirRetrato(imagen,rect,null)
+  assert.equal(m.luces,0)
+  assert.equal(revisarBrillo(m,null).revisar,false)
+  const sinArea = await medirRetrato(imagen,{...rect,x:69,y:46},null)
+  assert.equal(sinArea,null)
+  assert.ok(revisarBrillo(sinArea,null).revisar)
+})
+
+test('comprueba el tamaño impreso de la cara, los bordes de origen y la posición manual final',async()=>{
+  const pequena = {x:.5,y:.5,fin:.54,bordes:[[.44,.45,.56]]}
+  for (const [c,aviso] of [[pequena,/18 mm/],[{...cabeza,fin:1},/borde/],[{...cabeza,tocaBorde:true},/borde/]]) {
+    const r = await elaborarMemopet(pedido,libre,{...deps,detectar:async()=>({...sujeto,cabeza:c})})
+    assert.equal(r.estado,'REVISION')
+    assert.match(control(r,'maquetador').texto,aviso)
+  }
+  const ajustes = {modo:'manual',x:50,y:50,zoom:1.4}
+  const r = await elaborarMemopet({...pedido,ajustes},libre,deps)
+  assert.equal(r.estado,'REVISION')
+  assert.match(control(r,'maquetador').texto,/margen de corte/)
 })
 
 test('exige foto verificable, nombre, contacto y cantidad antes de descargar', () => {

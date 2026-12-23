@@ -252,7 +252,7 @@ function Controles({ encuadre, manual, cambiar, guardar, cancelar, ocupado, camb
         <RotateCcw size={14}/> Restablecer
       </Button>
     </div>
-    <p className="text-[13px] leading-5 text-slate-600">El espacio libre se rellena con la misma foto desenfocada. Cada cambio requiere revisar una nueva prueba.</p>
+    <p className="text-[13px] leading-5 text-slate-600">El espacio libre se rellena con la misma foto desenfocada. <strong>El informe de calidad se actualiza al generar la nueva prueba.</strong></p>
     <div className="flex flex-wrap gap-2 pt-1">
       <Button type="button" className="min-h-11 grow" disabled={!cambios} onClick={() => guardar(encuadre)}>Generar nueva prueba</Button>
       <Button type="button" variant="secondary" className="min-h-11 grow" onClick={cancelar}>Cancelar</Button>
@@ -261,6 +261,40 @@ function Controles({ encuadre, manual, cambiar, guardar, cancelar, ocupado, camb
       <RefreshCw size={14}/> Regenerar automáticamente
     </Button>
   </fieldset>
+}
+
+function Resultados({ controles }) {
+  return <ul className="space-y-2 pt-2 text-[13px] leading-5">
+    {controles.map(a => (
+      <li key={a.clave} className="break-words">
+        <strong>{AGENTES.find(g => g.clave === a.clave)?.nombre}{!a.activo && ' · apagado'}</strong>
+        <p>{a.texto}</p>
+        {a.indicacion && <p className="mt-1 font-semibold">{a.indicacion}</p>}
+      </li>
+    ))}
+  </ul>
+}
+
+function ControlCalidad({ informe = [] }) {
+  if (!informe.length) return null
+  const avisos = informe.filter(a => a.revisar)
+  const restantes = informe.filter(a => !a.revisar)
+  const total = avisos.length
+  const titulo = <><strong>Control de calidad</strong> · {total ? total === 1 ? '1 aviso' : total+' avisos' : 'Sin avisos'}</>
+  if (!total) return <details className="rounded-xl bg-emerald-50 px-3 text-emerald-950">
+    <summary className="min-h-11 cursor-pointer py-3">{titulo}</summary>
+    <div className="border-t border-emerald-200 pb-3"><Resultados controles={restantes}/></div>
+  </details>
+  return <section aria-label="Control de calidad" className="overflow-hidden rounded-xl border border-amber-200">
+    <div className="bg-amber-50 p-3 text-amber-950">
+      <h3>{titulo}</h3>
+      <Resultados controles={avisos}/>
+    </div>
+    {restantes.length > 0 && <details className="px-3 text-slate-700">
+      <summary className="min-h-11 cursor-pointer py-3 text-[13px] font-semibold">Controles sin avisos ({restantes.length})</summary>
+      <div className="border-t border-slate-200 pb-3"><Resultados controles={restantes}/></div>
+    </details>}
+  </section>
 }
 
 function Prueba({ memopet, original, accion, ocupado, actualizar }) {
@@ -307,8 +341,9 @@ function Prueba({ memopet, original, accion, ocupado, actualizar }) {
           <img src={original} alt={'Foto original de '+nombre} className="h-44 w-full rounded-xl bg-slate-100 object-contain md:h-52"/>
         </figure>
         <p className="break-words text-base text-[#0B1D4F]"><strong>{nombre}</strong> · {contacto}</p>
+        <ControlCalidad informe={memopet.informe}/>
         {estado === 'APROBADO' ? <Descargar memopet={memopet} actualizar={actualizar}/> : <>
-          <p className="leading-5 text-slate-700">{copias(cantidad)} · Comprueba el nombre y el contacto. Verifica que las orejas y el hocico queden dentro del corazón.</p>
+          <p className="leading-5 text-slate-700">{copias(cantidad)} · Verifica el nombre, el contacto y el encuadre de las orejas y el hocico.</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="secondary" disabled={ocupado} className="min-h-11 grow" onClick={() => setEditar(true)}>
               <SlidersHorizontal size={16}/> Ajustar foto
@@ -328,7 +363,6 @@ export function RevisarMemopet({ memopet, actualizar, cerrar }) {
   const [ocupado, setOcupado] = useState(false)
   const hayPrueba = ['APROBADO','REVISION'].includes(estado)
   const original = useOriginal(hayPrueba ? archivo(memopet,'original') : null)
-  const avisos = informe.filter(i => i.revisar).length
   async function accion(tipo, ajustes) {
     setError('')
     setOcupado(true)
@@ -346,7 +380,10 @@ export function RevisarMemopet({ memopet, actualizar, cerrar }) {
       {['PENDIENTE','EN_COLA'].includes(estado) && <p role="status">Orbit generará la prueba en cuanto llegue su turno.</p>}
       {estado === 'GENERANDO' && <p role="status">Preparando el encuadre y el PDF…</p>}
       {hayPrueba && !original && <p role="status">Cargando la foto…</p>}
-      {original?.error && <p role="alert" className="text-red-700">{original.error}</p>}
+      {original?.error && <>
+        <p role="alert" className="text-red-700">{original.error}</p>
+        <ControlCalidad informe={informe}/>
+      </>}
       {hayPrueba && original?.url && <Prueba memopet={memopet} original={original.url} accion={accion} ocupado={ocupado} actualizar={actualizar}/>}
       {ocupado && <p role="status">Guardando…</p>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
@@ -355,16 +392,6 @@ export function RevisarMemopet({ memopet, actualizar, cerrar }) {
           <RefreshCw size={14}/>{version ? 'Volver a generar' : 'Generar PDF'}
         </Button>}
       {estado === 'APROBADO' && original?.error && <Descargar memopet={memopet} actualizar={actualizar}/>}
-      {hayPrueba && informe.length > 0 && <details open={avisos > 0} className="border-t border-slate-200">
-        <summary className="cursor-pointer py-3.5 font-bold text-[#0B1D4F]">Control de calidad · {avisos ? avisos === 1 ? '1 aviso' : avisos+' avisos' : 'Sin avisos'}</summary>
-        <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {informe.map(a => <li key={a.clave} className={`rounded-xl p-3 text-[13px] leading-5 ${a.revisar ? 'bg-amber-50 text-amber-950' : 'bg-slate-50 text-slate-700'}`}>
-            <strong>{AGENTES.find(g => g.clave === a.clave)?.nombre}{!a.activo ? ' · apagado' : a.revisar ? ' · revisar' : ''}</strong>
-            <p>{a.texto}</p>
-            {a.indicacion && <p className="mt-1 break-words font-bold">{a.indicacion}</p>}
-          </li>)}
-        </ul>
-      </details>}
     </div>
   </Modal>
 }
