@@ -4,6 +4,7 @@ import { focoVisual } from './foco.js'
 
 async function analizar(entrada,activo) {
   const {bytes,sujeto,ajuste}=entrada
+  if (entrada.w && entrada.h) return {w:entrada.w,h:entrada.h,detalle:activo ? entrada.foco : null}
   const meta=await sharp(bytes,{limitInputPixels:40000000}).metadata()
   const [w,h]=meta.orientation>=5 ? [meta.height,meta.width] : [meta.width,meta.height]
   const detalle=activo && !sujeto?.cabeza && (!ajuste.modo || ajuste.modo==='auto')

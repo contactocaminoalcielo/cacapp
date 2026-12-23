@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
+import sharp from 'sharp'
 import { pool, log } from './db.js'
 import { despertarAltares } from './studio-altares.js'
-import { reglasRetrato } from './studio-retrato.js'
+import { reglasRetrato, leerRetrato } from './studio-retrato.js'
+import { buscarAlternativas, buscarAlternativasLote } from './impresos/fuentes.js'
+import { catalogo, firmaCatalogo } from './impresos/sustituciones.js'
 import { ajustesValidos, elaborarImpreso, fondoPostal } from './impresos/motor.js'
 import { lotePostales } from './impresos/pdf.js'
 
@@ -51,19 +54,35 @@ async function pedidos(db,ids=null,accion='lista') {
       AND coalesce(r.nombre,'') !~* 'memorial|short|video|youtube'
     ORDER BY (t.estado='EN_COLA') DESC NULLS LAST,s.fecha_limite_entrega NULLS LAST,sr.id`,[ids])
 
+  // El origen externo se comprueba en bloque para las pruebas que lo usan.
+  // Las demás solo buscan fotos si el análisis encuentra un recorte.
+  const consulta = rows.filter(r=>r.encuadres?.some(e=>e.sustitucion) ||
+    (r.estado==='REVISION' && !r.ajustes && r.informe?.[0]?.pendientes))
+  for (const r of rows) {
+    r.fotos = (r.urls || []).filter(Boolean)
+    if (!r.fotos.length && r.primera) r.fotos.push(r.primera)
+  }
+  const otras=consulta.length ? await buscarAlternativasLote(db,consulta) : new Map()
   return rows.map(r => {
     // El plan registra las dos postales físicas. Algunos adicionales guardan
     // una unidad del mismo producto «Dos postales». Ambos son una sola pareja.
     const cantidadPedido = r.cantidad
     if (r.pieza==='postales') r.cantidad = Math.ceil(cantidadPedido/2)
-    r.fotos = (r.urls || []).filter(Boolean)
-    if (!r.fotos.length && r.primera) r.fotos.push(r.primera)
+    r.buscarAlternativas=()=>otras.get(r.id) ?? buscarAlternativas(db,r)
+    if (otras.has(r.id)) r.catalogo=catalogo(r,otras.get(r.id))
     const reglas = reglasRetrato(r.config)
     const fotos = clave([r.pieza,r.fotos])
-    if (r.foto_clave!==fotos) r.ajustes=null
+    const retirada=r.encuadres?.some(e=>e.sustitucion &&
+      !r.catalogo?.some(f=>f.huella===e.sustitucion.huella))
+    const nuevas=r.estado==='REVISION' && !r.ajustes && r.informe?.[0]?.pendientes &&
+      r.informe[0].pendientes!==firmaCatalogo(r.catalogo)
+    if (r.foto_clave!==fotos || retirada) {
+      r.ajustes=null
+      r.encuadres=null
+    }
     const fuente = clave(['impresos-v2',r.id,r.servicio,r.mascota,r.nombre,cantidadPedido,
       r.max_fotos,fotos,r.primera,r.oferta,r.reutilizadas,reglas.equipo,reglas.humana])
-    const vigente = r.fuente===fuente
+    const vigente = r.fuente===fuente && !retirada && !nuevas
     if (r.interrumpido) {
       r.estado='ERROR'
       r.motivo='Se interrumpió la generación.'
@@ -77,7 +96,12 @@ async function pedidos(db,ids=null,accion='lista') {
 function resumen({r,estado,vigente}) {
   return {id:r.id,pieza:r.pieza,nombre:r.nombre,cantidad:r.cantidad,estado,version:vigente ? r.version : null,
     recibidas:r.fotos.length,esperadas:r.max_fotos,fondo:fondoPostal(r),ajustes:r.ajustes,
-    encuadres:vigente ? r.encuadres : null,informe:vigente ? r.informe : [],motivo:vigente ? r.motivo : null}
+    encuadres:vigente && r.encuadres ? r.encuadres.map(e=>{
+      if (!e.sustitucion) return e
+      const {huella,...sustitucion}=e.sustitucion
+      return {...e,sustitucion}
+    }) : null,
+    informe:vigente ? r.informe.map(({pendientes,...info})=>info) : [],motivo:vigente ? r.motivo : null}
 }
 
 async function reservar(db,{r,fuente,fotos,vigente,estado},manual=false) {
@@ -88,11 +112,14 @@ async function reservar(db,{r,fuente,fotos,vigente,estado},manual=false) {
     return rowCount ? r.version : null
   }
   const version = randomUUID()
+  const referencias = r.ajustes ? r.encuadres?.filter(e=>e.sustitucion &&
+    r.ajustes.fotos.some((a,i)=>!a.original && (a.indice ?? i%r.fotos.length)===e.indice))
+    .map(({indice,sustitucion})=>({indice,sustitucion})) : null
   const {rowCount} = await db.query(`
-    INSERT INTO public.studio_impresos(item,numero,version,fuente,foto_clave,estado,ajustes,intentos)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(item,numero) DO NOTHING`,
+    INSERT INTO public.studio_impresos(item,numero,version,fuente,foto_clave,estado,ajustes,intentos,encuadres)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT(item,numero) DO NOTHING`,
     [r.id,(r.numero || 0)+1,version,fuente,fotos,manual ? 'EN_COLA' : 'GENERANDO',r.ajustes,
-      vigente && !manual ? r.intentos+1 : 1])
+      vigente && !manual ? r.intentos+1 : 1,referencias?.length ? JSON.stringify(referencias) : null])
   return rowCount ? version : null
 }
 
@@ -112,17 +139,17 @@ export async function procesarImpresos(db=pool, elaborar=elaborarImpreso) {
       salida = {estado:'ERROR',motivo:'No se pudo preparar el PDF. Comprueba las fotos y vuelve a intentar.'}
     }
     await db.query(`UPDATE public.studio_impresos SET estado=$3,informe=$4::jsonb,motivo=$5,
-      pdf=$6,prueba=$7,encuadres=$8::jsonb,duracion_ms=$9,actualizado=now(),
+      pdf=$6,prueba=$7,encuadres=coalesce($8::jsonb,encuadres),duracion_ms=$9,actualizado=now(),
       aprobado_en=CASE WHEN $3='APROBADO' THEN now() END
       WHERE item=$1 AND version=$2 AND estado='GENERANDO'`,
       [r.id,version,salida.estado,JSON.stringify(salida.informe || []),salida.motivo,salida.pdf,salida.prueba,
-        JSON.stringify(salida.encuadres || []),Date.now()-inicio])
+        salida.encuadres ? JSON.stringify(salida.encuadres) : null,Date.now()-inicio])
     return 1
   }
   return 0
 }
 
-export function rutasImpresos(app,auth,rol,db=pool) {
+export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
   const base = '/studio/impresos'
   const taller = rol('ADMIN','COORDINADOR')
   const produccion = rol('ADMIN','COORDINADOR','PRODUCTOR')
@@ -169,6 +196,19 @@ export function rutasImpresos(app,auth,rol,db=pool) {
   app.get(base+'/:id/prueba',auth,taller,ruta('prueba',(p,_req,res)=>{
     if (!p.r.binario) return cambio(res)
     res.type('image/jpeg').send(p.r.binario)
+  }))
+  app.get(base+'/:id/foto',auth,taller,ruta('foto',async (p,req,res)=>{
+    if (p.estado!=='REVISION') return cambio(res)
+    const {indice}=req.query
+    if (typeof indice!=='string' || !/^\d{1,3}$/.test(indice)) return res.status(400).json({error:'Índice de foto inválido.'})
+    const ref=p.r.encuadres.find(e=>e.indice===Number(indice))?.sustitucion
+    const origen=ref && p.r.catalogo?.find(f=>f.huella===ref.huella)
+    if (!origen) return cambio(res)
+    const bytes=await leerRetrato({fotos:[origen.url]},deps)
+    if (!bytes) return cambio(res)
+    const foto=await sharp(bytes,{limitInputPixels:40000000}).rotate()
+      .resize(1200,1200,{fit:'inside',withoutEnlargement:true}).jpeg({quality:90}).toBuffer()
+    res.type('image/jpeg').send(foto)
   }))
   app.get(base+'/:id/pdf',auth,produccion,ruta('pdf',(p,_req,res)=>{
     if (p.estado!=='APROBADO' || !p.r.binario) return cambio(res)

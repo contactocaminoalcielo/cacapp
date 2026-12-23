@@ -14,7 +14,15 @@
 | Postal personalizada | Las cantidades 1 y 2 producen una pareja. Para cantidades mayores se divide entre dos y se redondea hacia arriba. El equipo compara las dos posiciones y favorece el giro de la cara hacia el interior de la pareja. El fondo dorado o mármol puede cambiarse en revisión. | A3 vertical según el original, 842,25 × 1190,25 pt. Cuatro parejas por hoja, con las posiciones vacías en blanco. Cada frente va seguido de su reverso. Dúplex por borde largo. |
 | Afiche | Con seis fotos distintas, cada una se evalúa en los seis marcos, incluido el corazón. A partir de esos 36 recortes se comparan las 720 distribuciones. El centro tiene mayor exigencia de detalle y resolución. Los óvalos se comparan por parejas según tamaño del rostro y altura de los ojos. | 842,25 × 1218,75 pt, unos 29,7 × 43 cm. Una página por copia a una cara. |
 
-Se usa el nombre de la ficha. Los números de foto corresponden al orden del portal. La selección manual tiene prioridad. En **Imagen de origen** se pueden intercambiar dos fotos con sus ajustes, repetir una a propósito o elegir una que no entró en la propuesta. Si el catálogo pide menos fotos que espacios, se repiten en orden y se exige revisión. Para cubrir todos los marcos con fotos distintas, configura dos para las postales y seis para el afiche. Los archivos de otra línea solo se aceptan con el registro de reutilización de Producción dentro del mismo servicio.
+Se usa el nombre de la ficha. Los números de foto corresponden al orden del portal. La selección manual tiene prioridad. En **Imagen de origen** se pueden intercambiar dos fotos con sus ajustes, repetir una a propósito o elegir una que no entró en la propuesta. Si el catálogo pide menos fotos que espacios, se repiten en orden y se exige revisión. Para cubrir todos los marcos con fotos distintas, configura dos para las postales y seis para el afiche. Si Producción asignó directamente al pedido un archivo de otra línea, se comprueba el registro de reutilización dentro del servicio.
+
+## Reemplazo de primeros planos recortados
+
+Con el Curador y el Director activos, una prueba automática comprueba si los ojos o el hocico llegan al borde del archivo original. Para un perfil sin dos ojos visibles, necesita que la silueta y el detalle se concentren junto al mismo extremo. Es una estimación. Si la cara se corta solo por la forma del marco, se ajusta el encuadre.
+
+Si hay indicios de corte en el archivo, el equipo examina hasta doce alternativas. Primero considera las fotos sobrantes del pedido y las de otras postales y afiches. Si aún faltan tomas, consulta otros recordatorios. Se comprueban los identificadores de mascota y servicio, la línea vigente y la carpeta del archivo. Se descartan duplicados visuales y se buscan ojos, nariz, margen, nitidez y resolución suficientes. Después se vuelve a calcular la distribución.
+
+En la prueba se muestran la procedencia y el motivo del cambio. **Ajustar fotos → Usar la foto original** permite revertirlo. Los reemplazos requieren revisión y conservan los archivos del portal. Si se retira una foto utilizada, se invalida esa prueba. Si falta una alternativa adecuada, se mantiene la foto, se señala el corte y se vuelve a evaluar la prueba automática pendiente al cambiar las opciones disponibles.
 
 ## Calidad y privacidad
 

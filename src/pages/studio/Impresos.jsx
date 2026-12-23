@@ -24,6 +24,16 @@ const instrucciones = {
 const archivo = (p,tipo) => base+p.id+'/'+tipo+'?version='+p.version
 const titulo = p => p.pieza==='postales' ? 'Postales' : 'Afiche'
 const cantidad = n => n===1 ? '1 pareja' : n+' parejas'
+function nombreFoto(indice,sustitucion) {
+  if (!sustitucion) return 'Foto '+(indice+1)
+  const origen = sustitucion.pieza==='postales' ? 'de las postales' :
+    sustitucion.pieza==='afiche' ? 'del afiche' : 'de otro recordatorio'
+  return 'Foto '+(sustitucion.indice+1)+' '+origen
+}
+function motivoReemplazo({motivo}) {
+  const texto = motivo?.trim() || 'El rostro está cortado en la foto original'
+  return texto[0].toUpperCase()+texto.slice(1)+(/[.!?]$/.test(texto) ? '' : '.')
+}
 
 function Descargar({ pieza, items, actualizar, disabled }) {
   const [error,setError] = useState('')
@@ -139,7 +149,7 @@ function Encuadre({marco,foto,ajuste}) {
   const posicion = x+'% '+y+'%'
   const filtro = {filter:'brightness('+(1+brillo*.003)+') saturate('+(1+color/100)+')'}
   const [fallo,setFallo] = useState(false)
-  if (fallo || !foto) return <p className="p-5">No se pudo mostrar el original. Comprueba la prueba generada.</p>
+  if (fallo || !foto) return <p className="p-5">No se pudo mostrar la foto. Comprueba la prueba generada.</p>
   if (modo!=='manual') return <img src={foto} referrerPolicy="no-referrer" alt="Foto de la familia" onError={()=>setFallo(true)}
     style={filtro} className="mx-auto max-h-72 rounded-lg object-contain"/>
   return <svg className="mx-auto max-h-80 w-full" viewBox={[marco.x,marco.y,marco.w,marco.h].join(' ')}
@@ -154,16 +164,74 @@ function Encuadre({marco,foto,ajuste}) {
   </svg>
 }
 
-function Editor({pieza,urls,guardar,cancelar,ocupado}) {
+// La lista del portal conserva la toma recortada. La imagen usada en su lugar
+// se consulta con sesión y se libera al salir de ese índice o del editor.
+function Reemplazo({pieza,marco,ajuste,actualizar}) {
+  const [foto,setFoto] = useState('')
+  const [error,setError] = useState('')
+  const [intento,setIntento] = useState(0)
+  const ruta = archivo(pieza,'foto')+'&indice='+ajuste.indice
+  useEffect(()=>{
+    const ctrl = new AbortController()
+    let url
+    setError('')
+    orbitApiBlob(ruta,{signal:ctrl.signal}).then(blob=>{
+      if (ctrl.signal.aborted) return
+      if (blob.type!=='image/jpeg') throw Error()
+      url=URL.createObjectURL(blob)
+      setFoto(url)
+    }).catch(e=>{
+      if (!ctrl.signal.aborted) setError(e.status===409 ? 'cambio' : 'fallo')
+    })
+    return ()=>{ ctrl.abort(); if (url) URL.revokeObjectURL(url) }
+  },[ruta,intento])
+  if (error) return <div className="space-y-2">
+    <p role="alert">{error==='cambio' ? 'Cambió la foto elegida. Actualiza el pedido antes de continuar.' :
+      'No se pudo cargar la foto de reemplazo.'}</p>
+    <Button type="button" className="min-h-11" variant="secondary" onClick={()=>{
+      if (error==='cambio') actualizar()
+      setIntento(n=>n+1)
+    }}>
+      {error==='cambio' ? 'Actualizar pedido' : 'Volver a cargar'}
+    </Button>
+  </div>
+  return foto ? <Encuadre foto={foto} marco={marco} ajuste={ajuste}/> :
+    <p role="status">Cargando la foto de reemplazo…</p>
+}
+
+function elegirOrigen(fotos,originales) {
+  return fotos.map(({original,...f})=>originales.has(f.indice) ? {...f,original:true} : f)
+}
+
+function Editor({pieza,urls,guardar,cancelar,ocupado,actualizar}) {
   const [pos,elegir] = useState(0)
   const [fondo,setFondo] = useState(pieza.fondo)
   const [fotos,setFotos] = useState(()=>pieza.encuadres.map((e,i)=>({
     ...inicial(e.indice), x:Math.round(e.x), y:Math.round(e.y), zoom:e.zoom, ...pieza.ajustes?.fotos[i],
   })))
+  // La elección sigue a la foto incluso al intercambiar o repetir posiciones.
+  const [originales,setOriginales] = useState(()=>new Set(fotos.filter(f=>f.original).map(f=>f.indice)))
+  const reemplazos = new Map(pieza.encuadres.filter(e=>e.sustitucion).map(e=>[e.indice,e.sustitucion]))
+  const etiqueta = indice => nombreFoto(indice,!originales.has(indice) && reemplazos.get(indice))
   const actual = fotos[pos]
+  const sustitucion = reemplazos.get(actual.indice)
+  const usarOriginal = originales.has(actual.indice)
+  function elegirOriginal() {
+    const siguiente = new Set(originales)
+    if (usarOriginal) siguiente.delete(actual.indice)
+    else siguiente.add(actual.indice)
+    setOriginales(siguiente)
+  }
   const cambiar = cambios => setFotos(fs=>fs.map((f,i)=>i===pos ? {...f,...cambios} : f))
   const nombres = posiciones[pieza.pieza]
   const usadas = new Set(fotos.map(f=>f.indice))
+  // Una toma adicional del mismo pedido ya figura como reemplazo. Se vuelve
+  // a ofrecer por separado si la persona restaura la foto recortada.
+  const adicionales = new Set()
+  for (const [indice,s] of reemplazos) {
+    if (s.mismoPedido && !originales.has(indice)) adicionales.add(s.indice)
+  }
+  const libres = urls.map((_,i)=>i).filter(i=>!usadas.has(i) && !adicionales.has(i))
   const intercambiables = fotos.map((f,i)=>i).filter(i=>fotos[i].indice!==actual.indice)
   function elegirFoto(valor) {
     const [accion,numero] = valor.split('-')
@@ -181,26 +249,35 @@ function Editor({pieza,urls,guardar,cancelar,ocupado}) {
       <div className="flex flex-wrap gap-2" role="group" aria-label="Posición en la plantilla">
         {nombres.map((nombre,i)=><button key={nombre} type="button" aria-pressed={pos===i}
           className="min-h-11 cursor-pointer rounded-xl bg-slate-100 px-3 text-xs font-bold text-slate-700 aria-pressed:bg-[#0B1D4F] aria-pressed:text-white"
-          onClick={()=>elegir(i)}>{nombre} · Foto {fotos[i].indice+1}</button>)}
+          onClick={()=>elegir(i)}>{nombre} · {etiqueta(fotos[i].indice)}</button>)}
       </div>
       <figure className="rounded-xl bg-slate-100 p-4">
-        <Encuadre key={actual.indice} marco={marco} ajuste={actual} foto={urls[actual.indice]}/>
+        {sustitucion && !usarOriginal
+          ? <Reemplazo key={actual.indice} pieza={pieza} marco={marco} ajuste={actual} actualizar={actualizar}/>
+          : <Encuadre key={actual.indice} marco={marco} ajuste={actual} foto={urls[actual.indice]}/>}
         <figcaption className="mt-3 text-center text-xs leading-5 text-slate-700">
-          {actual.modo==='manual' ? 'Encuadre manual' : 'Foto original'} · La nueva prueba mostrará el retoque y el recorte finales.
+          {actual.modo==='manual' ? 'Encuadre manual' : etiqueta(actual.indice)} · La nueva prueba mostrará el retoque y el recorte finales.
         </figcaption>
       </figure>
+      {sustitucion && <div className="rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-950">
+        <p>{motivoReemplazo(sustitucion)} Los agentes eligieron la {nombreFoto(actual.indice,sustitucion).toLowerCase()} de la misma mascota.</p>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 font-semibold">
+          <input type="checkbox" checked={usarOriginal} onChange={elegirOriginal} className="size-5 shrink-0 accent-blue-700"/>
+          Usar la foto original {actual.indice+1}{fotos.filter(f=>f.indice===actual.indice).length>1 && ' en todas sus posiciones'}
+        </label>
+      </div>}
       <div className={fondo ? 'grid gap-2 sm:grid-cols-2' : 'grid gap-2'}>
         <label>Imagen de origen
           <select className={select} value={'foto-'+actual.indice} onChange={e=>elegirFoto(e.target.value)}>
-            <option value={'foto-'+actual.indice}>Foto {actual.indice+1}</option>
+            <option value={'foto-'+actual.indice}>{etiqueta(actual.indice)}</option>
             {intercambiables.length>0 && <optgroup label="Intercambiar con">
-              {intercambiables.map(i=><option key={i} value={'intercambiar-'+i}>Foto {fotos[i].indice+1} · {nombres[i]}</option>)}
+              {intercambiables.map(i=><option key={i} value={'intercambiar-'+i}>{etiqueta(fotos[i].indice)} · {nombres[i]}</option>)}
             </optgroup>}
-            {usadas.size<urls.length && <optgroup label="Fotos sin usar">
-              {urls.map((_,i)=>!usadas.has(i) && <option key={i} value={'foto-'+i}>Foto {i+1}</option>)}
+            {libres.length>0 && <optgroup label="Fotos sin usar">
+              {libres.map(i=><option key={i} value={'foto-'+i}>{etiqueta(i)}</option>)}
             </optgroup>}
             {intercambiables.length>0 && <optgroup label="Repetir en este espacio">
-              {urls.map((_,i)=>usadas.has(i) && i!==actual.indice && <option key={i} value={'foto-'+i}>Repetir foto {i+1}</option>)}
+              {urls.map((_,i)=>usadas.has(i) && i!==actual.indice && <option key={i} value={'foto-'+i}>Repetir {etiqueta(i).toLowerCase()}</option>)}
             </optgroup>}
           </select>
         </label>
@@ -238,7 +315,7 @@ function Editor({pieza,urls,guardar,cancelar,ocupado}) {
       </Button>
       <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-3">
         <Button type="button" className="min-h-11" variant="secondary" onClick={cancelar}>Cancelar</Button>
-        <Button type="button" className="min-h-11" onClick={()=>guardar({fotos,fondo})}>Generar nueva prueba</Button>
+        <Button type="button" className="min-h-11" onClick={()=>guardar({fotos:elegirOrigen(fotos,originales),fondo})}>Generar nueva prueba</Button>
       </div>
     </div>
   </fieldset>
@@ -269,7 +346,8 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
   const [ampliar,setAmpliar] = useState(false)
   const lista = ['APROBADO','REVISION'].includes(estado)
   const {opciones,revisionEncuadre=0} = pieza.informe?.find(a=>a.clave==='curador') || {}
-  const puedeReencuadrar = estado==='REVISION' && !pieza.ajustes && revisionEncuadre<3
+  const puedeReencuadrar = estado==='REVISION' && !pieza.ajustes && revisionEncuadre<4
+  const conReemplazos = pieza.encuadres?.some(e=>e.sustitucion)
   const urls = fila?.imagenes_cliente_urls?.filter(Boolean) || []
   if (!urls.length && fila?.imagen_cliente_url) urls.push(fila.imagen_cliente_url)
   useEffect(()=>{
@@ -306,7 +384,7 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
       {['ERROR','BLOQUEADO','PAUSADO'].includes(estado) && <Button type="button" className="min-h-11" disabled={ocupado} onClick={()=>accion('generar')}>
         <RefreshCw size={16}/>{version ? 'Volver a generar' : 'Generar PDF'}
       </Button>}
-      {lista && (editar ? <Editor pieza={pieza} urls={urls} guardar={a=>accion('generar',a)} cancelar={()=>setEditar(false)} ocupado={ocupado}/> :
+      {lista && (editar ? <Editor pieza={pieza} urls={urls} guardar={a=>accion('generar',a)} cancelar={()=>setEditar(false)} ocupado={ocupado} actualizar={actualizar}/> :
         <div className="grid items-start gap-5 md:grid-cols-[1.35fr_1fr]">
           <div className="min-w-0 rounded-xl bg-slate-100 p-3">
             {fallo ? <div className="space-y-3 p-2">
@@ -328,16 +406,24 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
             {opciones>1 && <p className="text-sm text-slate-700">
               El equipo comparó {opciones} distribuciones para elegir la posición de cada foto.
             </p>}
+            {conReemplazos && estado==='REVISION' && <p role="status" className="rounded-lg bg-amber-50 p-3 text-amber-950">
+              <strong>Revisa los reemplazos automáticos.</strong> Los agentes buscaron fotos de la misma mascota para evitar cortes en el rostro.
+              Puedes recuperar cada foto original en «Ajustar fotos».
+            </p>}
             <div className="divide-y divide-slate-200 rounded-xl border border-slate-200">
               {pieza.encuadres.map((e,i)=><details key={i} className="min-w-0 break-words px-3">
                 <summary className="cursor-pointer py-3 text-[13px] font-semibold">
-                  {posiciones[pieza.pieza][i]} · Foto {e.indice+1} · {e.ppp} ppp
-                  {(e.revisar || e.avisos.length>0) && <span className="ml-2 text-xs text-amber-800">Revisar</span>}
+                  {posiciones[pieza.pieza][i]} · {nombreFoto(e.indice,e.sustitucion)} · {e.ppp} ppp
+                  {(e.revisar || e.avisos.length>0 || (e.sustitucion && estado==='REVISION')) && <span className="ml-2 text-xs text-amber-800">Revisar</span>}
+                  {e.sustitucion && <span className="mt-1 block text-xs text-teal-800">
+                    Reemplazo automático de la foto {e.indice+1}
+                  </span>}
                   {(e.luzRostro?.corregida || e.sombras || e.margenExtra) && <span className="mt-1 block text-xs text-teal-800">
                     Ajuste automático · {e.luzRostro?.corregida || e.sombras ? (e.margenExtra ? 'Sombras y fondo' : 'Sombras') : 'Fondo'}
                   </span>}
                 </summary>
                 <div className="space-y-1 pb-3 text-xs leading-5">
+                  {e.sustitucion && <p>{motivoReemplazo(e.sustitucion)}</p>}
                   <p>{e.texto}</p>
                   {e.luzRostro && <p>Luminosidad del rostro (0–255) · Antes {e.luzRostro.antes} · Después {e.luzRostro.despues}</p>}
                   {e.luzRostro?.corregida && <p>Orbit recuperó automáticamente el detalle en las sombras del rostro.</p>}
