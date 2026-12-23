@@ -102,7 +102,12 @@ test('Producción enlaza la prueba correcta solo para quien gestiona Studio y co
   for (const pieza of ['postales','afiche']) {
     const dato={id:'pedido',pieza,estado:'REVISION'}
     const html=enlace(dato)
-    assert.ok(html.includes('href="/studio?v=cola&amp;pieza='+pieza+'&amp;pedido=pedido&amp;revisar=1"'))
+    const href=html.match(/href="([^"]+)"/)[1].replaceAll('&amp;','&')
+    const url=new URL(href,'https://orbit.orbitacac.com/#/produccion')
+    // HashRouter lee la ruta de la aplicación y sus parámetros desde el fragmento.
+    const [ruta,consulta]=url.hash.slice(1).split('?')
+    assert.equal(ruta,'/studio')
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(consulta)),{v:'cola',pieza,pedido:'pedido',revisar:'1'})
     assert.match(html,/target="_blank"/)
     assert.match(html,/Abrir prueba en Studio/)
     assert.equal(enlace(dato,false),'')

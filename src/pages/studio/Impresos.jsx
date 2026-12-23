@@ -75,7 +75,7 @@ function AccesoPrueba({id,dato,puedeRevisar}) {
   if (!puedeRevisar || dato?.id!==id || !esImpreso(dato?.pieza) ||
       ['SIN_FOTO','APROBADO'].includes(dato.estado)) return null
   const destino=new URLSearchParams({v:'cola',pieza:dato.pieza,pedido:id,revisar:'1'})
-  return <a href={'/studio?'+destino} target="_blank" rel="noopener noreferrer"
+  return <a href={'/#/studio?'+destino} target="_blank" rel="noopener noreferrer"
     className="inline-flex min-h-11 items-center rounded-lg bg-blue-800 px-3 text-xs font-semibold text-white hover:bg-blue-900">
     Abrir prueba en Studio<span className="sr-only"> en otra pestaña</span>
   </a>
