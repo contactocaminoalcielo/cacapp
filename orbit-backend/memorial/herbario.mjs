@@ -11,7 +11,7 @@ const run = promisify(execFile)
 const root = path.dirname(fileURLToPath(import.meta.url))
 import { filtroFoto, MARCO } from './encuadre.mjs'
 import { seleccionarFoto } from './seleccion.mjs'
-import { sesionRender } from './recuperacion.mjs'
+import { sesionRender, normalizarFoto } from './recuperacion.mjs'
 const maxBytes = 24*1024*1024
 
 async function descargar({photo, servicioId, itemId}) {
@@ -82,16 +82,26 @@ export async function render(payload, prueba=null) {
     const data=prueba || await paso('la descarga de la foto',()=>descargar(payload))
     const magic=data.subarray(0,12).toString('hex')
     if(!/^(ffd8ff|89504e470d0a1a0a|52494646........57454250)/.test(magic))throw Error('La foto debe ser JPEG, PNG o WebP.')
-    await fs.writeFile(path.join(dir,'imagen'),data)
+    let corregida=false
+    const corregir=async()=>{
+      if(corregida)throw Error('El original ya se normalizó.')
+      await normalizarFoto(data,path.join(dir,'imagen'))
+      corregida=true
+    }
+    if(payload.rescateAnterior){
+      try{await corregir()}catch{throw Error('No se pudo normalizar la foto. Solicita otra copia del original.')}
+    }else await fs.writeFile(path.join(dir,'imagen'),data)
     const opts=['-protocol_whitelist','file','-threads','1','-max_pixels','65000000']
-    const {stdout:dim}=await paso('la lectura de la foto',()=>run('ffprobe',['-v','error',...opts,'-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0','imagen'],{cwd:dir,timeout:12000}))
+    const leer=()=>run('ffprobe',['-v','error',...opts,'-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0','imagen'],{cwd:dir,timeout:12000})
+    const {stdout:dim}=await paso('la lectura de la foto',leer,corregida?null:async()=>{await corregir();return leer()})
     const [w,h]=dim.trim().split(',').map(Number)
     if(!(w>0&&h>0&&w*h<=65000000&&Math.max(w/h,h/w)<12))throw Error('Dimensiones de la foto no válidas.')
     await paso('la composición del nombre',()=>titulo(dir,'nombre',nombre,'Playfair',85,796,[254,250,239]))
     await paso('la composición de la fecha',()=>titulo(dir,'fecha',fecha,'Nunito',29,510,[255,207,126]))
     const prep=filtroFoto(payload)
-    const {stdout:rgb}=await paso('el encuadre',()=>ff(dir,[...opts,'-i','imagen','-filter_complex',prep,'-map','[pic]',
-      '-frames:v','1','-threads','1','-pix_fmt','rgb24','-f','rawvideo','pipe:1']))
+    const encuadrar=()=>ff(dir,[...opts,'-i','imagen','-filter_complex',prep,'-map','[pic]',
+      '-frames:v','1','-threads','1','-pix_fmt','rgb24','-f','rawvideo','pipe:1'])
+    const {stdout:rgb}=await paso('el encuadre',encuadrar,corregida?null:async()=>{await corregir();return encuadrar()})
     const {salida,informe}=seleccionarFoto(rgb)
     await fs.writeFile(path.join(dir,'retrato.rgb'),salida)
     await paso('la preparación del retrato',()=>ff(dir,['-f','rawvideo','-pixel_format','rgb24','-video_size',MARCO.ancho+'x'+MARCO.alto,
@@ -108,14 +118,16 @@ export async function render(payload, prueba=null) {
       '[named][date]overlay=(W-w)/2:'+dy+'-h/2+12*clip((4.30-t)/0.95\\,0\\,1):format=yuv444,format=yuv420p[out]'
     ].join(';')
     const still=n=>['-threads','1','-loop','1','-framerate','30','-i',n+'.png']
-    await paso('la codificación del memorial',()=>ff(dir,['-threads','2','-i',path.join(root,'herbario','fondo-'+ratio+'.mp4'),'-threads','1','-i',path.join(root,'herbario','marco-'+ratio+'.mp4'),...still('foto'),...still('nombre'),...still('fecha'),
-      '-filter_complex',graph,'-map','[out]','-map','0:a:0','-t','12','-c:a','copy','-c:v','libx264','-preset','veryfast','-crf','16','-threads','2','-movflags','+faststart',tmp]))
+    const codificar=hilos=>ff(dir,['-threads',hilos,'-i',path.join(root,'herbario','fondo-'+ratio+'.mp4'),'-threads','1','-i',path.join(root,'herbario','marco-'+ratio+'.mp4'),...still('foto'),...still('nombre'),...still('fecha'),
+      '-filter_complex',graph,'-map','[out]','-map','0:a:0','-t','12','-c:a','copy','-c:v','libx264','-preset','veryfast','-crf','16','-threads',hilos,'-movflags','+faststart',tmp])
+    await paso('la codificación del memorial',()=>codificar(payload.rescateAnterior?'1':'2'),payload.rescateAnterior?null:()=>codificar('1'))
     const {stdout}=await paso('la validación del video',()=>run('ffprobe',['-v','error','-show_streams','-of','json',tmp],{timeout:12000}))
     const [v,a]=JSON.parse(stdout).streams
     if(v?.width!==1080||v.height!==H||v.nb_frames!=='360'||a?.codec_name!=='aac'||Math.abs(+a.duration-12)>.06)throw Error('El memorial no pasó el control de formato o duración.')
     const digest=createHash('sha256').update(await fs.readFile(tmp)).digest('hex')
     await paso('el guardado del memorial',()=>fs.rename(tmp,dest))
     if(sesion.reintento)informe.reintento=sesion.reintento
+    if(corregida)informe.reintento='normalización de foto'
     return {fuente:createHash('sha256').update(data).digest('hex'),digest,foto:informe}
   } finally {
     await fs.rm(dir,{recursive:true,force:true})

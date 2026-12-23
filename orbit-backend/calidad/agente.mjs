@@ -123,6 +123,7 @@ async function guardar(d,o,url,uploadStarted){
         actual.especie!==d.especie||JSON.stringify(actual.imagenes_cliente_urls)!==JSON.stringify(d.imagenes_cliente_urls)||
         actual.imagen_cliente_url!==d.imagen_cliente_url)throw Error('cambio')
     const evidencia={agente:'calidad-v1',digest:o.r.digest,aprobado:true,permiso:d.permiso,segundas:o.segundas||0}
+    if(o.r.rescates?.length)evidencia.rescate=o.r.rescates.at(-1)
     if(url){
       evidencia.visibilidad=d.visibilidad
       // Conservar solo las mediciones del corte verificado al retirar el temporal.

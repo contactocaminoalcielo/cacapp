@@ -85,7 +85,13 @@ async function presentar(row,jobs){
     if(!job||job.service!==item.servicio||job.upload||job.approval||job.mediaReleased)return item
     if(job.cut!==corte){
       item.posterior=result?.state==='revisar'?'Corte nuevo':result?.state==='error'?'Nuevo intento fallido':'En cola o en proceso'
+    }else if(result?.anterior && result?.state!=='error'){
+      item.posterior=result.state==='revisar'?'Recuperado en privado':'Recuperación en curso'
     }else if(result?.state==='error'&&!result.digest){
+      if(result.rescates && /3D ni retrato|foto ilegible|rostro|rostros|Cambió un original/i.test(result.error||'')){
+        item.posterior='Revisión automática agotada. Comprueba la raza y las fotos.'
+        return item
+      }
       item.retry={path:'cine/'+motor+'/generar',body:{choice:job.choice==='lectura'?'lectura':'normal',cut:corte,fallido:true}}
     }
   }catch{item.posterior='Estado actual sin confirmar'}

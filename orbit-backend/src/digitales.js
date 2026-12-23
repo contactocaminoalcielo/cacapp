@@ -392,8 +392,8 @@ export async function generarMemorial({ servicioId, personalId, formato, ajuste,
   return prepararMemorial({ servicioId, personalId, formato, ajuste, fallido })
 }
 
-async function prepararMemorial({ servicioId, personalId, formato: formatoReq, ajuste, automatico=false, reserva=null, fallido=false }) {
-  const ejecutar=automatico||!!reserva
+async function prepararMemorial({ servicioId, personalId, formato: formatoReq, ajuste, automatico=false, reserva=null, fallido=false, rescateAnterior=false }) {
+  const ejecutar=automatico||!!reserva||rescateAnterior
   const estado=ejecutar?'GENERANDO':'PENDIENTE'
   const actor = uuidOrNull(personalId)
   const ajusteNorm = normalizarAjuste(ajuste)   // null si no se envió → conserva el guardado
@@ -440,12 +440,14 @@ async function prepararMemorial({ servicioId, personalId, formato: formatoReq, a
       "SELECT 1 FROM public.digitales_envios WHERE servicio_id=$1 AND COALESCE(estado,'ENVIADO')='ENVIADO' LIMIT 1",
       [servicioId])).rowCount) return await rechazar('Servicio ya entregado.')
     const desde=corte(cfg)
+    if(rescateAnterior && !(await client.query(`SELECT 1 FROM public.piezas_digitales p WHERE p.servicio_id=$1
+       AND ${rescatable} FOR UPDATE OF p`,[servicioId])).rowCount)return await rechazar('El intento anterior ya cambió.')
     if (fallido && !(await client.query("SELECT 1 FROM public.piezas_digitales WHERE servicio_id=$1 AND tipo='MEMORIAL' AND estado='ERROR' AND publicacion_media_id IS NULL AND url_publica IS NULL AND ig_permalink IS NULL FOR UPDATE",[servicioId])).rowCount)
       return await rechazar('El memorial cambió. Actualiza su estado.')
     if (automatico && (!desde || !svc.created_at || +new Date(svc.created_at)<Date.parse(desde))) return await rechazar('Fuera de la cola automática.')
     svc.fecha_texto=fechaLarga(svc.ingreso)
     if (!svc.mascota?.trim() || !svc.fecha_texto) return await rechazar('Revisar nombre y fecha de ingreso.')
-    const foto = await fotoDelServicio(client, servicioId, recMemorial, automatico)
+    const foto = await fotoDelServicio(client, servicioId, recMemorial, automatico||rescateAnterior)
     if (!foto) { await client.query('ROLLBACK'); return { status: 422, body: { error: 'Se necesita una foto confirmada del memorial de este servicio.' } } }
 
     if (ajuste?.fotoVista && ajuste.fotoVista!==foto.photo)
@@ -464,7 +466,7 @@ async function prepararMemorial({ servicioId, personalId, formato: formatoReq, a
         [servicioId,reserva])
       if(!rowCount)return await rechazar('El turno cambió o se retiró.')
     }
-    const control=ejecutar?null:{colaNocturna:true,fuente,version:crypto.randomUUID()}
+    const control=rescateAnterior?{rescateAnterior:true,fuente}:ejecutar?{fuente,controlRender:1}:{colaNocturna:true,fuente,version:crypto.randomUUID()}
     const { rows: up } = await client.query(
       `INSERT INTO public.piezas_digitales
          (servicio_id, tipo, plataforma, estado, mascota_nombre, fecha_texto, formato, ajuste_foto, intentos, generado_por, generado_en, error, control_auto)
@@ -489,7 +491,7 @@ async function prepararMemorial({ servicioId, personalId, formato: formatoReq, a
     piezaId = up[0].id
     await client.query("DELETE FROM public.calidad_digital WHERE servicio_id=$1 AND tipo='MEMORIAL'",[servicioId])
     const ajusteEfectivo = up[0].ajuste_foto || {}
-    payload = { name: svc.mascota, date: svc.ingreso, ...foto, frase, compositionId, ...normalizarAjuste(ajusteEfectivo) }
+    payload = { rescateAnterior, name: svc.mascota, date: svc.ingreso, ...foto, frase, compositionId, ...normalizarAjuste(ajusteEfectivo) }
     await client.query('COMMIT')
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {})
@@ -609,6 +611,7 @@ async function runRender(piezaId, payload) {
             `UPDATE public.piezas_digitales SET estado='GENERADO', archivo_path=$2, generado_en=now(),
              control_auto=$3::jsonb,error=NULL,updated_at=now() WHERE id=$1 AND estado='GENERANDO'`,
             [piezaId, `${piezaId}.mp4`, control ? JSON.stringify({fuente:control.fuente,digest:control.digest,item:payload.itemId,foto:control.foto,
+              rescateAnterior:payload.rescateAnterior===true,
               renderSeconds:Math.max(1,Math.round((Date.now()-inicioRender)/1000))}) : null]
           )
           log('[digitales] memorial generado', piezaId)
@@ -657,6 +660,13 @@ async function runRender(piezaId, payload) {
 // a propósito: un render son ~157 s de CPU y, si lo que tumbó al backend fue el
 // propio render, el reintento automático deja el contenedor en bucle de caídas.
 let temporizadorHerbario
+// Solo fallos del motor anterior, nunca una publicación a conciliar. Al reservar
+// el turno se marca la intervención en la misma transacción que toma la pieza.
+const rescatable=`p.tipo='MEMORIAL' AND p.estado='ERROR' AND p.control_auto IS NULL
+  AND p.error LIKE 'No se pudo procesar la foto o el audio.%'
+  AND p.url_publica IS NULL AND p.ig_permalink IS NULL AND p.publicacion_media_id IS NULL
+  AND p.aprobado_en IS NULL AND NOT EXISTS(SELECT 1 FROM public.calidad_digital q
+    WHERE q.servicio_id=p.servicio_id AND q.tipo=p.tipo AND q.estado IN ('SUBIENDO','PUBLICADO','VERIFICAR','APROBADO'))`
 async function memorialesNocturnos(){
   const cfg=await cargarConfig(pool)
   if(cfg.activo===false)return []
@@ -666,6 +676,16 @@ async function memorialesNocturnos(){
     s.fecha_imagenes_recibidas AS received FROM public.piezas_digitales p
     JOIN public.servicios s ON s.id=p.servicio_id
     WHERE p.tipo='MEMORIAL' AND p.estado='PENDIENTE' AND p.control_auto->>'colaNocturna'='true'`)
+  if(rec){
+    const anteriores=await pool.query(`SELECT p.servicio_id AS id,p.generado_por,p.formato,
+      s.fecha_imagenes_recibidas AS received,true AS rescatar
+      FROM public.piezas_digitales p JOIN public.servicios s ON s.id=p.servicio_id
+      WHERE ${rescatable} AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND s.fecha_imagenes_recibidas IS NOT NULL
+        AND EXISTS(SELECT 1 FROM public.servicio_recordatorios r WHERE r.servicio_id=s.id AND r.recordatorio_id=$1
+          AND r.estado='EN_PROCESO' AND r.origen IS DISTINCT FROM 'REMOVIDO')
+        AND NOT EXISTS(SELECT 1 FROM public.digitales_envios e WHERE e.servicio_id=s.id AND coalesce(e.estado,'ENVIADO')='ENVIADO')`,[rec])
+    rows.push(...anteriores.rows)
+  }
   if(desde&&rec){
     const auto=await pool.query(candidatosSQL,[rec,desde,Array.isArray(cfg.planes_excluidos)?cfg.planes_excluidos:[]])
     rows.push(...auto.rows)
@@ -676,8 +696,10 @@ async function memorialesNocturnos(){
 async function ejecutarMemorial(p){
   const reserva=p.control_auto
   const r=await prepararMemorial({servicioId:p.id,personalId:p.generado_por,formato:p.formato,
-    automatico:!reserva,reserva})
+    automatico:!reserva&&!p.rescatar,reserva,rescateAnterior:!!p.rescatar})
   if(r.status===200)return true
+  if(p.rescatar)await pool.query(`UPDATE public.piezas_digitales p SET control_auto='{"revision":true}'::jsonb,error=$2
+    WHERE p.servicio_id=$1 AND ${rescatable}`,[p.id,r.body.error])
   if(reserva)await pool.query(`UPDATE public.piezas_digitales SET estado='ERROR',error=$3,updated_at=now()
     WHERE servicio_id=$1 AND tipo='MEMORIAL' AND estado='PENDIENTE' AND control_auto=$2::jsonb`,
     [p.id,reserva,r.body.error])
