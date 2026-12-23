@@ -4,6 +4,7 @@ import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Button } from '@/components/ui/button'
 
 import {portadaCine} from './portadaCine.mjs'
+import {when} from './controlEstados.mjs'
 import {videoRows,labels} from './cineEstados.mjs'
 
 const base='/digitales/cine/'
@@ -36,7 +37,7 @@ function Corte({job,run,busy,account,enabled}){
   useEffect(()=>{
     if(src&&job.verifiedPet)return portadaCine(src,setPoster)
   },[src,job.verifiedPet])
-  const mayPublish=job.verifiedPet&&account&&enabled&&job.eligible&&job.privateOnly===false
+  const mayPublish=!job.retake&&job.verifiedPet&&account&&enabled&&job.eligible&&job.privateOnly===false
   const save=publish=>run(job.id+'/aprobar',{cut:job.cut,digest:job.digest,checked,publish,
     channel:account?.id,kids:kids==='si',permission:consent,onlyPet,evidence},
     publish?'Carga iniciada. Orbit verificará la autorización y los demás productos antes del envío.':'Aprobación guardada en Orbit.')
@@ -86,7 +87,20 @@ function Corte({job,run,busy,account,enabled}){
       </select>
       <Button variant="secondary" disabled={busy} onClick={()=>run(job.id+'/generar',{choice},'Nueva versión en cola.')}>{ready?'Crear otro corte':'Reintentar'}</Button>
     </div>}
-    {job.verifiedPet&&['revisar','aprobado'].includes(job.state)&&<div className="space-y-3 border-t border-gray-100 pt-4 text-sm">
+    {job.retake&&job.verifiedPet&&<div className="space-y-3 border-t border-gray-100 pt-4 text-sm">
+      {job.approvedAt?<p role="status" className="font-semibold text-green-800">Corrección aprobada en privado · {when(job.approvedAt)} · Bogotá</p>:<>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" disabled={!src||busy} checked={checked} onChange={e=>setChecked(e.target.checked)}/>
+          Revisé el parecido, las fotos, los textos, el sonido y las advertencias de esta corrección.
+        </label>
+        <Button className="min-h-11" disabled={!checked||!src||busy} onClick={()=>run('correcciones/'+job.cut+'/aprobar',
+          {digest:job.digest,checked,publish:false},'Corrección aprobada en privado. Se conserva el enlace vigente.')}>
+          Aprobar corrección privada
+        </Button>
+      </>}
+      <p className="text-gray-600">Se conserva el enlace de YouTube. Esta decisión no publica ni envía mensajes. Video disponible hasta el {when(job.expires)} · Bogotá.</p>
+    </div>}
+    {!job.retake&&job.verifiedPet&&['revisar','aprobado'].includes(job.state)&&<div className="space-y-3 border-t border-gray-100 pt-4 text-sm">
       {job.state==='aprobado'&&<p className="text-green-800 font-semibold">Aprobado en Orbit</p>}
       {(job.state==='revisar'||mayPublish)&&<label className="flex items-start gap-2"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>Revisé el parecido del personaje con las fotos, el orden, los textos y el sonido.</label>}
       {job.state==='revisar'&&<Button disabled={!checked||!src||busy} onClick={()=>save(false)}>Aprobar sin publicar</Button>}
@@ -102,7 +116,7 @@ function Corte({job,run,busy,account,enabled}){
   </article>
 }
 
-export default function CineOrbit({services,reload,openOrder,loading}){
+export default function CineOrbit({services,reload,openOrder,loading,refreshSupervisor}){
   const [board,setBoard]=useState(null),[filter,setFilter]=useState('active')
   const [search,setSearch]=useState(''),[page,setPage]=useState(0)
   const statusRequest=useRef(0)
@@ -177,7 +191,7 @@ export default function CineOrbit({services,reload,openOrder,loading}){
     <div className="flex flex-wrap justify-between gap-3 items-center">
       <div><h1 className="flex items-center gap-2 font-bold text-xl text-[#263218]"><Film size={21}/> Videos conmemorativos</h1>
       <p className="text-sm text-gray-500 mt-1">Plantilla oficial · Álbum con cierre nocturno de Mono</p></div>
-      <Button variant="secondary" onClick={update}><RefreshCw size={14}/> Actualizar</Button>
+      <Button variant="secondary" onClick={()=>{update();refreshSupervisor?.()}}><RefreshCw size={14}/> Actualizar</Button>
     </div>
     {error&&<p role="alert" className="bg-red-50 text-red-800 p-3 rounded-lg">{error}</p>}
     {message&&<p role="status" className="rounded-xl bg-blue-50 p-3 text-blue-950">{message}</p>}
@@ -193,10 +207,11 @@ export default function CineOrbit({services,reload,openOrder,loading}){
         <h2 className="font-semibold text-[#263218]">Correcciones privadas</h2>
         <p className="text-sm text-stone-600">Estas versiones permiten revisar el parecido. Los enlaces de YouTube se conservan.</p>
         {data.retakes.map(c=><div key={c.cut} className="border-t border-stone-100 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>{c.name}</strong>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><div><strong>{c.name}</strong>
+            {c.digest&&<p className={c.approvedAt?'text-green-800':'text-amber-900'}>{c.approvedAt?'Aprobada en privado · '+when(c.approvedAt):'Pendiente de aprobación privada'}</p>}</div>
           {c.digest?<Button size="sm" variant="secondary" onClick={()=>verPrivada(versionPrivada===c.cut?'':c.cut)}>{versionPrivada===c.cut?'Cerrar':'Ver corrección'}</Button>:
             <span>{c.error||(c.state==='generando'?'Generando · '+c.progress+' %':'En cola')}</span>}</div>
-          {c.digest&&versionPrivada===c.cut&&<Corte key={c.digest} job={c} busy={false}/>}
+          {c.digest&&versionPrivada===c.cut&&<Corte key={c.digest} job={c} run={run} busy={busy}/>}
         </div>)}
       </section>}
       <details id="canal-youtube" open={new URLSearchParams(window.location.hash.split('?')[1]).has('canal')} className="bg-white border border-gray-200 p-4 rounded-xl text-sm">

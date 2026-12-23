@@ -1,30 +1,47 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Activity, ArrowUpRight } from 'lucide-react'
 import { orbitApi } from '@/lib/orbitApi'
-import { estadoCanal, totalTurno } from './supervisorDigital.mjs'
+import { estadoCanal, totalTurno, proximaLectura } from './supervisorDigital.mjs'
 import { when, night } from './controlEstados.mjs'
 
 const acciones=[['generados','Generados','generated'],['fallos','Fallos','error'],
   ['revision','En revisión','review'],['privados','Privados','private'],['publicados','Publicados','published']]
-export default function SupervisorDigital({show,ready}){
+export default function SupervisorDigital({show,ready,revision=0,renovado=false}){
   const [resumen,setResumen]=useState(null)
   const [fallo,setFallo]=useState(false)
+  const [actualizando,setActualizando]=useState(false)
+  const [manual,setManual]=useState(0)
   useEffect(()=>{
-    let stop=false,timer,loading=false
+    let stop=false,timer,loading=false,ultima=0
     async function check(){
       if(stop||document.hidden||loading)return
       clearTimeout(timer)
       loading=true
+      setActualizando(true)
+      let delay=90000
       try{
         const data=await orbitApi('/digitales/supervisor')
+        delay=proximaLectura(data)
         if(!stop){setResumen(data);setFallo(false)}
       }catch{if(!stop)setFallo(true)}
-      finally{loading=false;if(!stop)timer=setTimeout(check,90000)}
+      finally{
+        loading=false
+        ultima=Date.now()
+        if(!stop){setActualizando(false);timer=setTimeout(check,delay)}
+      }
     }
+    const focus=()=>{if(Date.now()-ultima>3000)check()}
     check()
     document.addEventListener('visibilitychange',check)
-    return()=>{stop=true;clearTimeout(timer);document.removeEventListener('visibilitychange',check)}
-  },[])
+    window.addEventListener('focus',focus)
+    window.addEventListener('pageshow',focus)
+    return()=>{
+      stop=true;clearTimeout(timer)
+      document.removeEventListener('visibilitychange',check)
+      window.removeEventListener('focus',focus)
+      window.removeEventListener('pageshow',focus)
+    }
+  },[revision,manual,renovado])
   const fin=resumen?.ultimo?.fin
   const total=totalTurno(resumen?.ultimo)
   const abierto=resumen&&night(resumen.now).live
@@ -47,8 +64,13 @@ export default function SupervisorDigital({show,ready}){
             <Icon size={15} aria-hidden="true"/>{name} · {label}</div>
           {canal?.at&&<p className="text-blue-100 mt-0.5">Lectura · {when(canal.at)}</p>}
         </div>
-      })}</div>
+      })}
+        <button type="button" className="min-h-11 rounded-lg border border-blue-200/40 px-3 text-xs font-semibold hover:bg-white/10"
+          disabled={actualizando} onClick={()=>setManual(n=>n+1)}>{actualizando?'Consultando…':'Actualizar estado'}</button>
+      </div>
     </div>
+    {renovado&&resumen&&!fallo&&estadoCanal(resumen.canales?.YOUTUBE,resumen.now).ok&&
+      <p role="status" className="mt-2 text-sm text-teal-100">Acceso de YouTube confirmado por Orbit. El último cierre conserva las cifras del turno.</p>}
     {fallo&&<p role="alert" className="text-amber-100 text-sm mt-2">No se pudo actualizar el resumen. Verifica el último cierre en Control.</p>}
     {vieja&&<p className="mt-2 text-amber-100 text-sm">El cierre más reciente todavía no está disponible.</p>}
     {total&&<div className="grid grid-cols-3 sm:grid-cols-6 gap-1 mt-3">

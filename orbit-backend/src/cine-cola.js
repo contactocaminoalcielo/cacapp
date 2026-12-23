@@ -96,6 +96,9 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
   const busy=new Set()
   // Las nuevas versiones privadas no sustituyen un enlace ya registrado.
   const copies=path.join(root,'.correcciones')
+  // Se conserva únicamente la decisión privada por versión. Nunca escribir job.approval
+  // ni modificar el pedido original, la vigencia del MP4 o sus enlaces de entrega.
+  const revisionFile=cut=>path.join(privateDir,'correccion-'+cut+'.json')
   async function retakes(expire=false){
     const entries=await fs.readdir(copies,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e})
     const out=[]
@@ -122,13 +125,37 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
         const r=await read(path.join(dir,'resultado.json'))
         const ok=r?.state==='revisar'&&r.privateOnly===true&&visiblePet(job,r,input.species)
         const state=ok?'privado':!r?'en cola':r.state==='generando'?'generando':'error'
-        out.push({cut,name:input.name,species:input.species,privateOnly:true,retake:true,expires,state,
+        const decision=ok?await read(revisionFile(cut)):null
+        const approvedAt=decision?.cut===cut&&decision?.digest===r.digest&&decision?.created===meta.created&&
+          decision.actor&&Number.isSafeInteger(decision.at)&&decision.at>=meta.created&&decision.at<expires?decision.at:null
+        out.push({cut,name:input.name,species:input.species,privateOnly:true,retake:true,expires,state,approvedAt,
           progress:r?.progress||0,verifiedPet:ok,model:r?.model,quality:ok?r.quality:null,
           seconds:r?.seconds,digest:ok?r.digest:null,warnings:r?.warnings||[],
           error:state==='error'?'No se pudo verificar el personaje. Revisar los originales.':null})
       }catch{console.error('No se pudo comprobar una corrección privada.')}
     }
     return out
+  }
+  async function approveRetake(cut,body,actor,verifyFile){
+    if(!actor||body?.checked!==true||body.publish!==false||!/^([0-9a-f]{64})$/.test(body.digest))
+      fail('Confirma la revisión privada de esta versión antes de aprobar.')
+    return serial('correccion-'+cut,async()=>{
+      const current=async()=> {
+        const c=(await retakes()).find(x=>x.cut===cut&&x.digest===body.digest&&x.verifiedPet&&x.privateOnly)
+        if(!c||c.expires<=Date.now())fail('La corrección venció o cambió. Actualiza la bandeja.')
+        return c
+      }
+      const before=await current()
+      if(await verifyFile(path.join(copies,before.cut,'video.mp4'))!==before.digest)
+        fail('El archivo cambió. Vuelve a abrir la corrección.')
+      const c=await current()
+      if(c.expires!==before.expires)fail('La versión cambió mientras se revisaba.')
+      if(c.approvedAt)return c.approvedAt
+      const at=Date.now()
+      if(at>=c.expires)fail('La corrección venció.')
+      await write(revisionFile(cut),{actor,cut,digest:c.digest,created:c.expires-7*86400000,at})
+      return at
+    })
   }
   async function active(id){
     const row=(await get()).find(p=>idFor(p)===id)
@@ -274,5 +301,5 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
     return {jobs,retakes:await retakes(),last,problem,syncing,worker:!!stat && (Date.now()-stat.mtimeMs<90000 ||
        jobs.some(j=>j.state==='generando'))}
   }
-  return {clean,settings,configure,get,load,serial,sync,list,create,active,dataFile,retakes}
+  return {clean,settings,configure,get,load,serial,sync,list,create,active,dataFile,retakes,approveRetake}
 }

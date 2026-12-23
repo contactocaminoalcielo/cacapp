@@ -7,6 +7,13 @@ export function estadoCanal(canal,now){
   return {ok:canal.codigo==='OK',label:estados[canal.codigo]||'Sin confirmar'}
 }
 
+// Mientras se espera la autorización solo se consulta el último estado en Orbit.
+// La llamada a Google sigue a cargo del agente del servidor.
+export function proximaLectura(data){
+  const yt=data?.canales?.YOUTUBE
+  return yt?.codigo==='AUTORIZAR'&&yt.hasta>=data.now?15000:90000
+}
+
 export function totalTurno(cierre) {
   const filas=['VIDEO','SHORT','MEMORIAL'].map(t=>cierre?.grupos?.[t])
   if(!Number.isFinite(cierre?.fin)||filas.some(x=>!x))return null

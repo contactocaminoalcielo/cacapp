@@ -54,7 +54,7 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
   app.get('/google/callback',route(async(req,res)=>{
     await google.finish(req.query)
     await registrarCanal(pool,'YOUTUBE','OK').catch(()=>console.error('Lectura de YouTube pendiente'))
-    res.redirect(303,'https://orbit.orbitacac.com/#/digitales?videos=1')
+    res.redirect(303,'https://orbit.orbitacac.com/#/digitales?videos=1&canal=renovado')
   }))
   app.use(requireAuth,requireRol('COORDINADOR','ADMIN','PRODUCTOR'),express.json({limit:'32kb'}))
   app.get('/proveedores',requireRol('ADMIN'),route(async(_req,res)=>{
@@ -91,6 +91,10 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
     const p=await jobs.active(req.params.id)
     await jobs.create(p,req.body?.choice,req.personal.id,req.body?.fallido?{cut:req.body.cut}:null)
     res.json({ok:true})
+  }))
+  app.post('/correcciones/:cut/aprobar',route(async(req,res)=>{
+    const approvedAt=await jobs.approveRetake(req.params.cut,req.body,req.personal.id,digest)
+    res.json({ok:true,privateOnly:true,approvedAt})
   }))
   app.get('/correcciones/:cut/:digest',route(async(req,res)=>{
     const copy=(await jobs.retakes()).find(c=>c.cut===req.params.cut&&c.digest===req.params.digest&&c.verifiedPet)

@@ -189,6 +189,7 @@ export default function Digitales() {
   const tab = params.get('shorts') === '1' ? 'shorts' : params.get('videos') === '1' ? 'cine'
     : ['control', 'enviar', 'enviados', 'candidatos'].includes(params.get('tab')) ? params.get('tab') : 'pipeline'
   const [vistaControl,setVistaControl] = useState(null)
+  const [revisionCanales,setRevisionCanales] = useState(0)
   const setTab = (next,opciones=null) => {
     const query = new URLSearchParams(params)
     for (const key of ['videos', 'shorts', 'tab', 'canal']) query.delete(key)
@@ -470,7 +471,8 @@ export default function Digitales() {
           </div>
         )}
 
-        <SupervisorDigital show={mostrarSupervisor} ready={loading?null:disponibles.length}/>
+        <SupervisorDigital show={mostrarSupervisor} ready={loading?null:disponibles.length}
+          revision={revisionCanales} renovado={params.get('canal')==='renovado'}/>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div className="flex gap-1 bg-gray-100 p-1 rounded-xl w-fit flex-wrap">
             {tabs.map(([k, label]) => (
@@ -505,7 +507,7 @@ export default function Digitales() {
         {tab === 'control' ? <ControlDigitales services={data.servicios} openOrder={setDetalleId} vista={vistaControl}
             disponibles={disponibles} enviar={enviarAuto} busy={busy} refresh={cargar} />
           : tab === 'shorts' ? <ShortsOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} />
-          : tab === 'cine' ? <CineOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>
+          : tab === 'cine' ? <CineOrbit refreshSupervisor={()=>setRevisionCanales(n=>n+1)} services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>
         {/* Buscador + filtros */}
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <div className="relative flex-1 min-w-[220px] max-w-sm">

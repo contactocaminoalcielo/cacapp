@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {randomBytes} from 'node:crypto'
 import {supervisor,vencimiento,canales} from '../orbit-backend/src/supervisor-digital.js'
-import {estadoCanal,totalTurno,reintento} from '../src/pages/supervisorDigital.mjs'
+import {estadoCanal,totalTurno,reintento,proximaLectura} from '../src/pages/supervisorDigital.mjs'
 import {google,redirect} from '../orbit-backend/src/cine-google.js'
 import {resumen} from '../orbit-backend/calidad/balance.mjs'
 import {buildBoard,selectBoard} from '../src/pages/controlEstados.mjs'
@@ -106,4 +106,13 @@ test('un pedido con fotos que nunca arrancó sigue visible aunque no haya errore
   const separadas=buildBoard({items:items.map(x=>({...x,nuevo:x.tipo==='VIDEO'})),now:fin+1,VIDEO,SHORT:[]})
   assert.deepEqual(selectBoard(separadas,{scope:'anteriores',query:''}).pets.map(p=>p.id),['8'])
   assert.equal(selectBoard(separadas,{scope:'nuevos',query:''}).pets.length,2)
+})
+
+test('consulta rápida solo durante la reconexión de YouTube y vuelve al intervalo normal',()=>{
+  const now=t('10:00')
+  const sample=(codigo,hasta=now+900000)=>({now,canales:{YOUTUBE:{codigo,hasta}}})
+  assert.equal(proximaLectura(sample('AUTORIZAR')),15000)
+  assert.equal(proximaLectura(sample('AUTORIZAR',now-1)),90000)
+  assert.equal(proximaLectura(sample('OK')),90000)
+  assert.equal(proximaLectura(null),90000)
 })
