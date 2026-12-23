@@ -27,7 +27,7 @@ test('Postales y huella conservan el área máxima y la proporción de la foto o
   }
 })
 
-test('El corazón desplaza el rostro fuera de la muesca y conserva la foto entera si no cabe', async () => {
+test('El corazón protege los ojos si la silueta se sale del marco y pide revisión', async () => {
   const marco = afiche.fotos.find(m => m.id==='corazon')
   const d = medidas(marco)
   const a = await encuadreImpreso(d,{marco,sujeto})
@@ -36,9 +36,23 @@ test('El corazón desplaza el rostro fuera de la muesca y conserva la foto enter
   const grande = {...sujeto,cabeza:{...sujeto.cabeza,fin:.62}}
   assert.equal((await encuadreImpreso(d,{sujeto:grande})).completa,false)
   const e = await encuadreImpreso(d,{marco,sujeto:grande})
-  assert.equal(e.completa,true)
+  assert.equal(e.completa,false)
   assert.equal(e.revisar,true)
-  assert.match(e.texto,/no cabe/)
+  assert.match(e.texto,/ojos/)
+  const cerca = {...sujeto,cabeza:{x:.19,y:.245,fin:.426,tocaBorde:true,bordes:[[.015,0,.38]]}}
+  const b = await encuadreImpreso(d,{marco,sujeto:cerca})
+  assert.ok(!b.completa && b.revisar && b.zoom>1 && b.ppp>=235)
+  assert.ok((.19*d.w-b.left)/b.width>.35 && (.245*d.h-b.top)/b.height>.35)
+})
+
+test('Si hay detalle sin ojos, coloca el foco dentro del marco sin ampliar y exige revisión', async () => {
+  const marco=afiche.fotos[1], d=medidas(marco)
+  const detalle={x:.82,y:.45}
+  const e=await encuadreImpreso(d,{marco,detalle})
+  assert.ok(!e.completa && e.revisar && e.zoom===1)
+  assert.ok(e.left>0 && e.left<detalle.x*d.w && e.left+e.width>detalle.x*d.w)
+  const completa=await encuadreImpreso(d,{marco,detalle,ajustes:{modo:'completa',x:50,y:50,zoom:1}})
+  assert.ok(completa.completa)
 })
 
 test('Sin detección, la imagen completa cabe en la silueta real sobre el fondo', async () => {
@@ -82,7 +96,6 @@ test('Primer plano incierto, rostro cortado, maquetador apagado o foto completa 
   for (const opciones of [
     {sujeto, completa:true},
     {sujeto, ajustes:{modo:'completa',x:50,y:50,zoom:1}},
-    {sujeto:{...sujeto,cabeza:{...sujeto.cabeza,tocaBorde:true}}},
     {sujeto:{...sujeto,cabeza:{...sujeto.cabeza,bordes:[[.1,NaN,.4]]}}},
   ]) {
     const e = await encuadreImpreso(d,opciones)

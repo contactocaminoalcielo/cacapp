@@ -9,8 +9,8 @@ const uuid = s => typeof s==='string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{
 const clave = datos => createHash('sha256').update(JSON.stringify(datos)).digest('hex')
 const MAX_LOTE = 40*1024*1024
 
-// El primer campo del portal también aparece en la lista. Mantener el orden
-// que eligió la familia (en especial la foto central), incluso si hay repetidas.
+// El primer campo del portal también aparece en la lista. Conservar los
+// índices de origen para que cada posición se pueda editar tras la selección.
 async function pedidos(db,ids=null,accion='lista') {
   const archivo = {
     pdf:', t.pdf AS binario',
@@ -52,12 +52,16 @@ async function pedidos(db,ids=null,accion='lista') {
     ORDER BY (t.estado='EN_COLA') DESC NULLS LAST,s.fecha_limite_entrega NULLS LAST,sr.id`,[ids])
 
   return rows.map(r => {
+    // El plan registra las dos postales físicas. Algunos adicionales guardan
+    // una unidad del mismo producto «Dos postales». Ambos son una sola pareja.
+    const cantidadPedido = r.cantidad
+    if (r.pieza==='postales') r.cantidad = Math.ceil(cantidadPedido/2)
     r.fotos = (r.urls || []).filter(Boolean)
     if (!r.fotos.length && r.primera) r.fotos.push(r.primera)
     const reglas = reglasRetrato(r.config)
     const fotos = clave([r.pieza,r.fotos])
     if (r.foto_clave!==fotos) r.ajustes=null
-    const fuente = clave(['impresos-v1',r.id,r.servicio,r.mascota,r.nombre,r.cantidad,
+    const fuente = clave(['impresos-v2',r.id,r.servicio,r.mascota,r.nombre,cantidadPedido,
       r.max_fotos,fotos,r.primera,r.oferta,r.reutilizadas,reglas.equipo,reglas.humana])
     const vigente = r.fuente===fuente
     if (r.interrumpido) {

@@ -158,7 +158,7 @@ function Editor({pieza,urls,guardar,cancelar,ocupado}) {
   const [pos,elegir] = useState(0)
   const [fondo,setFondo] = useState(pieza.fondo)
   const [fotos,setFotos] = useState(()=>pieza.encuadres.map((e,i)=>({
-    ...inicial(e.indice), x:Math.round(e.x), y:Math.round(e.y), ...pieza.ajustes?.fotos[i],
+    ...inicial(e.indice), x:Math.round(e.x), y:Math.round(e.y), zoom:e.zoom, ...pieza.ajustes?.fotos[i],
   })))
   const actual = fotos[pos]
   const cambiar = cambios => setFotos(fs=>fs.map((f,i)=>i===pos ? {...f,...cambios} : f))

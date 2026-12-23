@@ -71,7 +71,7 @@ export default function Agentes({ valor, onGuardar }) {
 
       <div className="space-y-1.5 rounded-xl bg-blue-50 p-4 text-[13px] leading-5 text-blue-950">
         <p>En los impresos, la exigencia del Curador fija el detalle mínimo y el rigor de Calidad determina la resolución mínima. Un agente apagado, una alerta o una instrucción escrita requieren revisión humana.</p>
-        <p>En <strong>postales y afiches</strong>, Orbit encuadra cada foto y ajusta la luz, el color y la nitidez. Puedes corregir el resultado en la prueba.</p>
+        <p>En <strong>postales y afiches</strong>, Orbit encuadra cada foto y ajusta la luz, el color y la nitidez. Si el rostro no cabe completo, intenta centrar los ojos o la zona con más detalle y te pide revisar el recorte.</p>
         <p>Para el <strong>Memopet</strong>, Orbit analiza la nitidez y el brillo dentro del corazón. Cuando detecta el rostro, comprueba su tamaño y la distancia al corte. La foto se imprime sin retoques.</p>
         <p>En el <strong>photobook</strong>, el Curador usa el nivel y las instrucciones para analizar las 29 fotos.</p>
       </div>

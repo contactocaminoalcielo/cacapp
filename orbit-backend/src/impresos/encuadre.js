@@ -91,9 +91,53 @@ function proteger(visible, zonas, {w,h}, {left,top,width,height}) {
   return null
 }
 
+// Una oreja junto al borde o un cuerpo que llega hasta abajo no invalidan
+// la posición de los ojos. Si la silueta completa no cabe, buscar una prueba
+// a sangre que mantenga el centro del rostro dentro de la máscara real.
+function acercar(visible, {w,h,mw,mh}, marco, cabeza, detalle) {
+  const ojos = unidad(cabeza?.x) && unidad(cabeza.y) && unidad(cabeza.fin) &&
+    cabeza.fin>cabeza.y && franjas({cabeza:{...cabeza,tocaBorde:false}})
+  const foco = ojos ? cabeza : detalle
+  if (!unidad(foco?.x) || !unidad(foco?.y)) return null
+  const corazon = marco?.id==='corazon'
+  const ancho = Math.min(w,h*mw/mh), alto = Math.min(h,w*mh/mw)
+  const ppp = 25.4*Math.min(ancho/mw,alto/mh)
+  // El punto de detalle puede caer en los bigotes. Sin ojos confirmados,
+  // conservar el plano más amplio y no ampliar una cara ya muy cercana.
+  const limite = ojos ? Math.max(1, Math.min(corazon ? 1.85 : 1.32, ppp/235)) : 1
+  const objetivo = corazon ? .43 : .39
+  const limitar = (v,max) => Math.max(0,Math.min(max,Math.round(v)))
+  let mejor, coste=Infinity
+  // El corazón tiene una entrada profunda entre los lóbulos. Buscar el
+  // desplazamiento y la ampliación en conjunto, sin inventar píxeles.
+  for (let paso=0; paso<=Math.floor((limite-1)*50); paso++) {
+    const zoom = 1+paso/50
+    const width = Math.max(1,Math.round(ancho/zoom)), height = Math.max(1,Math.round(alto/zoom))
+    for (const cx of [.5,.44,.56,.38,.62]) for (const cy of [objetivo,objetivo+.045,objetivo-.045]) {
+      const left = limitar(foco.x*w-cx*width,w-width), top = limitar(foco.y*h-cy*height,h-height)
+      const x = (foco.x*w-left)/width, y = (foco.y*h-top)/height
+      const margen = corazon ? .105 : .13
+      const libre = (dx,dy) => visible(Math.floor((x-dx)*N),Math.floor((y-dy)*N),
+        Math.ceil((x+dx)*N),Math.ceil((y+dy)*N))
+      if (!libre(.05,.045)) continue
+      const menton = ojos ? (cabeza.fin*h-top)/height : y+.16
+      const perdida = (x-.5)**2 + (y-objetivo)**2 + (zoom-1)**2*(corazon ? .006 : .065)
+        + (libre(margen,margen) ? 0 : .035) + Math.max(0,menton-(corazon ? .8 : .95))**2
+      if (perdida>=coste) continue
+      coste = perdida
+      mejor = {completa:false,left,top,width,height,zoom,
+        x:width===w ? 50 : left*100/(w-width),y:height===h ? 50 : top*100/(h-height),
+        interior:{x:0,y:0,w:1,h:1},ppp:Math.floor(25.4*Math.min(width/mw,height/mh)),
+        revisar:true,texto:ojos ? 'Encuadre por los ojos. Comprueba los bordes del rostro y las orejas.'
+          : 'Encuadre por detalle de la imagen. Confirma que el rostro esté completo.'}
+    }
+  }
+  return mejor
+}
+
 // w,h son píxeles tras orientar el original. mw,mh son milímetros de impresión.
 // left,top,width,height van a sharp.extract e interior son fracciones del marco.
-export async function encuadreImpreso({w,h,mw,mh}, {sujeto,completa,ajustes,marco}={}) {
+export async function encuadreImpreso({w,h,mw,mh}, {sujeto,completa,ajustes,marco,detalle}={}) {
   if (![w,h].every(Number.isSafeInteger) || ![w,h,mw,mh].every(n => Number.isFinite(n) && n>0))
     throw Error('MEDIDAS')
   if (ajustes && !ajustesValidos({mejorar:true, ...ajustes})) throw Error('AJUSTES')
@@ -116,6 +160,10 @@ export async function encuadreImpreso({w,h,mw,mh}, {sujeto,completa,ajustes,marc
         texto:manual ? 'Encuadre manual. Revisa el rostro y las orejas.'
           : sujeto.cabeza ? 'Rostro y orejas dentro del marco.' : 'Primer plano visible. Verifica el rostro.'}
     }
+  }
+  if (!completa && ajustes?.modo!=='completa') {
+    const alternativa = acercar(visible,medidas,marco,sujeto?.cabeza,detalle)
+    if (alternativa) return alternativa
   }
   const interior = fotoEntera(visible, w*mh/(h*mw))
   return {completa:true, left:0, top:0, width:w, height:h, zoom:1, x:50, y:50, interior,

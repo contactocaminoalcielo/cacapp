@@ -122,7 +122,7 @@ function DisenoImpreso({ pieza, abrirCola, sucio }) {
           <h2 className="font-serif text-2xl text-[#0B1D4F]">{postal ? 'Postales personalizadas' : 'Afiche de huella'}</h2>
           <p className="mt-2">{postal
             ? 'Cada copia incluye dos postales con el nombre de la ficha, una foto y una frase por postal.'
-            : 'El nombre de la ficha encabeza el afiche. La primera foto va en el centro de la huella y las cuatro siguientes forman los dedos. La sexta va en el corazón, bajo la frase «Te amaré por siempre».'}</p>
+            : 'El nombre de la ficha encabeza el afiche. El curador elige la foto central entre las cinco primeras según su nitidez, proporción y resolución. Las otras cuatro forman los dedos. La sexta va en el corazón. Si ajustas el orden, se conserva tu elección.'}</p>
         </div>
         <div>
           <h3 className="flex items-center gap-2 font-bold text-[#0B1D4F]"><SlidersHorizontal size={16} /> En la prueba</h3>

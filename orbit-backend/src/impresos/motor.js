@@ -1,6 +1,7 @@
 import sharp from 'sharp'
 import { fotoPropia, leerRetrato, detectar } from '../studio-retrato.js'
 import { encuadreImpreso } from './encuadre.js'
+import { focoVisual } from './foco.js'
 import { ajustarFoto } from './ajustes.js'
 import { afiche, postales, imprimir } from './pdf.js'
 
@@ -38,8 +39,9 @@ async function revelar(imagen, marco, sujeto, ajuste, activo) {
   const meta = await foto.metadata()
   const [w,h] = meta.orientation>=5 ? [meta.height,meta.width] : [meta.width,meta.height]
   const {modo='auto',x=50,y=50,zoom=1} = ajuste
+  const detalle = activo && modo==='auto' && !sujeto?.cabeza ? await focoVisual(imagen) : null
   const e = await encuadreImpreso({w,h,mw:marco.w*25.4/72,mh:marco.h*25.4/72},
-    {marco,sujeto,completa:!activo,ajustes:{modo,x,y,zoom}})
+    {marco,sujeto,detalle,completa:!activo,ajustes:{modo,x,y,zoom}})
   const {left,top,width,height,interior} = e
   const pixeles = pt => Math.max(1,Math.round(pt*300/72))
   const recorte = foto.clone().extract({left,top,width,height})
@@ -55,6 +57,28 @@ async function revelar(imagen, marco, sujeto, ajuste, activo) {
   }}
 }
 
+// La almohadilla es el espacio de mayor tamaño. Priorizar el área útil
+// después del recorte y el detalle medido. Los dos óvalos laterales admiten
+// mejor las cabezas pegadas a un borde que los dos óvalos superiores.
+async function distribuirHuella(entradas) {
+  const candidatas = entradas.slice(0,5)
+  if (candidatas.some(f=>!Number.isFinite(f.sujeto?.detalle))) return
+  const marco = afiche.fotos[0]
+  for (const f of candidatas) {
+    const meta = await sharp(f.bytes,{limitInputPixels:40000000}).metadata()
+    const [w,h] = meta.orientation>=5 ? [meta.height,meta.width] : [meta.width,meta.height]
+    const escala = Math.min(w/marco.w,h/marco.h)
+    const area = (marco.w*marco.h*escala**2)/(w*h)
+    const resolucion = Math.min(1,escala*72/300)
+    const detalle = Math.log1p(Math.min(500,Math.max(0,f.sujeto.detalle)))/Math.log(501)
+    f.nota = .4*area + .35*resolucion + .25*detalle
+  }
+  const principal = candidatas.reduce((a,b)=>b.nota>a.nota ? b : a)
+  const borde = f => Number(!!f.sujeto.cabeza?.tocaBorde)
+  const dedos = candidatas.filter(f=>f!==principal).sort((a,b)=>borde(a)-borde(b))
+  entradas.splice(0,5,principal,...dedos)
+}
+
 export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   const motivo = validar(r)
   if (motivo) return {estado:'BLOQUEADO',motivo}
@@ -64,8 +88,10 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   const marcos = fondo ? [plantilla,plantilla] : afiche.fotos
   const encuadres = [], fotos = [], elegidas = new Set()
   const minimo = 150 + Math.round(equipo.revisor.dial*1.5)
-  // Procesar en serie. En memoria solo quedan las capas ya reducidas para imprenta.
-  for (const [i,marco] of marcos.entries()) {
+  // Analizar en serie y conservar solo bytes comprimidos hasta asignar
+  // cada marco. No volver a descargar originales al ordenar el afiche.
+  const entradas = []
+  for (const i of marcos.keys()) {
     const ajuste = r.ajustes?.fotos[i] || {}
     const indice = ajuste.indice ?? i%r.fotos.length
     const url = r.fotos[indice]
@@ -77,6 +103,12 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
       try { sujeto = await (deps.detectar || detectar)(bytes) }
       catch { /* Sin visión local se exige revisión. */ }
     }
+    entradas.push({indice,bytes,sujeto,ajuste})
+  }
+  if (!fondo && equipo.curador.activo && equipo.maquetador.activo && !r.ajustes && elegidas.size===6)
+    await distribuirHuella(entradas)
+  for (const marco of marcos) {
+    const {indice,bytes,sujeto,ajuste} = entradas.shift()
     const {imagen,encuadre} = await revelar(bytes,marco,sujeto,ajuste,equipo.maquetador.activo)
     if (!sujeto) encuadre.avisos.push('Sin detección del primer plano.')
     else if (sujeto.detalle < 10+equipo.curador.dial*.5) encuadre.avisos.push('Poco detalle en el primer plano.')
@@ -97,7 +129,7 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   evaluar('curador',elegidas.size+' fotos distintas en '+marcos.length+' espacios.'+
     (repetidas ? ' Hay fotos repetidas.' : '')+(omitidas ? ' Hay fotos sin usar.' : ''),repetidas || omitidas)
   evaluar('director',fondo ? (fondo==='marmol' ? 'Mármol' : 'Dorado')+' y reverso de Camino al Cielo.' :
-    'Huella de cinco fotos y corazón con la sexta imagen.')
+    'Foto '+(encuadres[0].indice+1)+' en el centro de la huella y foto '+(encuadres[5].indice+1)+' en el corazón.')
   const revisar = encuadres.filter(e=>e.revisar).length
   evaluar('maquetador',revisar ? 'Comprueba el encuadre de '+revisar+' de '+marcos.length+' fotos.' :
     'Rostros dentro de los marcos.', revisar>0)

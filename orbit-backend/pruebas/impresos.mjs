@@ -135,6 +135,8 @@ test('Studio genera postales y afiches privados desde las fotos del pedido y val
 
   // Una carga parcial nunca debe reservar una versión, ni siquiera al pedirla manualmente.
   const luna = await pedido('Luna', postal)
+  await db.query('UPDATE servicio_recordatorios SET cantidad=2 WHERE id=$1',[luna.id])
+  assert.equal((await detalle(luna.id)).cantidad,1,'Las dos postales del plan forman una sola pareja')
   assert.equal((await detalle(luna.id)).estado, 'SIN_FOTO')
   assert.equal((await api('', 'PRODUCTOR')).status, 403)
   assert.equal((await api('/' + luna.id, 'TECNICO')).status, 403)

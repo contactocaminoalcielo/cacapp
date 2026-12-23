@@ -50,6 +50,21 @@ test('Se aplica EXIF antes del encuadre y repetir fotos del catálogo siempre ex
   assert.ok(salida.encuadres.every(e=>e.indice===0 && e.ppp===300))
 })
 
+test('La huella prioriza la foto nítida que cabe en el centro y respeta las posiciones guardadas',async()=>{
+  const r=pedido('afiche',6)
+  const fotos=await Promise.all([0,1,2,3,4,5].map(i=>
+    crear(i===0 ? 900 : 1200,i===0 ? 1200 : 900).jpeg().toBuffer()))
+  const deps={
+    descargar:async url=>fotos[r.fotos.indexOf(url)],
+    detectar:async b=>({...sujeto,detalle:[100,240,40,50,55,500][fotos.indexOf(b)]}),
+  }
+  const auto=await elaborarImpreso(r,reglas,deps)
+  assert.deepEqual(auto.encuadres.map(e=>e.indice),[1,0,2,3,4,5])
+  r.ajustes={fotos:[2,3,1,0,4,5].map(indice=>({indice,modo:'auto',zoom:1,x:50,y:50,auto:true,nitidez:0,brillo:0,color:0}))}
+  const manual=await elaborarImpreso(r,reglas,deps)
+  assert.deepEqual(manual.encuadres.map(e=>e.indice),[2,3,1,0,4,5])
+})
+
 test('El afiche conserva seis espacios, el número de copias y papel de 43 cm al fallar la visión',async()=>{
   const bytes=await crear(640,480).jpeg().toBuffer()
   const salida=await elaborarImpreso({...pedido('afiche',6),cantidad:2},reglas,{

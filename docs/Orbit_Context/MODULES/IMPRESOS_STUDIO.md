@@ -11,14 +11,14 @@
 
 | Pieza | Composición | Papel |
 | --- | --- | --- |
-| Postal personalizada | Una unidad del catálogo equivale a dos postales. La primera foto va a la izquierda y la segunda a la derecha. Se propone un fondo estable por pedido, dorado o mármol, que puede cambiarse en revisión. | A3 vertical según el original, 842,25 × 1190,25 pt. Cuatro parejas por hoja, con las posiciones vacías en blanco. Cada frente va seguido de su reverso. Dúplex por borde largo. |
-| Afiche | La primera foto ocupa la almohadilla, las siguientes cuatro van arriba izquierda, arriba derecha, lado izquierdo y lado derecho. La sexta va dentro del corazón. | 842,25 × 1218,75 pt, unos 29,7 × 43 cm. Una página por copia a una cara. |
+| Postal personalizada | Las cantidades 1 y 2 producen una pareja. Para cantidades mayores se divide entre dos y se redondea hacia arriba. La primera foto va a la izquierda y la segunda a la derecha. Se propone un fondo estable por pedido, dorado o mármol, que puede cambiarse en revisión. | A3 vertical según el original, 842,25 × 1190,25 pt. Cuatro parejas por hoja, con las posiciones vacías en blanco. Cada frente va seguido de su reverso. Dúplex por borde largo. |
+| Afiche | El curador elige la mejor de las cinco primeras fotos para la almohadilla según el detalle, la proporción y la resolución. Las otras cuatro van en los dedos y la sexta en el corazón. Las posiciones guardadas en revisión prevalecen. | 842,25 × 1218,75 pt, unos 29,7 × 43 cm. Una página por copia a una cara. |
 
 Se usa el nombre de la ficha. El orden viene de la lista de fotos del recordatorio. Si el catálogo pide menos fotos que espacios, se repiten en orden y se exige revisión. Si sobran fotos, el equipo puede elegir las que entran en cada espacio. Para cubrir todos los marcos con fotos distintas, configura dos para las postales y seis para el afiche. Los archivos de otra línea solo se aceptan con el registro de reutilización de Producción dentro del mismo servicio.
 
 ## Calidad y privacidad
 
-El Curador consulta el servicio local de visión que ya utiliza el altar. El Maquetador cruza las franjas de la cabeza con los contornos de la plantilla. Ante una detección incierta o si la cabeza no cabe, conserva la imagen completa sobre una copia desenfocada y solicita revisión. La prueba se obtiene del PDF con Poppler. El afiche muestra la página completa. Las postales muestran la primera pareja y los reversos que se repetirán según la cantidad.
+El Curador consulta el servicio local de visión que ya utiliza el altar. El Maquetador cruza las franjas de la cabeza con los contornos de la plantilla. Si una oreja toca el borde o la cabeza no cabe, busca un encuadre que mantenga los ojos visibles. Sin ojos detectados, usa el detalle local de la foto sin ampliar. Si tampoco hay un punto fiable, conserva la foto entera sobre una copia desenfocada. Las tres alternativas exigen revisión. La prueba se obtiene del PDF con Poppler. El afiche muestra la página completa. Las postales muestran la primera pareja y los reversos que se repetirán según la cantidad.
 
 Se corrige la orientación EXIF, se mide el detalle antes de enfocar y se procesa el recorte en sRGB hasta 300 ppp sin ampliar los píxeles de origen. El ajuste automático modera la exposición y la saturación y aplica nitidez sobre la luminosidad. La exigencia del Curador y el rigor de Calidad siguen los umbrales del altar. Aunque se desactive la aprobación humana, las alertas, las instrucciones libres, los controles apagados y los cambios manuales requieren revisión.
 
