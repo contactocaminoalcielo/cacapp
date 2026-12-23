@@ -1,5 +1,21 @@
 import sharp from 'sharp'
-import { cabezaEnMarco, dentroDeAbertura } from './memopet-geometria.js'
+import { ANCHO, ALTO, colocarFoto, cabezaEnMarco, dentroDeAbertura } from './memopet-geometria.js'
+
+const ALTURA_MINIMA = 18
+
+// Solo en rostros automáticos. Reducir el zoom alrededor del centro del MDF
+// para recuperar resolución sin añadir relleno ni sacrificar el margen de corte.
+export function cuidarResolucion(encuadre, cabeza, pixeles, minimo) {
+  const ppp = 25.4*pixeles/colocarFoto(encuadre).ancho
+  const escala = ppp/minimo
+  if (escala<.8 || escala>=1) return encuadre
+  const nuevo = {...encuadre,zoom:encuadre.zoom*escala,
+    x:50+(encuadre.x-50)*escala, y:50+(encuadre.y-50)*escala}
+  const f = colocarFoto(nuevo)
+  if (f.x>0 || f.y>0 || f.x+f.ancho<ANCHO || f.y+f.alto<ALTO ||
+      (cabeza.fin-cabeza.bordes[0][1])*f.alto<ALTURA_MINIMA || !cabezaEnMarco(f,cabeza)) return encuadre
+  return nuevo
+}
 
 // Evaluar el JPEG de impresión a escala física, antes de agregar el fondo.
 // Si hay ojos y barbilla, limitar la muestra a la zona central de la cara.
@@ -69,7 +85,7 @@ export function revisarEncuadre(modo, rect, cabeza) {
     if (!cabezaEnMarco(rect,cabeza))
       return 'La cabeza invade el margen de corte. Ajusta la posición o reduce la ampliación.'
     const alto = (cabeza.fin-cabeza.bordes[0][1])*rect.alto
-    if (alto<18) return 'La cabeza mide menos de 18 mm. Amplía la foto o elige una más cercana.'
+    if (alto<ALTURA_MINIMA) return 'La cabeza mide menos de '+ALTURA_MINIMA+' mm. Amplía la foto o elige una más cercana.'
     if (modo==='rostro') return null
   }
   if (modo==='manual') return 'Ajuste manual. Revisa las orejas y el hocico.'
