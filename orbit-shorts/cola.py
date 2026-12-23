@@ -19,7 +19,7 @@ def render(d,usadas):
     write(d,'generando',rescates=usadas)
     if shutil.disk_usage(ROOT).free<10*1024**3:raise ValueError('espacio')
     with tempfile.TemporaryFile() as log:
-        args=['python','galeria.py',str(d)]+(['--serie'] if SERIE in usadas else [])
+        args=['python','galeria.py',str(d),'--seleccion']+(['--serie'] if SERIE in usadas else [])
         p=subprocess.Popen(args,start_new_session=True,stderr=log)
         try:
             if p.wait(timeout=1800):
@@ -44,7 +44,11 @@ def render(d,usadas):
     f.replace(d/'video.mp4')
     entrada=json.loads((d/'entrada.json').read_text())
     hashes=entrada['hashes']
-    write(d,'revisar',digest=digest,seconds=24,renderSeconds=round(time.monotonic()-started),copy=lines,hashes=hashes,rescates=usadas,anterior=bool(entrada.get('rescateAnterior')))
+    montaje=None
+    if lines['plan']:
+        from montaje_youtube import sello_montaje
+        montaje=sello_montaje('SHORT',lines['plan'],hashes,digest)
+    write(d,'revisar',digest=digest,seconds=24,renderSeconds=round(time.monotonic()-started),copy=lines['copy'],montaje=montaje,hashes=hashes,rescates=usadas,anterior=bool(entrada.get('rescateAnterior')))
 def montar(d):
     previo=anterior(d)
     usadas=previo.get('rescates',[])

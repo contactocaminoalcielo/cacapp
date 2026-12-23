@@ -10,16 +10,44 @@ job=Path(sys.argv[1])
 D=json.loads((job/'entrada.json').read_text('utf8'))
 W,H,F=1080,1920,24
 cv.setNumThreads(1)
-photos=[]
-for i in range(3):
- path=job/f'{i}.img'
- if hashlib.sha256(path.read_bytes()).hexdigest()!=D['hashes'][i]:raise ValueError('Cambio de fotos')
+paths=[job/f'{i}.img' for i in range(3)]
+if [hashlib.sha256(f.read_bytes()).hexdigest() for f in paths]!=D['hashes']:raise ValueError('Cambio de fotos')
+plan=None
+if '--seleccion' in sys.argv and not D.get('rescateAnterior'):
+ sys.path.insert(0,str(R.parent/'estudio_video'))
+ from vision_local import inspect
+ from montaje_youtube import seleccion_youtube
+ # El indicador de persona no depende de la especie. Calidad valida la especie registrada.
+ plan=seleccion_youtube('SHORT',[inspect(f,None) for f in paths])
+
+def retrato(path):
  with Image.open(path) as img:
   if img.width*img.height>48000000 or min(img.size)<80:raise ValueError('Dimensiones')
   if max(img.size)/min(img.size)>8:raise ValueError('Foto panorámica extrema')
   img.thumbnail((2160,2560))
   img=ImageOps.exif_transpose(img).convert('RGB')
-  photos.append(cv.cvtColor(np.asarray(img),cv.COLOR_RGB2BGR))
+  return cv.cvtColor(np.asarray(img),cv.COLOR_RGB2BGR)
+
+def diptico(a,b):
+ # Dos vistas completas y un filete dorado. Elegir la orientación que mejor aprovecha el marco.
+ horizontal=sum(im.shape[1]/im.shape[0] for im in (a,b))<=2
+ fondo=np.full((1440,1440,3),(34,43,49),'uint8')
+ if horizontal:fondo[64:-64,718:722]=(140,190,214)
+ else:fondo[718:722,64:-64]=(140,190,214)
+ for i,im in enumerate((a,b)):
+  h,w=im.shape[:2]
+  ancho,alto=(662,1380) if horizontal else (1380,662)
+  k=min(ancho/w,alto/h)
+  alto,ancho=round(h*k),round(w*k)
+  cx,cy=(360+720*i,720) if horizontal else (720,360+720*i)
+  x,y=cx-ancho//2,cy-alto//2
+  fondo[y:y+alto,x:x+ancho]=cv.resize(im,(ancho,alto),interpolation=cv.INTER_AREA if k<1 else cv.INTER_CUBIC)
+ return fondo
+
+if plan:
+ photos=[retrato(paths[i-1]) for i, in plan[:2]]
+ photos.append(diptico(*photos))
+else:photos=[retrato(path) for path in paths]
 brand=cv.imread(str(R/'logo.png'),-1)[:,:,3]
 def smooth(x):
  x=max(0,min(1,x));return x*x*(3-2*x)
@@ -53,7 +81,7 @@ labels=np.zeros((960,1144),'uint8')
 from frases_galeria import select_copy
 name=' '.join(D['name'].split())
 titulos,final_text=select_copy(D['id'],name,D.get('qualities'),job.parent/'rotacion.sqlite')
-(job/'textos.json').write_text(json.dumps([titulos,final_text],ensure_ascii=False),'utf8')
+(job/'textos.json').write_text(json.dumps(dict(copy=[titulos,final_text],plan=plan),ensure_ascii=False),'utf8')
 for i,(cap,phrase) in enumerate(titulos):
  for line,font,y,px,gap in [(cap,'arialbd',81,34,6),(phrase,'GARAIT',202,101,0)]:
   a=mask(line,font,px,gap)
@@ -164,7 +192,7 @@ def frame(t):
   if t<4:
    text(im,'La pequeña galería',704,83,'GARAIT',alpha=a)
    fit(im,'de '+name,907,184,'GARA',alpha=a)
-   text(im,'T R E S   R E T R A T O S',1120,31,'arial',alpha=a)
+   text(im,'D O S   R E T R A T O S' if plan else 'T R E S   R E T R A T O S',1120,31,'arial',alpha=a)
   else:
    fit(im,final_text[0],789,99,'GARAIT',alpha=a)
    fit(im,final_text[1],939,135,'GARAIT',alpha=a)

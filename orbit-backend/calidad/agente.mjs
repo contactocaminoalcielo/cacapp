@@ -98,7 +98,7 @@ async function control(d,o){
       photos.push(name);bytes.push(data)
     }
     if(!originalesValidos(bytes,hashes))return motivos.fuente
-    const check=await analizar({file,kind:d.tipo,photos,species:d.especie||''})
+    const check=await analizar({file,kind:d.tipo,photos,species:d.especie||'',montaje:r.montaje,hashes,digest:r.digest})
     o.segundas=check.segundas||0
     return check.ok===true?null:check.issue||motivos.tecnico
   }finally{await fs.rm(dir,{recursive:true,force:true})}
@@ -126,6 +126,7 @@ async function guardar(d,o,url,uploadStarted){
     if(o.r.rescates?.length)evidencia.rescate=o.r.rescates.at(-1)
     if(url){
       evidencia.visibilidad=d.visibilidad
+      if(o.r.montaje)evidencia.montaje=o.r.montaje
       // Conservar solo las mediciones del corte verificado al retirar el temporal.
       evidencia.renderSeconds=o.r.renderSeconds
       evidencia.renderAt=d.tipo==='SHORT'?o.r.at:o.r.updated
@@ -137,7 +138,8 @@ async function guardar(d,o,url,uploadStarted){
         publicado_auto=true,aprobado_en=now(),publicado_en=now(),updated_at=now(),control_auto=excluded.control_auto
        WHERE p.estado='PENDIENTE' AND p.url_publica IS NULL`,[d.servicio_id,d.tipo,d.mascota,url,evidencia])
       if(!r.rowCount)throw Error('ocupado')
-      await estado(d,o.corte,'PUBLICADO','YouTube '+(d.visibilidad==='public'?'público':'oculto')+' verificado. Entrega pendiente de confirmación.',db)
+      const nota=o.r.montaje?' Montaje con '+new Set(o.r.montaje.plan.flat()).size+' fotos sin alerta de personas.':''
+      await estado(d,o.corte,'PUBLICADO','YouTube '+(d.visibilidad==='public'?'público':'oculto')+' verificado.'+nota+' Entrega pendiente de confirmación.',db)
     }else{
       const r=await db.query(`UPDATE public.piezas_digitales SET estado='APROBADO',aprobado_en=now(),aprobado_por=NULL,
        control_auto=control_auto||$2::jsonb,updated_at=now() WHERE id=$1 AND estado='GENERADO' AND control_auto=$3::jsonb

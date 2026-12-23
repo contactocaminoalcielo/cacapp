@@ -221,7 +221,9 @@ def plan(p):
         out.append(dict(style=style,copy=copy,seconds=seconds,**extra))
     add('title',p['name'],8)
     for i,line in enumerate(memories(p)):
-        add('photo',line,max(7,math.ceil(len(line)/15)+2),image=i,mount='album')
+        pagina={} if not p.get('albumSeguro') else dict(pagina=i)
+        foto=p['albumSeguro'][i][0]-1 if pagina else i
+        add('photo',line,max(7,math.ceil(len(line)/15)+2),image=foto,mount='album',**pagina)
         for j,f in enumerate(p['phrases']):
             if f['after']!=i+1:continue
             for n,page in enumerate(pages(f['text'])):
@@ -268,6 +270,36 @@ def fit(d,words,x,y,limit,size,rows,color):
             return
     raise ValueError('Texto demasiado largo para la zona segura.')
 
+def retrato_album(im,e):
+    """Acercar solo mascotas pequeñas sin cortar la caja detectada ni ampliar píxeles."""
+    if (not e.get('box') or not e.get('match') or e.get('people') or e.get('portrait')
+            or e.get('confidence',0)<.8 or e.get('animals')!=1):return im
+    x,y,r,b=e['box']
+    if (r-x)*(b-y)>=.10:return im
+    w,h=im.size
+    lado=max(660,math.ceil(max((r-x)*w,(b-y)*h)*1.8))
+    if lado>=min(w,h):return im
+    u=min(w-lado,max(0,round((x+r)*w/2-lado/2)))
+    v=min(h-lado,max(0,round((y+b)*h/2-lado/2)))
+    return im.crop((u,v,u+lado,v+lado))
+
+def imagen_album(original,p,foto):
+    if not p.get('albumSeguro') or p.get('policy',{}).get('photos')!='auto':return original
+    encuadre=retrato_album(original,p['direction']['evidence'][foto])
+    if encuadre is original:return original
+    # Verificar una vez por original. Calidad también revisará cada página ya compuesta.
+    revisadas=p['direction'].setdefault('encuadresAlbum',{})
+    if foto not in revisadas:
+        from vision_local import detect,SPECIES
+        lectura=detect(encuadre,SPECIES.get(p['species'].strip().lower()))
+        revisadas[foto]=bool(lectura['match'] and not lectura['people'] and lectura.get('confidence',0)>=.70)
+        if revisadas[foto]:
+            equipo.note(p,'Fotografía',f'Foto {foto+1} · encuadre de la mascota verificado en el álbum.')
+        else:
+            p['privateOnly']=True
+            p['warnings'].append(f'Revisar el encuadre de la mascota en la foto {foto+1}.')
+    return encuadre if revisadas[foto] else original
+
 def clean_borders(original):
     # Solo filas casi negras, continuas y simétricas, fuera de la fotografía.
     a=np.asarray(original)
@@ -311,9 +343,10 @@ class Film(Decorado):
         paper=Image.new('RGBA',V)
         d=ImageDraw.Draw(paper)
         if mode=='photo':
-            i=s['image']
-            original=clean_borders(photo(folder/f'{i}.img'))
-            original=ImageEnhance.Brightness(original).enhance(min(p['photos'][i]['gain'],1.14))
+            foto=s['image']
+            i=s.get('pagina',foto)
+            original=clean_borders(imagen_album(photo(folder/f'{foto}.img'),p,foto))
+            original=ImageEnhance.Brightness(original).enhance(min(p['photos'][foto]['gain'],1.14))
             original.thumbnail((1500,1500),Image.Resampling.LANCZOS)
             restored=equipo.restore(original)
             self.ref=bgr(restored)
