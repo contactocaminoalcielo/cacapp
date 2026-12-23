@@ -19,6 +19,8 @@ Dos caminos, ambos vigentes:
 
 ## Qué ve el mensajero (pestaña Entregas de la app)
 - **Mis entregas**: las suyas en `ASIGNADA` o `EN_CAMINO`.
+- **Iniciar mi ruta**: pone en camino de una vez las que marque entre las `ASIGNADA`. De ahí sale el aviso
+  «van en camino» a la familia ([SEGUIMIENTO_RECORDATORIOS.md](SEGUIMIENTO_RECORDATORIOS.md)).
 - **Disponibles**: el pool, **solo entregas reales**. La consulta excluye en el servidor los
   servicios `ENTREGADO` o `CANCELADO` (`servicios!inner` + `.not('servicios.estado', …)`), con
   tope de 500 filas.

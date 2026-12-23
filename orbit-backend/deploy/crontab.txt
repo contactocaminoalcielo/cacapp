@@ -62,6 +62,12 @@
 # UNIQUE(servicio_id) + la fila se reclama (ENVIANDO) antes de enviar.
 2-52/10 7-20 * * * root curl -s --max-time 300 -X POST -H "x-job-token: $(grep '^JOB_TOKEN=' /opt/orbit-backend/.env | cut -d= -f2-)" http://127.0.0.1:8787/jobs/aviso-tiempos >> /var/log/orbit-backend-cron.log 2>&1
 
+# Linea de tiempo de los recordatorios (migr. 268) - cada 5 min, 8:00 a 18:58.
+# Sella la etapa de cada pedido y avisa a la familia. Envia solo encendido
+# (/automatizaciones) y con plantilla. Idempotente: UNIQUE(servicio_id, etapa)
+# + la fila se reclama (ENVIANDO) antes de enviar.
+3-58/5 8-18 * * * root curl -s --max-time 280 -X POST -H "x-job-token: $(grep '^JOB_TOKEN=' /opt/orbit-backend/.env | cut -d= -f2-)" http://127.0.0.1:8787/jobs/seguimiento-recordatorios >> /var/log/orbit-backend-cron.log 2>&1
+
 # Capsula de los Recuerdos entregada (migr. 245) — cada 10 minutos de 8 a 20, todos
 # los dias: cuando el tecnico guarda el recibo con "Entrega de recordatorios
 # basicos" y el plan trae la capsula, la familia recibe que contiene (con foto) y

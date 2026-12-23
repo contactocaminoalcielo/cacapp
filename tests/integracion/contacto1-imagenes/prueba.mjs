@@ -27,11 +27,11 @@ const FALSOS = {
     export async function consultarEstadoMensajeOperativo() { return { status: 'sent' } }`,
 }
 // Módulos del portal que el envío no usa.
-const AJENOS = ['ofertas', 'aviso-tiempos-reglas', 'ausencia', 'entrega', 'plantas', 'autorizaciones']
+const AJENOS = ['ofertas', 'aviso-tiempos-reglas', 'ausencia', 'entrega', 'plantas', 'autorizaciones', 'seguimiento-recordatorios']
 const NOMBRES = ['ofertasParaServicio', 'ofertaCompleta', 'aplicarOfertaAceptada', 'registrarRechazoOferta',
   'registrarVistasOfertas', 'notaMemopet', 'avisoAusenciaPublico', 'sanitizarEntrega', 'entregaNucleoOk',
   'plantaParaPortalFotos', 'reservarPlantaPortalFotos', 'autorizacionDelPayload', 'registrarAutorizacion',
-  'titularDeServicio', 'FALTA_AUTORIZACION']
+  'titularDeServicio', 'FALTA_AUTORIZACION', 'iniciarSeguimiento']
 registerHooks({
   load(url, ctx, next) {
     for (const [k, source] of Object.entries(FALSOS)) if (url.endsWith(k)) return { format: 'module', source, shortCircuit: true }

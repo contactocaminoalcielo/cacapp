@@ -24,6 +24,7 @@ import {
 } from './ofertas.js'
 import { enviarPlantillaGenerica, consultarEstadoMensajeOperativo } from './whatsapp.js'
 import { LINEA_WA_NUMERO } from './linea-wa.js'
+import { iniciarSeguimiento } from './seguimiento-recordatorios.js'
 import { avisoAusenciaPublico } from './ausencia.js'
 import { sanitizarEntrega, entregaNucleoOk } from './entrega.js'
 import { plantaParaPortalFotos, reservarPlantaPortalFotos } from './plantas.js'
@@ -798,8 +799,8 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
     }
     // Fuera de la transacción y sin esperar: el WhatsApp no puede demorar ni
     // tumbar la respuesta del portal; si falla queda en el log.
-    if (plazo) avisarPlazoRecibido(s.id, plazo).catch(e =>
-      log('[imagenes/recibir] aviso de plazo FALLÓ', cod, e.message))
+    if (hayRecordatorios) avisarRecibido(s.id, plazo).catch(e =>
+      log('[imagenes/recibir] aviso de recibido FALLÓ', cod, e.message))
 
     return { status: 200, body: {
       ok: true, recibido: true, items: items.length, plazo,
@@ -811,6 +812,16 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
     await client.query('ROLLBACK').catch(() => {})
     throw e
   } finally { client.release() }
+}
+
+// Con la línea de tiempo encendida (migr. 268) ella manda el primer aviso, que ya
+// trae el plazo y el enlace. Si está apagada, no aplica o falla ANTES de hacerse
+// cargo, sale el aviso de plazo de siempre: la familia nunca recibe los dos.
+async function avisarRecibido(servicioId, plazo) {
+  try {
+    if (await iniciarSeguimiento({ servicioId, plazo })) return
+  } catch (e) { log('[imagenes/recibir] línea de tiempo no disponible:', e.message) }
+  if (plazo) await avisarPlazoRecibido(servicioId, plazo)
 }
 
 // WhatsApp "recibimos todo, el plazo es X días hábiles". Va por plantilla

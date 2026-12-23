@@ -1714,6 +1714,67 @@ function PanelCobroConceptos({ servicioId, entregaId, pago, cobro, onChange }) {
 }
 
 // ─── CARD ENTREGA ───────────────────────────────────────────────────────
+/** Sale con varias entregas de un solo toque. Las de otro día arrancan sin marcar. */
+function IniciarRuta({ entregas, onIniciar }) {
+  const [abierto,  setAbierto]  = useState(false)
+  const [marcadas, setMarcadas] = useState(() => new Set())
+  const [saliendo, setSaliendo] = useState(false)
+  if (!entregas.length && !saliendo) return null
+
+  const elegidas = entregas.filter(e => marcadas.has(e.id))
+  const abrir = () => {
+    const hoy = hoyLocalISO()
+    setMarcadas(new Set(entregas.filter(e => !e.fecha_programada || e.fecha_programada <= hoy).map(e => e.id)))
+    setAbierto(true)
+  }
+  const alternar = id => setMarcadas(s => {
+    const n = new Set(s)
+    if (!n.delete(id)) n.add(id)
+    return n
+  })
+  async function salir() {
+    setSaliendo(true)
+    try { await onIniciar(elegidas); setAbierto(false) }
+    finally { setSaliendo(false) }
+  }
+
+  if (!abierto) return (
+    <button type="button" onClick={abrir}
+      className="w-full min-h-[56px] rounded-2xl text-base font-bold flex items-center justify-center gap-2 active:scale-98"
+      style={{ background: '#166534', color: '#fff' }}>
+      <Truck size={19} /> Iniciar mi ruta ({entregas.length})
+    </button>
+  )
+  return (
+    <section aria-label="Iniciar mi ruta" className="bg-white rounded-2xl border-2 p-4" style={{ borderColor: '#166534' }}>
+      <h3 className="text-base font-bold text-gray-900">¿Con cuáles sales ahora?</h3>
+      <p className="text-sm text-gray-600 mt-0.5">Quedarán en camino. Marca solo las que llevas contigo.</p>
+      <div className="mt-3 space-y-1.5">
+        {entregas.map(e => (
+          <label key={e.id} className="flex items-center gap-3 min-h-[48px] rounded-xl px-3 py-2 cursor-pointer" style={{ background: '#F3F4F6' }}>
+            <input type="checkbox" checked={marcadas.has(e.id)} disabled={saliendo} onChange={() => alternar(e.id)}
+              className="w-5 h-5 shrink-0" style={{ accentColor: '#166534' }} />
+            <span className="min-w-0">
+              <span className="block text-sm font-bold text-gray-900">{e.servicios?.mascotas?.nombre || 'Entrega'}</span>
+              <span className="block text-xs text-gray-600 truncate">{e.direccion_entrega || 'Sin dirección'}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <div className="flex gap-2 mt-4">
+        <button type="button" onClick={() => setAbierto(false)} disabled={saliendo}
+          className="min-h-[48px] px-4 rounded-xl text-sm font-semibold disabled:opacity-60" style={{ background: '#F3F4F6', color: '#374151' }}>
+          Todavía no
+        </button>
+        <button type="button" onClick={salir} disabled={saliendo || !elegidas.length}
+          className="flex-1 min-h-[48px] rounded-xl text-sm font-bold disabled:opacity-50" style={{ background: '#166534', color: '#fff' }}>
+          {saliendo ? 'Saliendo…' : `Salir con ${elegidas.length}`}
+        </button>
+      </div>
+    </section>
+  )
+}
+
 function CardEntrega({ ent, tecnico, pago, onAceptar, onCompletar, onSoltar }) {
   const [contactoModal,  setContactoModal]  = useState(null)
   const [actErr,         setActErr]         = useState('')
@@ -3199,15 +3260,50 @@ export default function TecnicoApp() {
     await cargar()
   }
 
-  async function aceptarEntrega(ent) {
+  async function marcarSalida(ent) {
     // `aceptada_en` es la hora real de salida: con ella el tablero puede decir
     // cuánto pasó entre que salió y entregó (antes solo quedaba el estado).
-    const { error } = await db.from('entregas')
+    // Solo desde ASIGNADA: con la pantalla vieja, una ya entregada no vuelve atrás.
+    const { data, error } = await db.from('entregas')
       .update({ estado: 'EN_CAMINO', aceptada_en: new Date().toISOString() })
       .eq('id', ent.id)
+      .eq('estado', 'ASIGNADA')
+      .select('id')
     if (error) throw new Error(error.message)
+    if (!data?.length) throw new Error('Esta entrega cambió. Actualiza la lista.')
     // Una compra sin servicio no tiene servicio que mover a EN_ENTREGA.
     if (!ent.__compra) await db.from('servicios').update({ estado: 'EN_ENTREGA' }).eq('id', ent.servicio_id)
+  }
+
+  // «Iniciar mi ruta»: pone en camino, de una vez, las entregas que ya tomó. Es lo
+  // que le avisa a cada familia que van en camino (migr. 268): marcándolas una por
+  // una al llegar a la puerta, ese aviso nunca alcanzaba a servir.
+  async function iniciarRuta(lista) {
+    const salieron = [], fallaron = []
+    for (const ent of lista) {
+      try { await marcarSalida(ent); salieron.push(ent) }
+      catch (e) { console.error('[ruta]', ent.id, e?.message); fallaron.push(ent) }
+    }
+    const nombre = e => e.servicios?.mascotas?.nombre || 'mascota'
+    if (salieron.length) {
+      const coords = await getCoordinadores()
+      await Promise.all(coords.map(c => crearNotificacion({
+        para_personal_id: c.id,
+        de_personal_id:   tecnico?.id,
+        tipo:             'ENTREGA_EN_CAMINO',
+        titulo:           `${tecnico?.nombre} inició su ruta`,
+        mensaje:          `${salieron.length} entrega${salieron.length > 1 ? 's' : ''} en camino: ${salieron.map(nombre).join(', ')}`,
+      }))).catch(e => console.error('[ruta] aviso a coordinación:', e?.message))
+    }
+    setNotif(fallaron.length
+      ? `No se pudo iniciar: ${fallaron.map(nombre).join(', ')}. Revisa e intenta de nuevo.`
+      : 'Ruta iniciada. ¡Buen viaje!')
+    setTimeout(() => setNotif(null), 6000)
+    await cargar()
+  }
+
+  async function aceptarEntrega(ent) {
+    await marcarSalida(ent)
     // Notificar coordinadores
     const coords = await getCoordinadores()
     const mascota = ent.servicios?.mascotas?.nombre || 'mascota'
@@ -3896,10 +3992,12 @@ export default function TecnicoApp() {
                     : disponibles.length
                       ? 'Abajo están las disponibles: toma la que puedas hacer.'
                       : 'Cuando haya entregas listas, aparecerán aquí para tomarlas.'} />
-              : entregasFiltradas.map(e => (
+              : <>
+                <IniciarRuta entregas={entregasFiltradas.filter(e => e.estado === 'ASIGNADA')} onIniciar={iniciarRuta} />
+                {entregasFiltradas.map(e => (
                 <CardEntrega key={e.id} ent={e} tecnico={tecnico} pago={pagosEntregas[e.servicio_id]}
                   onAceptar={aceptarEntrega} onCompletar={completarEntrega} onSoltar={soltarEntrega} />
-              ))}
+              ))}</>}
 
             {/* ── Pool: disponibles para tomar ── */}
             {disponibles.length > 0 && (

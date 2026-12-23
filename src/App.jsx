@@ -18,6 +18,7 @@ const FotosCliente     = lazy(() => import('@/pages/FotosCliente'))
 const PlantaCliente    = lazy(() => import('@/pages/PlantaCliente'))
 const VisitaCliente    = lazy(() => import('@/pages/VisitaCliente'))
 const OpinionCliente   = lazy(() => import('@/pages/OpinionCliente'))
+const SeguimientoCliente = lazy(() => import('@/pages/SeguimientoCliente'))
 const CatalogoRecordatorios = lazy(() => import('@/pages/CatalogoRecordatorios'))
 const SolicitudCedula  = lazy(() => import('@/pages/SolicitudCedula'))
 const OfertaCliente    = lazy(() => import('@/pages/OfertaCliente'))
@@ -156,7 +157,7 @@ function AppRoutes({ rol }) {
 // versión nueva de Orbit" se le estaba mostrando a familias en duelo dentro del
 // portal de la planta y del de fotos, con un botón que no significa nada para
 // ellas.
-const RUTAS_PUBLICAS = ['/solicitud', '/aliado', '/fotos', '/planta', '/visita', '/opinion', '/privacidad', '/catalogo', '/oferta', '/cedula']
+const RUTAS_PUBLICAS = ['/solicitud', '/aliado', '/fotos', '/planta', '/visita', '/opinion', '/privacidad', '/catalogo', '/oferta', '/cedula', '/recordatorios']
 const esRutaPublica = p => RUTAS_PUBLICAS.some(r => p === r || p.startsWith(r + '/'))
 
 /**
@@ -299,6 +300,17 @@ function InnerApp() {
     return (
       <Suspense fallback={<FullScreenLoader />}>
         <OpinionCliente codigo={location.pathname.replace('/opinion/', '')} />
+      </Suspense>
+    )
+  }
+
+  // /recordatorios/CODIGO → línea de tiempo de los recordatorios (migr. 268), desde
+  //                         el botón «Ver el avance» de los avisos de WhatsApp.
+  if (location.pathname.startsWith('/recordatorios/')) {
+    const codigo = location.pathname.replace('/recordatorios/', '')
+    return (
+      <Suspense fallback={<FullScreenLoader />}>
+        <SeguimientoCliente key={codigo} codigo={codigo} />
       </Suspense>
     )
   }

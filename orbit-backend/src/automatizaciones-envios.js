@@ -37,6 +37,7 @@ import { enviarCondolencia } from './condolencias.js'
 import { enviarOferta } from './oferta-posterior.js'
 import { enviarAvisoTiempos } from './aviso-tiempos.js'
 import { enviarAvisoCapsula, revisarRelanzamiento } from './aviso-capsula.js'
+import { relanzarAvisoSeguimiento } from './seguimiento-recordatorios.js'
 import { enviarAutomatico } from './digitales.js'
 import { enviarReporte } from './grupales.js'
 import { enviarCertificadoIndividual } from './certificados-auto.js'
@@ -322,6 +323,25 @@ const FUENTES = {
       LEFT JOIN public.planes pl  ON pl.id = s.plan_id
       LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id`,
 
+  // Línea de tiempo de los recordatorios (migr. 268): una fila por etapa. Las que
+  // se saltaron porque ya iba en una posterior no son envíos y no se listan.
+  seguimiento_recordatorios: `
+    SELECT k.id, k.servicio_id,
+           COALESCE(k.fecha_envio, k.updated_at) AS fecha,
+           (CASE k.estado WHEN 'OMITIDO' THEN 'CANCELADO' ELSE k.estado END) AS estado,
+           COALESCE(k.error, k.motivo) AS error, k.intentos::int AS intentos,
+           m.nombre AS mascota, ${PROPIETARIO} AS destinatario,
+           COALESCE(k.whatsapp_destino, c.whatsapp) AS destino,
+           k.mensaje_id AS wamid, NULL::text AS acuse_propio,
+           ('Etapa ' || k.etapa || ' · ' || (ARRAY['Fotos recibidas','Inicio del diseño','Pronto a finalizar',
+             'Listos','Con el mensajero','En camino','Entregados'])[k.etapa]) AS detalle,
+           jsonb_build_object('updated_at', k.updated_at, 'etapa', k.etapa) AS extra
+      FROM public.seguimiento_avisos k
+      JOIN public.servicios s     ON s.id = k.servicio_id
+      JOIN public.mascotas m      ON m.id_mascota = s.mascota_id
+      LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id
+     WHERE k.estado <> 'OMITIDO' OR k.motivo = 'Sin WhatsApp válido'`,
+
   // Cápsula de los Recuerdos entregada (migr. 245). EXCLUIDO (número del
   // personal o de una vet, sin WhatsApp, cancelado) se pinta como CANCELADO:
   // no hay nada que relanzar.
@@ -524,6 +544,7 @@ const MOTIVOS = {
   error_envio:    'Meta rechazó el envío.',
   error_interno:  'Error interno al enviar.',
   sin_servicio:   'El servicio ya no existe.',
+  etapa_superada: 'El pedido ya va en otra etapa: este aviso llegaría a destiempo.',
   sin_tecnico:    'El servicio ya no tiene técnico asignado.',
   ya_recogido:    'La recogida ya se hizo: el aviso de asignación ya no aplica.',
   tecnico_inactivo: 'El técnico asignado está inactivo en Personal.',
@@ -693,6 +714,11 @@ const RELANZAR = {
                       [f.id, f.estado === 'ENVIANDO' ? 'Envío interrumpido (quedó en ENVIANDO)' : 'Meta reportó fallo de entrega', f.estado])
     }
     return desdeMotivo(await enviarAvisoTiempos({ servicioId: f.servicio_id, personalId: personal.id }))
+  },
+
+  async seguimiento_recordatorios(f, personal) {
+    return desdeMotivo(await relanzarAvisoSeguimiento({
+      servicioId: f.servicio_id, etapa: f.extra?.etapa, personalId: personal.id }))
   },
 
   async aviso_capsula(f, personal) {
