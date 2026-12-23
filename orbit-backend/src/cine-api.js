@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto'
 import {queue,revision,write,read,fail,visiblePet} from './cine-cola.js'
 import {registrarVideoEstudio,consultaSeleccion,huellaSeleccion} from './registro-video.js'
 import {registrarCanal} from './supervisor-digital.js'
+import {historial} from './cine-historial.js'
 import {correcciones} from './cine-correcciones.js'
 import {redirect} from './cine-google.js'
 
@@ -74,6 +75,10 @@ export function cineApi({pool,prepare,connections,start,pilot,requireAuth,requir
   }))
   app.get('/entregas',route(async(req,res)=>{
     res.json(await deliveryBoard({pool,privateDir,start,prepare,enabled}))
+  }))
+  // Búsqueda de solo lectura. El nombre no viaja en la URL.
+  app.post('/historial',route(async(req,res)=>{
+    res.json(await historial(pool,jobs,req.body))
   }))
   app.get('/bandeja',route(async(req,res)=>{
     const [board,account]=await Promise.all([jobs.list(),google.info()])

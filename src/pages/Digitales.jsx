@@ -1,7 +1,7 @@
 import MiniaturaDigital from '@/components/imagenes/MiniaturaDigital'
 import { useLecturaSerial } from '@/lib/useLecturaSerial'
 import { sondearVisible } from '@/lib/sondeos'
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import CineOrbit from './CineOrbit'
 import ShortsOrbit from './ShortsOrbit'
@@ -39,6 +39,7 @@ const ESTADO = {
 
 const TIPO_LABEL = { MEMORIAL: 'Memorial', VIDEO: 'Video conmemorativo', SHORT: 'Short' }
 const TIPO_CORTO = { MEMORIAL: 'Memorial', VIDEO: 'Video', SHORT: 'Short' }
+const HistorialNocturno = lazy(() => import('./HistorialNocturno.jsx'))
 const TIPOS = ['MEMORIAL', 'VIDEO', 'SHORT']
 
 // Pieza activa de un tipo (ignora descartadas)
@@ -188,14 +189,14 @@ function progresoServicio(s) {
 export default function Digitales() {
   const [params, setParams] = useSearchParams()
   const tab = params.get('shorts') === '1' ? 'shorts' : params.get('videos') === '1' ? 'cine'
-    : ['control', 'enviar', 'enviados', 'candidatos'].includes(params.get('tab')) ? params.get('tab') : 'pipeline'
+    : ['control', 'historial', 'enviar', 'enviados', 'candidatos'].includes(params.get('tab')) ? params.get('tab') : 'pipeline'
   const [vistaControl,setVistaControl] = useState(null)
   const [revisionCanales,setRevisionCanales] = useState(0)
   const setTab = (next,opciones=null) => {
     const query = new URLSearchParams(params)
     for (const key of ['videos', 'shorts', 'tab', 'canal']) query.delete(key)
     if(next!=='control')setVistaControl(null)
-    if(next==='enviar')cargar()
+    if(next==='enviar'&&tab!=='historial')cargar()
     if(opciones?.canal)query.set('canal','1')
     if (next === 'cine') query.set('videos', '1')
     else if (next === 'shorts') query.set('shorts', '1')
@@ -244,7 +245,9 @@ export default function Digitales() {
     } finally { setLoading(false) }
   })
 
-  useEffect(() => { cargar() }, [cargar])
+  // Al entrar directamente al historial no se necesitan los pedidos completos.
+  const enHistorial = tab === 'historial'
+  useEffect(() => { if (!enHistorial) cargar() }, [cargar, enHistorial])
 
   // Poll mientras haya renders o publicaciones de Instagram en curso
   useEffect(() => {
@@ -260,10 +263,10 @@ export default function Digitales() {
     // cada 5 s no aportaba nada.
     // Y no se sondea con la pestaña de fondo: la gente deja Digitales abierto
     // todo el día y seguía pidiendo aunque nadie estuviera mirando.
-    if (enCurso) {
+    if (enCurso && !enHistorial) {
       return sondearVisible(20000, cargar, { inmediato: false })
     }
-  }, [data, cargar])
+  }, [data, cargar, enHistorial])
 
   const accion = async (key, fn, okTexto) => {
     setBusyKey(key, true)
@@ -452,6 +455,7 @@ export default function Digitales() {
   // habían perdido servicios. Lo filtrado lo dicen los chips.
   const tabs = [
     ['control', 'Control'],
+    ['historial', 'Historial nocturno'],
     ['cine', 'Videos'],
     ['shorts', 'Shorts'],
     ['pipeline', `Pipeline (${buscados.length})`],
@@ -473,7 +477,7 @@ export default function Digitales() {
           </div>
         )}
 
-        <SupervisorDigital show={mostrarSupervisor} ready={loading?null:disponibles.length}
+        <SupervisorDigital show={mostrarSupervisor} ready={enHistorial?'Ver':loading?null:disponibles.length}
           revision={revisionCanales} renovado={params.get('canal')==='renovado'}/>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div className="flex gap-1 bg-gray-100 p-1 rounded-xl w-fit flex-wrap">
@@ -506,7 +510,8 @@ export default function Digitales() {
           )}
         </div>
 
-        {tab === 'control' ? <ControlDigitales services={data.servicios} openOrder={setDetalleId} vista={vistaControl}
+        {enHistorial ? <Suspense fallback={<p className="text-sm" role="status">Abriendo historial…</p>}><HistorialNocturno /></Suspense>
+          : tab === 'control' ? <ControlDigitales services={data.servicios} openOrder={setDetalleId} vista={vistaControl}
             disponibles={disponibles} enviar={enviarAuto} busy={busy} refresh={cargar} />
           : tab === 'shorts' ? <ShortsOrbit services={data.servicios} reload={cargar} openOrder={setDetalleId} />
           : tab === 'cine' ? <CineOrbit disponibles={disponibles} enviar={enviarAuto} sending={busy} refreshSupervisor={()=>setRevisionCanales(n=>n+1)} services={data.servicios} reload={cargar} openOrder={setDetalleId} loading={loading} /> : <>

@@ -1,4 +1,4 @@
-import {controlSQL} from '../src/control-digitales.js'
+import {leerTurno,movimientos,guardar} from './historial.mjs'
 import {faltaCorte} from '../src/supervisor-digital.js'
 
 // Bogotá UTC-5. Solo se cierra un turno completo, nunca se extrapola uno en curso.
@@ -52,7 +52,7 @@ export function resumen(turno,items,motores,piloto){
 }
 
 // Se ejecuta en Calidad bajo el mismo bloqueo. Solo metadatos por pedido,
-// un registro agregado por turno, sin nombres, textos, URL, imágenes ni MP4.
+// una sola lectura para el historial y el total, sin textos familiares ni archivos.
 export function cierreDiario({read,sql,idFor,sqlShort,identify}){
   let siguiente=0
   return async(db,now=Date.now())=>{
@@ -63,21 +63,10 @@ export function cierreDiario({read,sql,idFor,sqlShort,identify}){
     const clave=new Date(turno.fin).toISOString().slice(0,10)
     const hecho=await db.query("SELECT 1 FROM public.config_operativa WHERE modulo='BALANCE_DIGITALES' AND clave=$1",[clave])
     if(!hecho.rowCount){
-      const {rows}=await db.query(controlSQL)
-      const motores=new Map()
-      for(const {pedido} of (await db.query(sql)).rows){
-        const job=await read('/privado/'+idFor(pedido)+'.json')
-        if(!/^[a-f0-9-]{36}$/.test(job?.cut||''))continue
-        motores.set('VIDEO/'+pedido.service,await read('/cola/'+job.cut+'/resultado.json'))
-      }
-      for(const pedido of (await db.query(sqlShort)).rows){
-        const {id}=identify(pedido)
-        motores.set('SHORT/'+pedido.service,await read('/shorts/'+id+'/resultado.json'))
-      }
+      const {rows,motores}=await leerTurno(db,{read,sql,idFor,sqlShort,identify})
       const piloto=await read('/privado/piloto-claude.json')||[]
       const informe=resumen(turno,rows,motores,piloto)
-      await db.query(`INSERT INTO public.config_operativa(modulo,clave,valor)
-        VALUES('BALANCE_DIGITALES',$1,$2::jsonb) ON CONFLICT(modulo,clave) DO NOTHING`,[clave,informe])
+      await guardar(db,clave,informe,movimientos(turno,rows,motores))
     }
     siguiente=turno.fin+dia
   }
