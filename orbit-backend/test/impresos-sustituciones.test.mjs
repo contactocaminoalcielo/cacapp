@@ -13,6 +13,24 @@ const cara=detalle=>({detalle,cabeza:{x:.5,y:.33,fin:.56,tocaBorde:false,
 const cortada=async(indice=0)=>({indice,bytes:await imagen(indice ? '#233344':'#777777').png().toBuffer(),
   corte:{cortada:true,apta:false,motivo:'corte '+indice,calidad:0}})
 
+test('Recupera una desconexión de visión y acota los reintentos sin repetir una detección vacía',async()=>{
+  const bytes=await imagen('#999').png().toBuffer()
+  const caida=()=>{throw new TypeError('fetch failed',{cause:{code:'UND_ERR_SOCKET'}})}
+  let intentos=0
+  const salida=await analizarOriginal(bytes,true,async b=>{
+    assert.equal(b,bytes)
+    return ++intentos===1 ? caida() : cara(120)
+  })
+  assert.equal(intentos,2)
+  assert.equal(salida.sujeto.detalle,120)
+  intentos=0
+  assert.deepEqual(await analizarOriginal(bytes,true,async()=>{intentos++;return caida()}),{bytes})
+  assert.equal(intentos,2)
+  intentos=0
+  assert.deepEqual(await analizarOriginal(bytes,true,async()=>{intentos++;return null}),{bytes})
+  assert.equal(intentos,1)
+})
+
 // Cada URL y respuesta de visión se resuelve aquí. Registrar las llamadas
 // fuera de los mocks, ya que una candidata que falla se descarta en silencio.
 function simular(fotos) {

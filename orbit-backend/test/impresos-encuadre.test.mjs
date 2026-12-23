@@ -57,6 +57,19 @@ test('Si hay detalle sin ojos, coloca el foco dentro del marco sin ampliar y exi
   assert.ok(completa.completa)
 })
 
+test('Una nariz con mucho detalle no puede sacar los ojos de una postal sin detección',async()=>{
+  const detalle={x:.417,y:.599}
+  for (const marco of [...postales.plantillas,afiche.fotos.find(m=>m.id==='principal')]) {
+    const d=medidas(marco,1200,1600)
+    const e=await encuadreImpreso(d,{marco,detalle})
+    assert.ok(e.completa && e.revisar)
+    assert.deepEqual([e.left,e.top,e.width,e.height],[0,0,1200,1600])
+    assert.match(e.texto,/Sin detección segura/)
+    const manual=await encuadreImpreso(d,{marco,detalle,ajustes:{modo:'manual',x:50,y:33,zoom:1}})
+    assert.ok(!manual.completa && manual.revisar)
+  }
+})
+
 test('Sin detección, la imagen completa cabe en la silueta real sobre el fondo', async () => {
   for (const marco of marcos) {
     const {x,y,w,h,radio,clip} = marco
