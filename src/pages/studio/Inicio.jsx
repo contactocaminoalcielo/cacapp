@@ -1,5 +1,4 @@
-// Studio › Inicio. La portada: saludo, la línea de producción del photobook,
-// las piezas que se van a automatizar y, a la derecha, el equipo y la cola.
+// Studio › Inicio. Piezas del catálogo, equipo de diseño y cola de producción.
 import { motion } from 'framer-motion'
 import { ArrowRight, Camera, FileCheck2, Info, Lock, LockOpen, Sparkles } from 'lucide-react'
 import { AGENTES, piezaDeFila, PIEZAS, tieneFotos } from '@/lib/studio'
@@ -10,7 +9,8 @@ const COLOR_PIEZA = {
   photobook:     ['#1A5CD8', '#DBEAFE', '#F1F6FF'],
   altar:         ['#7C4DDB', '#E5DBFB', '#F7F3FF'],
   memopet:       ['#BE455B', '#F9D1D7', '#FFF3F4'],
-  postales:      ['#D97706', '#FDE9C4', '#FFF9EE'],
+  postales:      ['#995A12', '#FDE9C4', '#FFF9EE'],
+  afiche:        ['#166860', '#BFE8E3', '#EFFAF8'],
   portarretrato: ['#059669', '#CDEFE0', '#F1FBF6'],
 }
 const COLOR_OTRA = ['#475569', '#E2E8F0', '#F8FAFC']
@@ -68,11 +68,11 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
                 Hola{nombre ? <>, <em className="not-italic" style={{ color: '#F5C842' }}>{nombre}</em></> : ''}
               </h1>
               <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-white/80">
-                Orbit prepara el altar de vida, el Memopet y tres versiones del photobook. Tu equipo revisa los diseños y elige cuál imprimir.
+                Orbit prepara postales, afiches, altares de vida, Memopets y tres versiones del photobook. Tu equipo revisa las pruebas y elige qué imprimir.
               </p>
               <div className="mt-5 grid max-w-md grid-cols-3 gap-2.5">
                 <Dato valor={n(cola.length)} texto="Piezas por diseñar" />
-                <Dato valor={n(conFotos)} texto="Con fotos listas" />
+                <Dato valor={n(conFotos)} texto="Con fotos recibidas" />
                 <Dato valor={`${encendidos}/${AGENTES.length}`} texto="Agentes encendidos" />
               </div>
             </div>
@@ -84,7 +84,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
         <section className="studio-card p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-[15px] font-bold text-[#0B1D4F]">Línea del altar de vida</h2>
+              <h2 className="text-[15px] font-bold text-[#0B1D4F]">Preparación de impresos</h2>
               <p className="text-[12px] text-gray-500">De las fotos de la familia al archivo de imprenta, un agente a la vez.</p>
             </div>
             <button type="button" onClick={() => irA('agentes')}
@@ -117,7 +117,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
 
           <p className="mt-4 flex gap-2 rounded-xl bg-[#F4F7FF] px-3 py-2.5 text-[12px] leading-relaxed text-[#2A4A8C]">
             <Info size={15} className="mt-0.5 shrink-0" />
-            <span>{config.agentes.general.autopiloto ? 'Orbit prepara el altar y el Memopet al recibir cada foto. Cuando la familia confirma las 29 fotos del photobook, lo programa de 10 p. m. a 6 a. m. de Bogotá.' : 'Piloto en pausa. Programa los pedidos desde la cola.'}</span>
+            <span>{config.agentes.general.autopiloto ? 'El piloto automático prepara postales, afiches, altares y Memopets cuando llegan todas las fotos que pide el catálogo. El photobook se programa de 10 p. m. a 6 a. m. de Bogotá al confirmar las 29 fotos.' : 'Piloto en pausa. Programa los pedidos desde la cola.'}</span>
           </p>
         </section>
 
@@ -126,7 +126,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
           <div className="mb-3 flex items-end justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-bold text-[#0B1D4F]">Piezas del estudio</h2>
-              <p className="text-[12px] text-gray-500">Elige el frente del altar, revisa el encuadre del Memopet o compara los photobooks.</p>
+              <p className="text-[12px] text-gray-500">Abre una pieza para revisar sus pedidos. En Diseños puedes consultar las plantillas y las medidas de impresión.</p>
             </div>
           </div>
           <motion.div variants={staggerContainer} initial="initial" animate="animate"
@@ -184,7 +184,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-gray-100 bg-gray-50 px-3 py-2.5">
             {humana ? <Lock size={15} className="mt-0.5 shrink-0 text-emerald-600" /> : <LockOpen size={15} className="mt-0.5 shrink-0 text-amber-600" />}
             <p className="text-[11.5px] leading-snug text-gray-600">
-              <strong className="text-gray-800">{humana ? 'Aprobación humana activa.' : 'Aprobación automática de altares y Memopets sin alertas.'}</strong>{' '}
+              <strong className="text-gray-800">{humana ? 'Aprobación humana activa.' : 'Aprobación automática de altares, Memopets, postales y afiches sin alertas ni ajustes manuales.'}</strong>{' '}
               {humana ? 'Revisa la prueba antes de descargar el PDF.' : 'El equipo siempre elige el photobook antes de descargar el pliego.'}
             </p>
           </div>
@@ -214,7 +214,7 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, irA }) 
                       <div className="truncate text-[12.5px] font-bold text-gray-800">{f.servicios?.mascotas?.nombre || 'Sin nombre'}</div>
                       <div className="truncate text-[11px] text-gray-500">{PIEZAS.find(p => p.clave === clave)?.nombre || f.recordatorios?.nombre}</div>
                     </div>
-                    <Etiqueta tono={lista ? 'verde' : 'gris'}>{lista ? 'Fotos listas' : 'Sin fotos'}</Etiqueta>
+                    <Etiqueta tono={lista ? 'verde' : 'gris'}>{lista ? 'Con fotos' : 'Sin fotos'}</Etiqueta>
                   </li>
                 )
               })}

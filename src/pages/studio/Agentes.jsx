@@ -62,15 +62,16 @@ export default function Agentes({ valor, onGuardar }) {
 
       <section className="studio-card grid divide-y divide-gray-100 md:grid-cols-2 md:divide-x md:divide-y-0">
         <Regla icono={ShieldCheck} color="#059669" titulo="Aprobación humana"
-          texto="Mantenla activa hasta comprobar la impresión del altar y el encaje del Memopet en el MDF. Si la desactivas, solo se aprueban pruebas sin avisos y sin encuadre manual. El equipo sigue eligiendo el photobook."
+          texto="Revisa cada prueba antes de imprimir. Si desactivas esta opción, Orbit puede aprobar altares, Memopets, postales y afiches sin avisos ni ajustes manuales. El equipo sigue eligiendo el photobook."
           activo={borrador.general.aprobacion_humana} onChange={v => general('aprobacion_humana', v)} />
         <Regla icono={Rocket} color="#7C4DDB" titulo="Piloto automático"
-          texto="Preparar el altar y el Memopet al recibir cada foto. Programar los tres diseños del photobook para el turno nocturno al confirmar las 29 fotos."
+          texto="Prepara postales, afiches, altares y Memopets al recibir las fotos que pide el catálogo. Cuando la familia confirma las 29 del photobook, programa sus tres diseños para el turno nocturno."
           activo={borrador.general.autopiloto} onChange={v => general('autopiloto', v)} />
       </section>
 
       <div className="space-y-1.5 rounded-xl bg-blue-50 p-4 text-[13px] leading-5 text-blue-950">
-        <p>En el <strong>altar y el Memopet</strong>, la exigencia del Curador fija el detalle mínimo y el rigor de Calidad determina la resolución mínima de impresión. Un agente apagado, una alerta o una instrucción escrita requieren revisión humana.</p>
+        <p>En los impresos, la exigencia del Curador fija el detalle mínimo y el rigor de Calidad determina la resolución mínima. Un agente apagado, una alerta o una instrucción escrita requieren revisión humana.</p>
+        <p>En <strong>postales y afiches</strong>, Orbit encuadra cada foto y ajusta la luz, el color y la nitidez. Puedes corregir el resultado en la prueba.</p>
         <p>Para el <strong>Memopet</strong>, Orbit analiza la nitidez y el brillo dentro del corazón. Cuando detecta el rostro, comprueba su tamaño y la distancia al corte. La foto se imprime sin retoques.</p>
         <p>En el <strong>photobook</strong>, el Curador usa el nivel y las instrucciones para analizar las 29 fotos.</p>
       </div>
@@ -99,7 +100,7 @@ export default function Agentes({ valor, onGuardar }) {
                     etiqueta={a.dial.etiqueta} bajo={a.dial.bajo} alto={a.dial.alto} />
                 ) : (
                   <p className="grid min-h-[168px] place-items-center px-2 text-center text-[12px] leading-relaxed text-gray-500">
-                    No tiene criterio propio: usa el sangrado, los márgenes y la resolución que definas en Diseños.
+                    Aplica las medidas de cada plantilla. Las postales salen en A3 a doble cara y los afiches en 29,7 × 43 cm.
                   </p>
                 )}
               </div>

@@ -4,6 +4,7 @@ import { pool, log } from './db.js'
 import { cerrarPdf } from './pdf.js'
 import { procesarAltares } from './studio-altares.js'
 import { procesarMemopets } from './studio-memopets.js'
+import { procesarImpresos } from './studio-impresos.js'
 import { readFile } from 'node:fs/promises'
 
 // cgroup v2 incluye el navegador y sus procesos hijos. Un 100 % equivale a un núcleo.
@@ -29,11 +30,11 @@ async function pulso() {
 
 const PAUSA_MS = 15000
 const SONDEO_MS = 60000
-// Mismo límite de memoria y una sola composición a la vez. Si ambas colas
-// tienen trabajo se turnan. Una cola vacía o en error deja paso a la otra.
+// Una sola composición a la vez. Las colas con trabajo se turnan.
 const colas = [
   { nombre:'altar', procesar:procesarAltares },
   { nombre:'memopet', procesar:procesarMemopets },
+  { nombre:'impresos', procesar:procesarImpresos },
 ]
 let parar = false
 let aviso = false
@@ -62,7 +63,7 @@ try {
   await db.query('LISTEN orbit_altar')
   await pulso()
   monitor = setInterval(pulso, 30000)
-  log('[studio/altar] escuchando altares y Memopets')
+  log('[studio/altar] escuchando altares, Memopets, postales y afiches')
   while (!parar) {
     aviso = false
     let hecho = false

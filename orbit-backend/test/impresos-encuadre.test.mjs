@@ -1,0 +1,99 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import sharp from 'sharp'
+import { encuadreImpreso } from '../src/impresos/encuadre.js'
+
+const { postales, afiche } = JSON.parse(readFileSync(new URL('../pdf/impresos/plantillas.json', import.meta.url)))
+const marcos = [...postales.plantillas, ...afiche.fotos]
+const medidas = (marco, w=2400, h=1600) => ({w,h, mw:marco.w*25.4/72, mh:marco.h*25.4/72})
+const sujeto = {x0:.3,x1:.7,y0:.2,y1:.8,detalle:56,
+  cabeza:{x:.5,y:.38,fin:.58,bordes:[[.41,.2,.58],[.39,.27,.61],[.41,.5,.59]]}}
+
+test('Postales y huella conservan el área máxima y la proporción de la foto orientada', async () => {
+  for (const marco of marcos.filter(m => m.id!=='corazon')) {
+    for (const d of [medidas(marco), medidas(marco,1600,2400)]) {
+      const e = await encuadreImpreso(d,{marco,sujeto})
+      assert.equal(e.completa,false,marco.id || marco.fondo)
+      assert.equal(e.revisar,false)
+      assert.ok(e.left>=0 && e.top>=0 && e.left+e.width<=d.w && e.top+e.height<=d.h)
+      assert.ok(e.width===d.w || e.height===d.h)
+      assert.ok(Math.abs(e.width-e.height*d.mw/d.mh)<1)
+      for (const [l,t,r] of sujeto.cabeza.bordes) {
+        assert.ok(e.left<l*d.w && e.left+e.width>r*d.w)
+        assert.ok(e.top<t*d.h && e.top+e.height>sujeto.cabeza.fin*d.h)
+      }
+    }
+  }
+})
+
+test('El corazón desplaza el rostro fuera de la muesca y conserva la foto entera si no cabe', async () => {
+  const marco = afiche.fotos.find(m => m.id==='corazon')
+  const d = medidas(marco)
+  const a = await encuadreImpreso(d,{marco,sujeto})
+  assert.equal(a.completa,false)
+  assert.ok((sujeto.cabeza.x*d.w-a.left)/a.width>.6)
+  const grande = {...sujeto,cabeza:{...sujeto.cabeza,fin:.62}}
+  assert.equal((await encuadreImpreso(d,{sujeto:grande})).completa,false)
+  const e = await encuadreImpreso(d,{marco,sujeto:grande})
+  assert.equal(e.completa,true)
+  assert.equal(e.revisar,true)
+  assert.match(e.texto,/no cabe/)
+})
+
+test('Sin detección, la imagen completa cabe en la silueta real sobre el fondo', async () => {
+  for (const marco of marcos) {
+    const {x,y,w,h,radio,clip} = marco
+    const figura = clip ? `<path d="${clip}"/>` :
+      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${radio}"/>`
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"
+      viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="none">${figura}</svg>`
+    const alfa = await sharp(Buffer.from(svg)).extractChannel('alpha').raw().toBuffer()
+    for (const d of [medidas(marco), medidas(marco,1200,2400)]) {
+      const e = await encuadreImpreso(d,{marco})
+      assert.ok(e.completa && e.revisar)
+      assert.deepEqual([e.left,e.top,e.width,e.height],[0,0,d.w,d.h])
+      const rect = e.interior
+      assert.ok(rect.w>0 && rect.h>0 && rect.x>=0 && rect.y>=0 && rect.x+rect.w<=1 && rect.y+rect.h<=1)
+      assert.ok(Math.abs((rect.w*d.mw)/(rect.h*d.mh)-d.w/d.h)<1e-8)
+      for (let f=Math.ceil(rect.y*512); f<Math.floor((rect.y+rect.h)*512); f++) {
+        const a = f*512 + Math.ceil(rect.x*512), b = f*512 + Math.floor((rect.x+rect.w)*512)
+        assert.ok(alfa.subarray(a,b).every(v => v>127),marco.id || marco.fondo)
+      }
+    }
+  }
+})
+
+test('El zoom manual descuenta píxeles de los ppp efectivos y respeta los extremos', async () => {
+  const d = {w:2400,h:1600,mw:101.6,mh:50.8}
+  for (const p of [0,100]) {
+    const ajustes = {modo:'manual',x:p,y:p,zoom:2}
+    const e = await encuadreImpreso(d,{ajustes})
+    assert.deepEqual([e.left,e.top,e.width,e.height],[12*p,10*p,1200,600])
+    assert.ok(!e.completa && e.revisar)
+    assert.equal(e.ppp,300)
+  }
+})
+
+test('Primer plano incierto, rostro cortado, maquetador apagado o foto completa piden revisión', async () => {
+  const d = medidas(postales.plantillas[0])
+  const cuerpo = await encuadreImpreso(d,{sujeto:{...sujeto,cabeza:null}})
+  assert.ok(!cuerpo.completa && cuerpo.revisar)
+  for (const opciones of [
+    {sujeto, completa:true},
+    {sujeto, ajustes:{modo:'completa',x:50,y:50,zoom:1}},
+    {sujeto:{...sujeto,cabeza:{...sujeto.cabeza,tocaBorde:true}}},
+    {sujeto:{...sujeto,cabeza:{...sujeto.cabeza,bordes:[[.1,NaN,.4]]}}},
+  ]) {
+    const e = await encuadreImpreso(d,opciones)
+    assert.ok(e.completa && e.revisar)
+  }
+})
+
+test('Rechaza medidas y controles manuales que saldrían del original', async () => {
+  const d = medidas(postales.plantillas[0])
+  await assert.rejects(encuadreImpreso({...d,mh:0}), /MEDIDAS/)
+  await assert.rejects(encuadreImpreso({...d,w:1.5}), /MEDIDAS/)
+  const ajustes = {modo:'manual',x:101,y:50,zoom:1}
+  await assert.rejects(encuadreImpreso(d,{ajustes}), /AJUSTES/)
+})

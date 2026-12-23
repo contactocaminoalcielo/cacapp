@@ -1,0 +1,254 @@
+// Clúster PostgreSQL local y desechable. La prueba crea su propia base y usa fotos de ejemplo.
+// ORBIT_IMPRESOS_TEST_PORT=55791 node --test orbit-backend/pruebas/impresos.mjs
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import express from 'express'
+import pg from 'pg'
+import { PDFDocument, PrintScaling } from 'pdf-lib'
+import { requireRol } from '../src/auth.js'
+import { procesarImpresos, rutasImpresos } from '../src/studio-impresos.js'
+import { elaborarImpreso } from '../src/impresos/motor.js'
+
+const port = Number(process.env.ORBIT_IMPRESOS_TEST_PORT)
+const leer = ruta => readFileSync(new URL(ruta, import.meta.url))
+const storage = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/, '')
+const foto = (s, i, n) => `${storage}/object/public/fotos-clientes/${s}/${i}/foto-${n}.jpg`
+
+async function baseLocal(t) {
+  assert.ok(Number.isInteger(port) && port > 1024 && port !== 5432)
+  const local = { host: '127.0.0.1', user: 'postgres', port, database: 'postgres' }
+  const admin = new pg.Client(local)
+  await admin.connect()
+  t.after(() => admin.end())
+  assert.equal((await admin.query("SELECT to_regclass('public.servicios') AS tabla")).rows[0].tabla, null)
+  const database = 'impresos_test_' + randomUUID().replaceAll('-', '')
+  await admin.query('CREATE DATABASE ' + database)
+  const db = new pg.Client({ ...local, database })
+  await db.connect()
+  t.after(() => db.end())
+  for (const rol of ['anon', 'authenticated', 'orbit_backend']) {
+    const existe = await db.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [rol])
+    if (!existe.rowCount) await db.query('CREATE ROLE ' + rol)
+  }
+  await db.query(`
+    CREATE FUNCTION public.es_coordinacion() RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+    CREATE TABLE clientes (id_cliente uuid PRIMARY KEY, whatsapp text, telefono text);
+    CREATE TABLE mascotas (id_mascota uuid PRIMARY KEY, cliente_id uuid, nombre text, fecha_fallecimiento date);
+    CREATE TABLE servicios (id uuid PRIMARY KEY, mascota_id uuid, estado text, fecha_ingreso date, fecha_limite_entrega date);
+    CREATE TABLE recordatorios (id uuid PRIMARY KEY, nombre text, nombre_cliente text, requiere_imagen boolean, solo_nombre boolean, max_fotos int);
+    CREATE TABLE servicio_recordatorios (id uuid PRIMARY KEY, servicio_id uuid, recordatorio_id uuid, estado text,
+      origen text, cantidad int, imagen_cliente_url text, imagenes_cliente_urls text[]);
+    CREATE TABLE oferta_respuestas (oferta_id uuid, servicio_id uuid, servicio_recordatorio_id uuid);
+    CREATE TABLE produccion_imagen_log (servicio_recordatorio_id uuid, servicio_id uuid, cambiado_por uuid, url_nueva text);
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO orbit_backend;
+  `)
+  for (const archivo of ['256_orbit_studio.sql', '258_studio_altares.sql', '267_studio_impresos.sql', '267_studio_impresos.sql']) {
+    await db.query(leer('../../migrations/' + archivo).toString())
+  }
+  for (const rol of ['anon', 'authenticated']) {
+    await db.query('SET ROLE ' + rol)
+    await assert.rejects(db.query('SELECT * FROM studio_impresos'), { code: '42501' })
+    await db.query('RESET ROLE')
+  }
+  async function conectarMotor() {
+    const cliente = new pg.Client({ ...local, database })
+    await cliente.connect()
+    t.after(() => cliente.end())
+    await cliente.query('SET ROLE orbit_backend')
+    return cliente
+  }
+  return { db, motor: await conectarMotor(), segundo: await conectarMotor() }
+}
+
+async function abrirApi(t, db) {
+  const app = express(), persona = randomUUID()
+  app.use(express.json())
+  rutasImpresos(app, (req, _res, next) => {
+    req.personal = { id: persona, rol: req.get('rol') }
+    next()
+  }, requireRol, db)
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise(resolve => server.once('listening', resolve))
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:' + server.address().port + '/studio/impresos'
+  return (path = '', rol = 'ADMIN', body) => fetch(base + path, {
+    method: body ? 'POST' : 'GET', headers: { rol, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+}
+
+async function comprobarPdf(res, paginas, a3 = false) {
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('cache-control'), 'private, no-store')
+  assert.equal(res.headers.get('content-type'), 'application/pdf')
+  const pdf = await PDFDocument.load(await res.arrayBuffer())
+  assert.equal(pdf.getPageCount(), paginas)
+  assert.equal(pdf.catalog.getOrCreateViewerPreferences().getPrintScaling(), PrintScaling.None)
+  for (const p of pdf.getPages()) {
+    const [a, b] = [p.getWidth(), p.getHeight()].map(pt => pt * 25.4 / 72)
+    assert.ok(Math.abs(a - 297) < 1 && Math.abs(b - (a3 ? 420 : 430)) < 1, `Pliego de ${a} × ${b} mm`)
+  }
+}
+
+test('Studio genera postales y afiches privados desde las fotos del pedido y valida cada versión', {
+  skip: !port, timeout: 240000,
+}, async t => {
+  const { db, motor, segundo } = await baseLocal(t)
+  const api = await abrirApi(t, motor)
+  const postal = randomUUID(), afiche = randomUUID()
+  await db.query(`INSERT INTO recordatorios VALUES
+    ($1,'Postales personalizadas',NULL,true,false,2), ($2,'Recuerdo','Afiche de Mono',true,false,6)`, [postal, afiche])
+
+  async function pedido(nombre, tipo, oferta = null) {
+    const [cliente, mascota, servicio, id] = Array.from({ length: 4 }, () => randomUUID())
+    await db.query("INSERT INTO clientes VALUES($1,'+57 300 000 0001',NULL)", [cliente])
+    await db.query("INSERT INTO mascotas VALUES($1,$2,$3,'2026-11-02')", [mascota, cliente, nombre])
+    await db.query("INSERT INTO servicios VALUES($1,$2,'EN_PRODUCCION','2026-11-03',NULL)", [servicio, mascota])
+    await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'EN_PROCESO',$4,1,NULL,NULL)",
+      [id, servicio, tipo, oferta ? 'ADICIONAL' : 'PLAN'])
+    if (oferta) await db.query('INSERT INTO oferta_respuestas VALUES($1,$2,$3)', [oferta, servicio, id])
+    const urls = Array.from({ length: tipo === postal ? 2 : 6 }, (_, i) => foto(servicio, oferta ? 'oferta-' + oferta : id, i))
+    return {
+      id, urls,
+      recibir: (fotos = urls) => db.query('UPDATE servicio_recordatorios SET imagen_cliente_url=$1, imagenes_cliente_urls=$2 WHERE id=$3',
+        [fotos[0], fotos, id]),
+    }
+  }
+
+  const muestra = leer('../memorial/public/img/pet.jpg')
+  const descargar = t.mock.fn(async () => muestra)
+  const procesar = (cliente = motor) => procesarImpresos(cliente, (r, reglas) => elaborarImpreso(r, reglas, {
+    descargar, detectar: async () => null,
+  }))
+  const detalle = async id => {
+    const respuesta = await api('/' + id)
+    assert.equal(respuesta.status, 200)
+    return respuesta.json()
+  }
+  const generar = ({ id, version }, ajustes, rol = 'ADMIN') => api('/' + id + '/generar', rol, { version, ajustes })
+  const aprobar = ({ id, version }, rol = 'COORDINADOR') => api('/' + id + '/aprobar', rol, { version })
+  const prueba = ({ id, version }, rol = 'ADMIN') => api('/' + id + '/prueba?version=' + version, rol)
+  const pdf = ({ id, version }, rol = 'PRODUCTOR') => api('/' + id + '/pdf?version=' + version, rol)
+  const lote = (items, rol = 'PRODUCTOR') => api('/lote', rol, { items: items.map(({ id, version }) => ({ id, version })) })
+
+  // Una carga parcial nunca debe reservar una versión, ni siquiera al pedirla manualmente.
+  const luna = await pedido('Luna', postal)
+  assert.equal((await detalle(luna.id)).estado, 'SIN_FOTO')
+  assert.equal((await api('', 'PRODUCTOR')).status, 403)
+  assert.equal((await api('/' + luna.id, 'TECNICO')).status, 403)
+  await luna.recibir(luna.urls.slice(0, 1))
+  assert.equal((await detalle(luna.id)).estado, 'SIN_FOTO')
+  assert.equal((await generar(luna)).status, 409)
+  assert.equal(await procesar(), 0)
+  assert.equal(descargar.mock.callCount(), 0)
+
+  await db.query("INSERT INTO studio_config(clave, valor) VALUES('agentes',$1)", [{ general: { autopiloto: false } }])
+  await luna.recibir()
+  assert.equal(await procesar(), 0)
+  assert.equal((await detalle(luna.id)).estado, 'PAUSADO')
+  assert.equal((await generar(luna)).status, 202)
+  const cola = await detalle(luna.id)
+  assert.equal(cola.estado, 'EN_COLA')
+  assert.equal((await generar(cola)).status, 409)
+
+  assert.equal((await Promise.all([procesar(), procesar(segundo)])).reduce((a, b) => a + b), 1)
+  const primera = await detalle(luna.id)
+  assert.equal(primera.estado, 'REVISION')
+  assert.equal(primera.informe.length, 6)
+  assert.equal((await pdf(primera)).status, 409)
+  assert.equal((await prueba(primera, 'PRODUCTOR')).status, 403)
+  assert.equal((await aprobar(primera, 'PRODUCTOR')).status, 403)
+  const vista = await prueba(primera)
+  assert.equal(vista.headers.get('content-type'), 'image/jpeg')
+  assert.equal(vista.headers.get('cache-control'), 'private, no-store')
+  assert.equal(Buffer.from(await vista.arrayBuffer()).readUInt16BE(), 0xffd8)
+
+  const manual = { modo: 'manual', x: 50, y: 50, zoom: 1.3, auto: true, brillo: 0, nitidez: 0, color: 0 }
+  const ajustes = { fondo: 'marmol', fotos: [
+    { ...manual, indice: 1 }, { ...manual, indice: 0, auto: false, color: 5, nitidez: 30 },
+  ] }
+  for (const invalido of [
+    { fotos: [manual] },
+    { fotos: [manual, { ...manual, zoom: -1 }] },
+    { fotos: [manual, { ...manual, nitidez: 101 }] },
+    { fotos: [manual, { ...manual, color: -101 }] },
+    { fotos: [{ ...manual, indice: 2 }, manual] },
+    { ...ajustes, fondo: 'inexistente' },
+  ]) assert.equal((await generar(primera, invalido)).status, 400)
+  assert.equal((await generar(primera, ajustes, 'PRODUCTOR')).status, 403)
+  assert.equal((await generar(primera, ajustes, 'COORDINADOR')).status, 202)
+  assert.equal((await aprobar(primera)).status, 409)
+  assert.equal((await prueba(primera)).status, 409)
+  assert.equal(await procesar(), 1)
+  const uno = await detalle(luna.id)
+  assert.notEqual(uno.version, primera.version)
+  assert.deepEqual(uno.ajustes, ajustes)
+  assert.deepEqual(uno.encuadres.map(e => e.indice), [1, 0])
+  assert.equal(uno.encuadres[0].zoom, manual.zoom)
+  assert.equal(uno.encuadres[1].color, 105)
+  assert.equal(uno.encuadres[1].nitidez, 30)
+  assert.equal((await aprobar(uno)).status, 200)
+  assert.equal((await aprobar(uno)).status, 409)
+  assert.equal((await api('/' + uno.id + '/pdf')).status, 409)
+  assert.equal((await pdf(uno, 'TECNICO')).status, 403)
+  await comprobarPdf(await pdf(uno), 2, true)
+  assert.equal(await procesar(), 0)
+
+  // Una segunda postal de una oferta debe entrar en automático sin tocar la primera.
+  await db.query("UPDATE studio_config SET valor='{}' WHERE clave='agentes'")
+  const bruno = await pedido('Bruno', postal, randomUUID())
+  await bruno.recibir()
+  assert.equal(await procesar(), 1)
+  const dos = await detalle(bruno.id)
+  assert.equal(dos.estado, 'REVISION')
+  assert.equal((await lote([uno, dos])).status, 409)
+  assert.equal((await aprobar(dos)).status, 200)
+  assert.equal((await pdf({ id: uno.id, version: dos.version })).status, 409)
+  assert.equal((await lote([uno, dos], 'OPERARIO')).status, 403)
+  assert.equal((await lote([uno])).status, 400)
+  assert.equal((await lote([uno, { ...uno, id: uno.id.toUpperCase() }])).status, 400)
+  assert.equal((await lote(Array.from({ length: 5 }, () => ({ id: randomUUID(), version: randomUUID() })))).status, 400)
+  assert.equal((await lote([uno, { ...dos, version: randomUUID() }])).status, 409)
+  await comprobarPdf(await lote([dos, uno]), 2, true)
+  assert.equal((await db.query('SELECT estado FROM servicio_recordatorios WHERE id=$1', [uno.id])).rows[0].estado, 'EN_PROCESO')
+
+  const mono = await pedido('Mono', afiche)
+  await mono.recibir(mono.urls.slice(0, 5))
+  assert.equal((await detalle(mono.id)).estado, 'SIN_FOTO')
+  assert.equal(await procesar(), 0)
+  await mono.recibir()
+  assert.equal(await procesar(), 1)
+  const poster = await detalle(mono.id)
+  assert.equal(poster.estado, 'REVISION')
+  assert.deepEqual(poster.encuadres.map(e => e.indice), [0, 1, 2, 3, 4, 5])
+  assert.equal((await aprobar(poster)).status, 200)
+  await comprobarPdf(await pdf(poster), 1)
+  assert.ok([400, 409].includes((await lote([uno, poster])).status))
+
+  // El orden de las fotos es parte del diseño. No heredar ajustes ni aprobar
+  // entregables de la versión anterior cuando cambia una posición.
+  await luna.recibir([...luna.urls].reverse())
+  const reordenada = await detalle(luna.id)
+  assert.equal(reordenada.estado, 'PENDIENTE')
+  assert.equal(reordenada.ajustes, null)
+  assert.equal((await pdf(uno)).status, 409)
+  assert.equal((await lote([uno, dos])).status, 409)
+  assert.equal(await procesar(), 1)
+  assert.equal((await detalle(luna.id)).estado, 'REVISION')
+
+  // La foto de otra familia no se descarga ni llega al generador.
+  descargar.mock.resetCalls()
+  await luna.recibir([bruno.urls[0], luna.urls[1]])
+  assert.equal(await procesar(), 1)
+  assert.equal((await detalle(luna.id)).estado, 'BLOQUEADO')
+  assert.ok(!descargar.mock.calls.some(c => c.arguments[0] === bruno.urls[0]))
+  assert.equal(await procesar(), 0)
+  await mono.recibir(mono.urls.map((url, i) => i === 4 ? url.replace('foto-4.jpg', 'reemplazo.jpg') : url))
+  assert.equal((await detalle(mono.id)).estado, 'PENDIENTE')
+  assert.equal((await pdf(poster)).status, 409)
+  await db.query("UPDATE servicios SET estado='CANCELADO'")
+  assert.equal((await api('/' + luna.id)).status, 404)
+  assert.deepEqual(await (await api()).json(), [])
+})

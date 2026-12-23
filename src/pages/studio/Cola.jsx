@@ -8,6 +8,7 @@ import MiniaturaDigital from '@/components/imagenes/MiniaturaDigital'
 import { sondearVisible } from '@/lib/sondeos'
 import { RevisarAltar, TITULOS } from './Altar'
 import { RevisarMemopet, LoteMemopets, TITULOS_MEMOPET } from './Memopet'
+import { RevisarImpreso, LotePostales, TITULOS_IMPRESOS, esImpreso } from './Impresos'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Etiqueta } from './ui'
@@ -165,11 +166,12 @@ function usePruebas(ruta, visible, abierta, cargando) {
 }
 
 function BotonPrueba({ pieza, dato, abrir }) {
-  const titulos = pieza === 'memopet' ? TITULOS_MEMOPET : TITULOS
+  const titulos = esImpreso(pieza) ? TITULOS_IMPRESOS : pieza === 'memopet' ? TITULOS_MEMOPET : TITULOS
   return (
     <button type="button" onClick={abrir} disabled={!dato || dato.estado === 'SIN_FOTO'}
       className="min-h-11 cursor-pointer rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:cursor-default disabled:bg-gray-100 disabled:text-gray-600">
-      {titulos[dato?.estado] || 'Sin estado'}
+      {dato?.estado === 'SIN_FOTO' && esImpreso(pieza)
+        ? `${dato.recibidas} de ${dato.esperadas} fotos` : titulos[dato?.estado] || 'Sin estado'}
     </button>
   )
 }
@@ -197,7 +199,8 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
   const visible = pieza => filtro === pieza || (filtro === 'todas' && cola.some(f => piezaDeFila(f) === pieza))
   const altares = usePruebas('/studio/altares', visible('altar'), revision?.pieza === 'altar', cargando)
   const memopets = usePruebas('/studio/memopets', visible('memopet'), revision?.pieza === 'memopet', cargando)
-  const talleres = { altar: altares, memopet: memopets }
+  const impresos = usePruebas('/studio/impresos', visible('postales') || visible('afiche'), esImpreso(revision?.pieza), cargando)
+  const talleres = { altar: altares, memopet: memopets, postales: impresos, afiche: impresos }
 
   const [trabajos, setTrabajos] = useState({ disponible: false, porItem: {} })
   const [pidiendo, setPidiendo] = useState('')
@@ -275,6 +278,10 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
 
       {altares.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Altares · {altares.error}</p>}
       {memopets.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Memopets · {memopets.error}</p>}
+      {impresos.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Postales y afiches · {impresos.error}</p>}
+      {esImpreso(revision?.pieza) && impresos.porId[id] && <RevisarImpreso
+        key={id+'-'+impresos.porId[id].version} pieza={impresos.porId[id]} fila={cola.find(f=>f.id===id)}
+        actualizar={impresos.actualizar} cerrar={() => setRevision(null)} />}
       {revision?.pieza === 'memopet' && memopets.porId[id] && <RevisarMemopet key={id+'-'+memopets.porId[id].version}
         memopet={memopets.porId[id]} actualizar={memopets.actualizar} cerrar={() => setRevision(null)} />}
       {revision?.pieza === 'altar' && altares.porId[id] && <RevisarAltar key={id+'-'+altares.porId[id].version} altar={altares.porId[id]} actualizar={altares.actualizar} cerrar={() => setRevision(null)}
@@ -321,6 +328,8 @@ export default function Cola({ cola, inicial, pruebaId, cargando, error, recarga
       )}
 
       {filtro === 'altar' && !altares.error && <IndicadoresAltar altares={altares.porId} />}
+      {filtro === 'postales' && !impresos.error && <LotePostales
+        pedidos={filas.map(f=>impresos.porId[f.id]).filter(p=>p?.estado==='APROBADO')} actualizar={impresos.actualizar} />}
       {filtro === 'memopet' && !memopets.error && (
         <section className="studio-card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
           <div>

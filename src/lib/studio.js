@@ -27,31 +27,31 @@ export const AGENTES = [
   {
     clave: 'director', nombre: 'Director de arte', rol: 'Define el estilo', icono: Palette,
     color: '#8B5CF6', suave: '#EDE9FE',
-    descripcion: 'Decide cómo se va a ver cada pieza: colores, ambiente y ritmo, según la mascota y sus fotos.',
+    descripcion: 'Aplica la plantilla de cada pieza. En las postales combina el fondo elegido con el reverso de Camino al Cielo.',
     dial: { etiqueta: 'Libertad creativa', bajo: 'Fiel a la plantilla', alto: 'Propone variantes', inicial: 40 },
   },
   {
     clave: 'maquetador', nombre: 'Maquetador', rol: 'Arma las páginas', icono: LayoutTemplate,
     color: '#1A5CD8', suave: '#DBEAFE',
-    descripcion: 'Ubica cada foto en su página y la encuadra sin cortar caritas, orejas ni colas.',
+    descripcion: 'Encuadra cada foto según su marco. Protege el rostro y las orejas, incluso en las curvas de la huella y del corazón.',
     dial: { etiqueta: 'Variedad', bajo: 'Páginas parejas', alto: 'Cada página distinta', inicial: 50 },
   },
   {
     clave: 'redactor', nombre: 'Redactor', rol: 'Escribe los textos', icono: Feather,
     color: '#D97706', suave: '#FEF3C7',
-    descripcion: 'Pone títulos y dedicatorias con las palabras de la familia, y cuida la ortografía del nombre.',
+    descripcion: 'Usa el nombre de la ficha y los textos de cada diseño. Las postales y los afiches llevan frases fijas.',
     dial: { etiqueta: 'Extensión', bajo: 'Pocas palabras', alto: 'Textos largos', inicial: 30 },
   },
   {
     clave: 'revisor', nombre: 'Control de calidad', rol: 'Revisa todo', icono: ShieldCheck,
     color: '#059669', suave: '#D1FAE5',
-    descripcion: 'Antes de que lo veas, verifica nitidez, márgenes, nombres bien escritos y que no falte ninguna foto.',
+    descripcion: 'Comprueba la resolución de cada foto y señala problemas de luz o nitidez para que puedas revisarlos.',
     dial: { etiqueta: 'Rigor', bajo: 'Deja pasar detalles', alto: 'Devuelve todo', inicial: 70 },
   },
   {
     clave: 'preprensa', nombre: 'Preprensa', rol: 'Deja el archivo listo', icono: Printer,
     color: '#475569', suave: '#E2E8F0',
-    descripcion: 'Exporta el PDF de imprenta con sangrado, marcas de corte y la resolución correcta.',
+    descripcion: 'Prepara el PDF de impresión con las medidas de cada plantilla y organiza las copias en el papel.',
     dial: null,
   },
 ]
@@ -70,7 +70,8 @@ export const PIEZAS = [
   { clave: 'photobook',     nombre: 'Photobook',     lema: 'Tres diseños oficiales',           patron: /photo\s*book|fotolibro|foto aventura|álbum|album/i, etapa: 'disponible' },
   { clave: 'altar',         nombre: 'Altar de vida', lema: 'Retrato para imprimir',     patron: /\baltar\b/i,             etapa: 'disponible' },
   { clave: 'memopet',       nombre: 'Memopet',       lema: 'Corazón con guía de corte', patron: /\bmemo\s*pets?\b/i,       etapa: 'disponible' },
-  { clave: 'postales',      nombre: 'Postales',      lema: 'Para regalar y guardar',     patron: /postal/i,                etapa: 'proxima' },
+  { clave: 'postales',      nombre: 'Postales',      lema: 'Pareja con reverso común',  patron: /(?:^|[^\p{L}\p{N}_])postal(?:es)?(?![\p{L}\p{N}_])/iu, etapa: 'disponible' },
+  { clave: 'afiche',        nombre: 'Afiche',        lema: 'Huella y corazón',          patron: /(?:^|[^\p{L}\p{N}_])afiches?(?![\p{L}\p{N}_])/iu, etapa: 'disponible' },
   { clave: 'portarretrato', nombre: 'Portarretrato', lema: 'Su mejor foto, con dedicatoria', patron: /portarretrato|cristal/i, etapa: 'proxima' },
 ]
 
@@ -133,7 +134,7 @@ export const GENERAL_INICIAL = {
 }
 
 export function agentesIniciales() {
-  // El altar utiliza los seis controles y el photobook comparte el Curador.
+  // Los impresos utilizan los seis controles y el photobook comparte el Curador.
   return Object.fromEntries(AGENTES.map(a => [a.clave, {
     activo: true,
     nivel: 'equilibrado',

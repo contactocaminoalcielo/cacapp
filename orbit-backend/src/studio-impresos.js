@@ -1,0 +1,195 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { pool, log } from './db.js'
+import { despertarAltares } from './studio-altares.js'
+import { reglasRetrato } from './studio-retrato.js'
+import { ajustesValidos, elaborarImpreso, fondoPostal } from './impresos/motor.js'
+import { lotePostales } from './impresos/pdf.js'
+
+const uuid = s => typeof s==='string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(s)
+const clave = datos => createHash('sha256').update(JSON.stringify(datos)).digest('hex')
+const MAX_LOTE = 40*1024*1024
+
+// El primer campo del portal también aparece en la lista. Mantener el orden
+// que eligió la familia (en especial la foto central), incluso si hay repetidas.
+async function pedidos(db,ids=null,accion='lista') {
+  const archivo = {
+    pdf:', t.pdf AS binario',
+    prueba:', t.prueba AS binario',
+    lote:', CASE WHEN sum(octet_length(t.pdf)) OVER () <= '+MAX_LOTE+' THEN t.pdf END AS binario',
+  }[accion] || ''
+  const {rows} = await db.query(`
+    SELECT sr.id,sr.servicio_id AS servicio,m.id_mascota AS mascota,m.nombre,
+      CASE WHEN concat_ws(' ',r.nombre,r.nombre_cliente) ~* '\\mpostal(es)?\\M'
+           THEN 'postales' ELSE 'afiche' END AS pieza,
+      coalesce(sr.cantidad,1)::int AS cantidad,r.max_fotos,
+      sr.imagen_cliente_url AS primera,sr.imagenes_cliente_urls AS urls,
+      (SELECT oferta_id FROM public.oferta_respuestas o WHERE o.servicio_recordatorio_id=sr.id
+        AND o.servicio_id=s.id LIMIT 1) AS oferta,
+      ARRAY(SELECT DISTINCT l.url_nueva FROM public.produccion_imagen_log l
+        JOIN public.servicio_recordatorios otro ON otro.servicio_id=s.id AND otro.id<>sr.id
+        WHERE l.servicio_recordatorio_id=sr.id AND l.servicio_id=s.id AND l.cambiado_por IS NOT NULL
+          AND otro.origen IS DISTINCT FROM 'REMOVIDO' AND otro.estado<>'NA'
+          AND (l.url_nueva=otro.imagen_cliente_url OR l.url_nueva=ANY(otro.imagenes_cliente_urls))
+          AND (l.url_nueva=sr.imagen_cliente_url OR l.url_nueva=ANY(sr.imagenes_cliente_urls))
+        ORDER BY l.url_nueva) AS reutilizadas,
+      (SELECT valor FROM public.studio_config WHERE clave='agentes') AS config,
+      t.numero,t.version,t.fuente,t.foto_clave,t.estado,t.intentos,t.ajustes,t.encuadres,t.informe,t.motivo,
+      t.estado='GENERANDO' AND t.actualizado<now()-interval '20 minutes' AS interrumpido,
+      t.estado='ERROR' AND t.actualizado<now()-interval '2 minutes' AS reintentar
+      ${archivo}
+    FROM public.servicio_recordatorios sr
+    JOIN public.servicios s ON s.id=sr.servicio_id
+    JOIN public.recordatorios r ON r.id=sr.recordatorio_id
+    JOIN public.mascotas m ON m.id_mascota=s.mascota_id
+    LEFT JOIN LATERAL (SELECT * FROM public.studio_impresos WHERE item=sr.id ORDER BY numero DESC LIMIT 1) t ON true
+    WHERE ($1::uuid[] IS NULL OR sr.id=ANY($1))
+      AND sr.estado IN ('PENDIENTE','EN_PROCESO') AND sr.origen IS DISTINCT FROM 'REMOVIDO'
+      AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND s.fecha_ingreso >= DATE '2026-06-09'
+      AND r.requiere_imagen IS TRUE AND r.solo_nombre IS NOT TRUE AND r.max_fotos>0
+      AND concat_ws(' ',r.nombre,r.nombre_cliente) ~* '\\m(postal(es)?|afiches?)\\M'
+      AND concat_ws(' ',r.nombre,r.nombre_cliente) !~* 'photo\\s*book|fotolibro|foto aventura|álbum|album|\\m(altar|memo\\s*pets?)\\M'
+      AND coalesce(r.nombre,'') !~* 'memorial|short|video|youtube'
+    ORDER BY (t.estado='EN_COLA') DESC NULLS LAST,s.fecha_limite_entrega NULLS LAST,sr.id`,[ids])
+
+  return rows.map(r => {
+    r.fotos = (r.urls || []).filter(Boolean)
+    if (!r.fotos.length && r.primera) r.fotos.push(r.primera)
+    const reglas = reglasRetrato(r.config)
+    const fotos = clave([r.pieza,r.fotos])
+    if (r.foto_clave!==fotos) r.ajustes=null
+    const fuente = clave(['impresos-v1',r.id,r.servicio,r.mascota,r.nombre,r.cantidad,
+      r.max_fotos,fotos,r.primera,r.oferta,r.reutilizadas,reglas.equipo,reglas.humana])
+    const vigente = r.fuente===fuente
+    if (r.interrumpido) {
+      r.estado='ERROR'
+      r.motivo='Se interrumpió la generación.'
+      r.reintentar=true
+    }
+    const estado = r.fotos.length<r.max_fotos ? 'SIN_FOTO' : vigente ? r.estado : reglas.automatico ? 'PENDIENTE' : 'PAUSADO'
+    return {r,reglas,fuente,fotos,vigente,estado}
+  })
+}
+
+function resumen({r,estado,vigente}) {
+  return {id:r.id,pieza:r.pieza,nombre:r.nombre,cantidad:r.cantidad,estado,version:vigente ? r.version : null,
+    recibidas:r.fotos.length,esperadas:r.max_fotos,fondo:fondoPostal(r),ajustes:r.ajustes,
+    encuadres:vigente ? r.encuadres : null,informe:vigente ? r.informe : [],motivo:vigente ? r.motivo : null}
+}
+
+async function reservar(db,{r,fuente,fotos,vigente,estado},manual=false) {
+  if (!manual && estado==='EN_COLA') {
+    const {rowCount} = await db.query(`UPDATE public.studio_impresos SET estado='GENERANDO',actualizado=now()
+      WHERE item=$1 AND version=$2 AND estado='EN_COLA'
+      AND numero=(SELECT max(numero) FROM public.studio_impresos WHERE item=$1)`,[r.id,r.version])
+    return rowCount ? r.version : null
+  }
+  const version = randomUUID()
+  const {rowCount} = await db.query(`
+    INSERT INTO public.studio_impresos(item,numero,version,fuente,foto_clave,estado,ajustes,intentos)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(item,numero) DO NOTHING`,
+    [r.id,(r.numero || 0)+1,version,fuente,fotos,manual ? 'EN_COLA' : 'GENERANDO',r.ajustes,
+      vigente && !manual ? r.intentos+1 : 1])
+  return rowCount ? version : null
+}
+
+export async function procesarImpresos(db=pool, elaborar=elaborarImpreso) {
+  for (const pedido of await pedidos(db)) {
+    const {r,reglas,estado} = pedido
+    if (estado!=='EN_COLA' && !(reglas.automatico &&
+        (estado==='PENDIENTE' || (estado==='ERROR' && r.reintentar && r.intentos<3)))) continue
+    const version = await reservar(db,pedido)
+    if (!version) continue
+    const inicio = Date.now()
+    let salida
+    try {
+      salida = await elaborar(r,reglas)
+    } catch (e) {
+      log('[studio/impresos] generar',e.code || e.name)
+      salida = {estado:'ERROR',motivo:'No se pudo preparar el PDF. Comprueba las fotos y vuelve a intentar.'}
+    }
+    await db.query(`UPDATE public.studio_impresos SET estado=$3,informe=$4::jsonb,motivo=$5,
+      pdf=$6,prueba=$7,encuadres=$8::jsonb,duracion_ms=$9,actualizado=now(),
+      aprobado_en=CASE WHEN $3='APROBADO' THEN now() END
+      WHERE item=$1 AND version=$2 AND estado='GENERANDO'`,
+      [r.id,version,salida.estado,JSON.stringify(salida.informe || []),salida.motivo,salida.pdf,salida.prueba,
+        JSON.stringify(salida.encuadres || []),Date.now()-inicio])
+    return 1
+  }
+  return 0
+}
+
+export function rutasImpresos(app,auth,rol,db=pool) {
+  const base = '/studio/impresos'
+  const taller = rol('ADMIN','COORDINADOR')
+  const produccion = rol('ADMIN','COORDINADOR','PRODUCTOR')
+  const cambio = res => res.status(409).json({error:'Cambió el pedido. Actualiza y revisa la versión vigente.'})
+  const ruta = (accion,fn) => async (req,res) => {
+    res.set('Cache-Control','private, no-store')
+    try {
+      if (!req.params.id) return await fn(null,req,res)
+      if (!uuid(req.params.id)) return res.status(400).json({error:'Identificador inválido.'})
+      const [p] = await pedidos(db,[req.params.id],accion)
+      if (!p) return res.status(404).json({error:'El pedido ya no está pendiente en Producción.'})
+      if (accion!=='detalle') {
+        const version = req.method==='POST' ? req.body?.version : req.query.version
+        if ((accion!=='generar' && !p.vigente) || (version ?? null)!==resumen(p).version) return cambio(res)
+      }
+      return await fn(p,req,res)
+    } catch (e) {
+      log('[studio/impresos]',accion,e.code || e.name)
+      return res.status(503).json({error:'No se pudo completar la operación en el taller de postales y afiches.'})
+    }
+  }
+  app.get(base,auth,taller,ruta('lista',async (_p,_req,res)=>res.json((await pedidos(db)).map(resumen))))
+  app.get(base+'/:id',auth,produccion,ruta('detalle',(p,_req,res)=>res.json(resumen(p))))
+  app.post(base+'/:id/generar',auth,taller,ruta('generar',async (p,req,res)=>{
+    if (!['PAUSADO','PENDIENTE','ERROR','BLOQUEADO','REVISION'].includes(p.estado)) return cambio(res)
+    if (req.body?.ajustes!==undefined) {
+      if (p.estado!=='REVISION' || !ajustesValidos(req.body.ajustes,p.r))
+        return res.status(400).json({error:'Revisa los ajustes de las fotos.'})
+      p.r.ajustes = req.body.ajustes
+    }
+    const version = await reservar(db,p,true)
+    if (!version) return cambio(res)
+    void despertarAltares(db)
+    res.status(202).json({estado:'EN_COLA',version})
+  }))
+  app.post(base+'/:id/aprobar',auth,taller,ruta('aprobar',async (p,req,res)=>{
+    const {rowCount} = await db.query(`UPDATE public.studio_impresos SET estado='APROBADO',
+      aprobado_por=$3,aprobado_en=now(),actualizado=now()
+      WHERE item=$1 AND version=$2 AND estado='REVISION'
+        AND numero=(SELECT max(numero) FROM public.studio_impresos WHERE item=$1)`,
+      [p.r.id,p.r.version,req.personal.id])
+    return rowCount ? res.json({estado:'APROBADO'}) : cambio(res)
+  }))
+  app.get(base+'/:id/prueba',auth,taller,ruta('prueba',(p,_req,res)=>{
+    if (!p.r.binario) return cambio(res)
+    res.type('image/jpeg').send(p.r.binario)
+  }))
+  app.get(base+'/:id/pdf',auth,produccion,ruta('pdf',(p,_req,res)=>{
+    if (p.estado!=='APROBADO' || !p.r.binario) return cambio(res)
+    res.set('Content-Disposition','attachment; filename="'+p.r.pieza+'-'+p.r.id+'.pdf"')
+    res.type('application/pdf').send(p.r.binario)
+  }))
+
+  let ocupado=false
+  app.post(base+'/lote',auth,produccion,ruta('lote',async (_p,req,res)=>{
+    const items = req.body?.items
+    if (!Array.isArray(items) || items.length<2 || items.length>4 ||
+        !items.every(i=>uuid(i?.id) && uuid(i.version)) || new Set(items.map(i=>i.id.toLowerCase())).size!==items.length)
+      return res.status(400).json({error:'Elige de dos a cuatro pedidos distintos de postales.'})
+    if (ocupado) return res.status(503).json({error:'Hay otro lote en preparación. Inténtalo en unos segundos.'})
+    ocupado=true
+    try {
+      const actuales = await pedidos(db,items.map(i=>i.id),'lote')
+      const lote = items.map(i=>actuales.find(p=>p.r.id===i.id.toLowerCase()))
+      if (lote.some((p,i)=>p?.estado!=='APROBADO' || p.r.pieza!=='postales' || p.r.version!==items[i].version))
+        return cambio(res)
+      if (lote.some(p=>!p.r.binario) || lote.reduce((n,p)=>n+p.r.cantidad,0)>40)
+        return res.status(413).json({error:'Divide el lote en grupos de hasta 40 parejas y 40 MB.'})
+      const pdf = await lotePostales(lote.map(p=>p.r))
+      res.set('Content-Disposition','attachment; filename="postales.pdf"')
+      res.type('application/pdf').send(pdf)
+    } finally { ocupado=false }
+  }))
+}

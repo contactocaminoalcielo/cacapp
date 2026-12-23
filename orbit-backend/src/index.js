@@ -46,6 +46,7 @@ import {
 import { estadoPdf } from './pdf.js'
 import { despertarAltares, rutasAltares } from './studio-altares.js'
 import { rutasMemopets } from './studio-memopets.js'
+import { rutasImpresos } from './studio-impresos.js'
 import { certificadoEntregaPdf } from './pdf-plantillas/certificado-entrega.js'
 import { cedulaMascotaPdf } from './pdf-plantillas/cedula-mascota.js'
 import { datosPortalPlanta, guardarEleccionPlanta, enviarAvisoPlanta, responderRestosVisita,
@@ -267,9 +268,10 @@ app.post('/compras-recordatorios/:id/entrega',       requireAuth, rolCompras,  p
 app.post('/compras-recordatorios/entregas/:entregaId/completar', requireAuth,
   requireRol('COORDINADOR', 'ADMIN', 'TECNICO', 'MENSAJERO'), completarEntregaCompra)
 
-// Orbit Studio (migr. 258 y 266). Aprobación en Studio, descarga en Producción.
+// Orbit Studio (migr. 258, 266 y 267). Aprobación en Studio, descarga en Producción.
 rutasAltares(app, requireAuth, requireRol)
 rutasMemopets(app, requireAuth, requireRol)
+rutasImpresos(app, requireAuth, requireRol)
 
 // ── Cédulas dentro de Orbit (migr. 229): tablero propio y ajustes de una cédula ──
 // Leen y ajustan los mismos que producen la cédula; cobrar sigue siendo
@@ -1901,7 +1903,7 @@ app.get('/portal/imagenes/:codigo', async (req, res) => {
 app.post('/portal/imagenes/:codigo', async (req, res) => {
   try {
     const r = await recibirImagenesPortal({ codigo: req.params.codigo, payload: req.body || {}, contexto: contextoPeticion(req) })
-    // Tras el COMMIT, un solo aviso despierta el taller de altares y Memopets.
+    // Tras el COMMIT, un solo aviso despierta todos los talleres de impresión.
     if (r.body?.recibido) void despertarAltares()
     res.status(r.status).json(r.body)
   } catch (e) {

@@ -1,10 +1,14 @@
 // Studio › Diseños. A la izquierda se decide cómo es la pieza; a la derecha se
 // ve el resultado al instante.
 import { useEffect, useState } from 'react'
-import { BookOpen, Check, Ruler } from 'lucide-react'
+import { ArrowRight, BookOpen, Check, Printer, Ruler, SlidersHorizontal } from 'lucide-react'
 import { ESTILOS, FORMATOS, PALETAS, TIPOGRAFIAS } from '@/lib/studio'
-import { ArtePieza, Interruptor } from './ui'
+import { ArtePieza, Huella, Interruptor, MuestraAfiche } from './ui'
 import { ALTO, ANCHO } from '../../../orbit-backend/src/memopet-geometria.js'
+import { postales } from '../../../orbit-backend/pdf/impresos/plantillas.json'
+import dorado from '../../../orbit-backend/pdf/impresos/dorado.jpg'
+import marmol from '../../../orbit-backend/pdf/impresos/marmol.jpg'
+import reverso from '../../../orbit-backend/pdf/impresos/reverso.jpg'
 import { Button } from '@/components/ui/button'
 import VistaLibro, { VISTAS } from './VistaLibro'
 import BarraGuardar from './BarraGuardar'
@@ -62,6 +66,82 @@ function DisenoMemopet({ abrirCola, sucio }) {
   )
 }
 
+function MuestraPostales() {
+  const [vista, cambiarVista] = useState(0)
+  const variantes = ['Dorado', 'Mármol', 'Reverso']
+  const marco = postales.plantillas[vista]
+  const w = postales.w / postales.columnas, h = postales.h / postales.filas
+  return (
+    <figure className="space-y-5 rounded-2xl bg-[#EEF2F9] p-4 sm:p-6">
+      <div className="flex flex-wrap justify-center gap-1" role="group" aria-label="Ver una cara o fondo de las postales">
+        {variantes.map((titulo,i) => (
+          <button key={titulo} type="button" aria-pressed={vista===i} onClick={() => cambiarVista(i)}
+            className={`min-h-11 cursor-pointer rounded-xl px-3 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${vista===i
+              ? 'bg-[#0B1D4F] text-white' : 'bg-white text-[#1A5CD8] hover:bg-blue-50'}`}>
+            {titulo}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))] justify-items-center gap-3">
+        {postales.mensajes.map((frase,i) => (
+          <svg key={i} role="img" aria-label={marco ? `Postal ${i+1} de Luna. ${frase}` : 'Reverso de Camino al Cielo'}
+            className="w-full max-w-96 shadow-md" viewBox={`0 0 ${w} ${h}`}>
+            <image href={[dorado,marmol,reverso][vista]} width={w} height={h} preserveAspectRatio="none" />
+            {marco && <g textAnchor="middle">
+              <rect x={marco.x} y={marco.y} width={marco.w} height={marco.h} rx={marco.radio}
+                fill={i===0 ? '#246D68' : '#35587E'} />
+              <Huella x={w/2} y={marco.y+marco.h*.39} s={2.8} fill="#fff" rot={i===0 ? -12 : 12} />
+              <text x={w/2} y={marco.y+marco.h*.74} fill="#fff" fontWeight="800" fontSize="24">Foto {i+1}</text>
+              <g fontFamily="Georgia,serif" fontStyle="italic" fill="#815C2E">
+                <text x={marco.nombre.x} y={marco.nombre.y} fontSize="26">Luna</text>
+                <text x={marco.frase.x} y={marco.frase.y} fontSize="16">{frase}</text>
+              </g>
+            </g>}
+          </svg>
+        ))}
+      </div>
+      <figcaption aria-live="polite" className="text-center text-xs text-slate-600">
+        {marco ? 'Vista de ejemplo. Elige el fondo de cada pedido en la cola.' : 'Las dos postales comparten el mismo reverso.'}
+      </figcaption>
+    </figure>
+  )
+}
+
+function DisenoImpreso({ pieza, abrirCola, sucio }) {
+  const postal = pieza==='postales'
+  return (
+    <section className="studio-card grid min-w-0 items-center gap-6 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      {postal ? <MuestraPostales /> : (
+        <figure className="grid justify-items-center gap-4 rounded-2xl bg-[#EFF8F6] p-5">
+          <div className="w-full max-w-[304px] shadow-md"><MuestraAfiche /></div>
+          <figcaption className="text-center text-xs text-slate-600">Los números indican dónde va cada foto.</figcaption>
+        </figure>
+      )}
+      <div className="max-w-xl space-y-5 text-sm leading-6 text-slate-700">
+        <div>
+          <h2 className="font-serif text-2xl text-[#0B1D4F]">{postal ? 'Postales personalizadas' : 'Afiche de huella'}</h2>
+          <p className="mt-2">{postal
+            ? 'Cada copia incluye dos postales con el nombre de la ficha, una foto y una frase por postal.'
+            : 'El nombre de la ficha encabeza el afiche. La primera foto va en el centro de la huella y las cuatro siguientes forman los dedos. La sexta va en el corazón, bajo la frase «Te amaré por siempre».'}</p>
+        </div>
+        <div>
+          <h3 className="flex items-center gap-2 font-bold text-[#0B1D4F]"><SlidersHorizontal size={16} /> En la prueba</h3>
+          <p className="mt-1">Puedes elegir la foto de cada espacio, corregir el encuadre y ajustar luz, nitidez y color.{postal && ' Elige entre fondo dorado y mármol para la pareja.'}</p>
+        </div>
+        <div>
+          <h3 className="flex items-center gap-2 font-bold text-[#0B1D4F]"><Printer size={16} /> Al imprimir</h3>
+          <p className="mt-1">{postal
+            ? 'Una pareja por fila, hasta cuatro filas por hoja A3. Imprime al 100 % a doble cara y gira por el borde largo.'
+            : 'Usa papel de 29,7 × 43 cm en vertical. Imprime al 100 % y desactiva el ajuste a la página.'}</p>
+        </div>
+        <Button type="button" className="min-h-11" disabled={sucio} onClick={abrirCola}>
+          {postal ? 'Ver postales en la cola' : 'Ver afiches en la cola'} <ArrowRight size={16} />
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
   const [borrador, setBorrador] = useState(valor)
   useEffect(() => setBorrador(valor), [valor])
@@ -101,7 +181,8 @@ export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
         })}
       </div>
 
-      {seleccion === 'memopet' ? <DisenoMemopet abrirCola={() => irA('cola', 'memopet')} sucio={sucio} /> :
+      {['postales','afiche'].includes(seleccion) ? <DisenoImpreso pieza={seleccion} abrirCola={() => irA('cola', seleccion)} sucio={sucio} /> :
+      seleccion === 'memopet' ? <DisenoMemopet abrirCola={() => irA('cola', 'memopet')} sucio={sucio} /> :
       seleccion === 'altar' ? <DisenoAltar estilo={borrador.altar.estilo}
         cambiar={estilo => setBorrador(b => ({...b,altar:{...b.altar,estilo}}))}
         abrirCola={() => irA('cola','altar')} sucio={sucio} /> :

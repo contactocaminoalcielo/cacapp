@@ -2,6 +2,7 @@
 // y las ilustraciones. Todo dibujado en SVG/CSS — sin imágenes que cargar.
 import { Minus, Plus } from 'lucide-react'
 import { ALTO, ANCHO, CORAZON } from '../../../orbit-backend/src/memopet-geometria.js'
+import { afiche } from '../../../orbit-backend/pdf/impresos/plantillas.json'
 
 // ─── Interruptor ─────────────────────────────────────────────────────────────
 export function Interruptor({ activo, onChange, etiqueta, color = '#1A5CD8', disabled = false }) {
@@ -172,6 +173,31 @@ export function ArteHero() {
   )
 }
 
+// La silueta y la posición de cada número siguen los espacios del PDF.
+export function MuestraAfiche({ miniatura = false, color = '#166860' }) {
+  const { w, h, marco, fotos, frase, nombre } = afiche
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className={miniatura ? 'h-full w-full' : 'h-auto w-full'}
+      aria-hidden={miniatura} role="img" aria-label="Afiche de ejemplo con cinco fotos en la huella y una en el corazón">
+      <rect width={w} height={h} fill="#fff" />
+      <rect x={marco.x} y={marco.y} width={marco.w} height={marco.h} fill="none"
+        stroke={miniatura ? color : afiche.color} strokeWidth={marco.grosor} />
+      <g textAnchor="middle" fontWeight="900" fill={afiche.color}>
+        <text x={nombre.x} y={nombre.y} fontSize={nombre.size}>Luna</text>
+        {fotos.map((f,i) => (
+          <g key={f.id}>
+            <path d={f.borde} fill={f.color} />
+            <path d={f.clip} fill={i===5 ? '#B74954' : color} />
+            {!miniatura && <text x={f.x+f.w/2} y={f.y+f.h*.56} dominantBaseline="central"
+              fill="#fff" fontSize={Math.min(80,f.w*.44)}>{i+1}</text>}
+          </g>
+        ))}
+        <text x={frase.x} y={frase.y} fontSize={frase.size}>{frase.texto}</text>
+      </g>
+    </svg>
+  )
+}
+
 /** Miniatura de cada pieza. `c` = color principal, `s` = su versión suave. */
 export function ArtePieza({ pieza, c = '#1A5CD8', s = '#DBEAFE' }) {
   const marco = { viewBox: '0 0 160 104', className: 'h-full w-full', 'aria-hidden': true }
@@ -216,6 +242,7 @@ export function ArtePieza({ pieza, c = '#1A5CD8', s = '#DBEAFE' }) {
       </g>
     </svg>
   )
+  if (pieza === 'afiche') return <MuestraAfiche miniatura color={c} />
   if (pieza === 'postales') return (
     <svg {...marco}>
       <ellipse cx="80" cy="92" rx="52" ry="4.5" fill="#0B1D4F" opacity=".07" />
@@ -225,12 +252,10 @@ export function ArtePieza({ pieza, c = '#1A5CD8', s = '#DBEAFE' }) {
       </g>
       <g transform="rotate(6 80 54)">
         <rect x="34" y="22" width="92" height="62" rx="6" fill="#fff" stroke={s} strokeWidth="1.5" />
-        <rect x="40" y="28" width="44" height="50" rx="3" fill={c} opacity=".85" />
-        <Huella x="62" y="54" s="1" fill="#fff" />
-        <rect x="104" y="28" width="16" height="18" rx="2" fill="#F5C842" />
-        <rect x="90" y="54" width="30" height="3" rx="1.5" fill={s} />
-        <rect x="90" y="62" width="30" height="3" rx="1.5" fill={s} />
-        <rect x="90" y="70" width="20" height="3" rx="1.5" fill={s} />
+        <rect x="46" y="29" width="68" height="40" rx="7" fill={c} opacity=".85" />
+        <Huella x="80" y="50" s="1.15" fill="#fff" />
+        <rect x="67" y="72" width="26" height="3" rx="1.5" fill={c} />
+        <rect x="54" y="77" width="52" height="2" rx="1" fill={s} />
       </g>
     </svg>
   )
