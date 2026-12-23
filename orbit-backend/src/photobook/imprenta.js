@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import path from 'node:path'
 import os from 'node:os'
 import sharp from 'sharp'
+import { colorImprenta, separarFoto, perfilCMYK, prepararArteCMYK } from './color.js'
 import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, PDFName, PDFPage, decodePDFRawStream } from 'pdf-lib'
 import { CANTIDAD, DISENOS, variantes, recurso, planOficial, marcos, tiras } from './oficiales.js'
@@ -23,18 +24,13 @@ const num = v => {
 // sola vez por pedido. Los tres pliegos comparten estos JPEG sin recomprimir.
 async function tintas(fotos, tmp) {
   const pdf = await PDFDocument.load(await readFile(recurso('B', 'pdf')))
-  const intent = pdf.catalog.lookup(key('OutputIntents')).lookup(0)
-  const icc = decodePDFRawStream(intent.lookup(key('DestOutputProfile'))).decode()
+  const icc = perfilCMYK(pdf)
   const perfil = path.join(tmp, 'imprenta.icc')
   await writeFile(perfil, icc)
   const imagenes = []
   for (const f of fotos) {
     const buf = Buffer.from(f.src.slice(f.src.indexOf(',') + 1), 'base64')
-    const r = await sharp(buf).withIccProfile(perfil, { attach: false })
-      .jpeg({ quality: 94, chromaSubsampling: '4:4:4' }).toBuffer({ resolveWithObject: true })
-    // En Sharp 0.33 info.channels refleja la entrada al perfil, no siempre el JPEG final.
-    if ((await sharp(r.data).metadata()).space !== 'cmyk') throw new Error('No se pudo aplicar el perfil CMYK de imprenta')
-    imagenes.push(r.data)
+    imagenes.push(await separarFoto(buf, perfil))
   }
   return imagenes
 }
@@ -65,6 +61,7 @@ function pintarFoto(pos, m, indice) {
 async function componerPDF(variante, nombre, posiciones, imagenes, carpeta, tmp) {
   const estilo = DISENOS[variante]
   const doc = await PDFDocument.load(await readFile(recurso(variante, 'pdf')))
+  prepararArteCMYK(doc)
   doc.setTitle(nombre + ' | ' + estilo.titulo)
   const rot = await rotulo(doc, nombre, estilo)
   const fotos = []
@@ -91,6 +88,11 @@ async function componerPDF(variante, nombre, posiciones, imagenes, carpeta, tmp)
     return contenido
   })
   if (impresas.size !== CANTIDAD) throw new Error('El pliego no contiene las 29 fotos')
+  return guardarPliego(doc, textos, variante, carpeta, tmp)
+}
+
+async function guardarPliego(doc, textos, variante, carpeta, tmp) {
+  const caras = doc.getPages()
   await writeFile(path.join(carpeta, variante + '-pliego.pdf'), await doc.save())
 
   // La copia en orden de lectura solo se usa para renderizar la lámina.
@@ -159,7 +161,7 @@ export async function generarOficiales({ fotos, nombre, carpeta, progreso = asyn
       await progreso('Preparando la vista de ' + titulo)
       await lamina(libro, path.join(carpeta, v + '-lamina.jpg'), tmp)
       const detalle = posiciones.map(({ pag, foto, dpi }) => ({ pag, foto, dpi }))
-      versiones[v] = { titulo, paginas: plan.length, plan, sobrantes: [], cortes: [],
+      versiones[v] = { titulo, color: colorImprenta, paginas: plan.length, plan, sobrantes: [], cortes: [],
         ajustadas: posiciones.filter(p => p.entera).map(({ pag, foto }) => ({ pag, foto })),
         baja_resolucion: detalle.filter(p => p.dpi < 150), resolucion: detalle }
     }
