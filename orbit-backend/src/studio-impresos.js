@@ -160,7 +160,7 @@ export function rutasImpresos(app,auth,rol,db=pool) {
   }))
   app.post(base+'/:id/aprobar',auth,taller,ruta('aprobar',async (p,req,res)=>{
     const {rowCount} = await db.query(`UPDATE public.studio_impresos SET estado='APROBADO',
-      aprobado_por=$3,aprobado_en=now(),actualizado=now()
+      aprobado_por=$3,aprobado_en=now()
       WHERE item=$1 AND version=$2 AND estado='REVISION'
         AND numero=(SELECT max(numero) FROM public.studio_impresos WHERE item=$1)`,
       [p.r.id,p.r.version,req.personal.id])

@@ -21,7 +21,7 @@ import { RefreshCw, User, Cpu, Lock, Zap, CheckCircle2, Clock, Package, AlertCir
 import ModalPreparaEntrega from '@/components/delivery/ModalPreparaEntrega'
 import FotosDelCliente from '@/components/imagenes/FotosDelCliente'
 import { AltarProduccion } from './studio/Altar'
-import { MemopetProduccion } from './studio/Memopet'
+import { HojasMemopetsProduccion, MemopetProduccion } from './studio/Memopet'
 import { ImpresoProduccion, esImpreso } from './studio/Impresos'
 import { piezaDeFila } from '@/lib/studio'
 import FotoCofreRestos from '@/components/imagenes/FotoCofreRestos'
@@ -1167,6 +1167,7 @@ export default function Produccion() {
   const { alert: showAlert } = useConfirm()
   const { personalData } = useAuth()
   const esAdmin = personalData?.rol === 'ADMIN' || personalData?.rol === 'COORDINADOR'
+  const puedeImprimirMemopets = esAdmin || personalData?.rol === 'PRODUCTOR'
   const navigate = useNavigate()
   const [recordatorios, setRecordatorios] = useState([])
   // Líneas de compras SIN servicio (migr. 168). Estado aparte A PROPÓSITO:
@@ -1490,6 +1491,7 @@ export default function Produccion() {
                 <option value="">Todos los recordatorios</option>
                 {recOpciones.map(([id, nombre]) => <option key={id} value={id}>{nombre}</option>)}
               </Select>
+              {puedeImprimirMemopets && <HojasMemopetsProduccion />}
               <div className="flex gap-1 bg-surface2 rounded-[10px] p-1 border" style={{ borderColor: 'rgba(30,80,40,0.1)' }}>
                 {[
                   { key: 'pendientes', label: 'Pendientes' },

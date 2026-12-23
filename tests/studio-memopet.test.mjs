@@ -1,23 +1,65 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
+import { readFile } from 'node:fs/promises'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { transformWithOxc } from 'vite'
+import { ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, CORAZON } from '../orbit-backend/src/memopet-geometria.js'
 
 // Ejecutar la lógica real de Studio sin inicializar Supabase ni exigir una sesión.
+const editor = new URL('../src/pages/studio/Memopet.jsx', import.meta.url)
+const { code } = await transformWithOxc(await readFile(editor, 'utf8'), 'Memopet.jsx')
 const sustitutos = new Map([
   ['@/lib/supabase', 'export const db = {}'],
   ['@/lib/orbitApi', 'export const orbitApi = null, orbitApiBlob = null'],
-  ['lucide-react', 'export const Images=null, Palette=null, LayoutTemplate=null, Feather=null, ShieldCheck=null, Printer=null'],
+  ['lucide-react', 'export const Images=null, Palette=null, LayoutTemplate=null, Feather=null, ShieldCheck=null, Printer=null, CheckCircle2=null, Download=null, Move=null, RefreshCw=null, RotateCcw=null, SlidersHorizontal=null'],
+  ['@/components/ui/dialog', 'export const Modal = null'],
+  ['@/components/ui/button', 'export const Button = null'],
+  ['./HojaMemopets', 'export default null'],
 ])
 const modulos = registerHooks({
   resolve(id, contexto, siguiente) {
+    if (id === '@/lib/studio') return { shortCircuit: true, url: new URL('../src/lib/studio.js', import.meta.url).href }
     if (id === '@/lib/constants') return { shortCircuit: true, url: new URL('../src/lib/constants.js', import.meta.url).href }
     if (sustitutos.has(id)) return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(sustitutos.get(id)) }
     return siguiente(id, contexto)
   },
+  load(url, contexto, siguiente) {
+    if (url === editor.href) return { shortCircuit: true, format:'module', source:code }
+    return siguiente(url, contexto)
+  },
 })
 const { db } = await import('@/lib/supabase')
 const { PIEZAS, armarPiezas, piezaDeFila, cargarCola } = await import('../src/lib/studio.js')
+const { Marco } = await import(editor.href)
 modulos.deregister()
+
+test('El marco y la guía muestran una sola foto proporcionada, sin relleno ni huecos al arrastrar', () => {
+  const izquierda = (ANCHO - FOTO_ANCHO)/2
+  const arriba = (ALTO - FOTO_ALTO)/2
+  for (const aspecto of [1/6, .75, 1, FOTO_ANCHO/FOTO_ALTO, 2, 6]) {
+    for (const zoom of [.2, 1, 1.5, 3]) for (const borde of [-1000, 50, 1000]) {
+      const encuadre = { aspecto, zoom, x:borde, y:100-borde }
+      const vista = guia => renderToStaticMarkup(createElement(Marco, { original:'blob:foto', nombre:'Luna', encuadre, guia }))
+      const marco = vista(false), guia = vista(true)
+      assert.match(marco, /clip-path=/)
+      assert.doesNotMatch(guia, /clip-path=/)
+      for (const svg of [marco, guia]) {
+        assert.equal(svg.match(/<image /g)?.length, 1)
+        assert.doesNotMatch(svg, /<filter|feGaussianBlur|NaN|Infinity/)
+        assert.ok(svg.includes(CORAZON))
+        assert.ok(svg.includes(`viewBox="${izquierda} ${arriba} ${FOTO_ANCHO} ${FOTO_ALTO}"`))
+        const imagen = svg.match(/<image [^>]+>/)[0]
+        const { x, y, width, height } = Object.fromEntries(
+          Array.from(imagen.matchAll(/(x|y|width|height)="([^"]+)"/g), ([,k,v]) => [k,Number(v)]))
+        assert.ok(Math.abs(width/height - aspecto) < 1e-8)
+        assert.ok(x <= izquierda + 1e-8 && y <= arriba + 1e-8)
+        assert.ok(x + width >= izquierda + FOTO_ANCHO - 1e-8 && y + height >= arriba + FOTO_ALTO - 1e-8)
+      }
+    }
+  }
+})
 
 const pieza = (id, nombre, nombre_cliente) => ({ id, nombre, nombre_cliente, requiere_imagen: true, max_fotos: 1 })
 const catalogo = [

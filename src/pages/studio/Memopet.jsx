@@ -6,7 +6,9 @@ import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import {
   ANCHO, ALTO, CORAZON, FOTO_ANCHO, FOTO_ALTO, colocarFoto, completaMemopet,
+  limitarEncuadre, limitesEncuadre, ZOOM_MIN, ZOOM_MAX,
 } from '../../../orbit-backend/src/memopet-geometria.js'
+import HojaMemopets from './HojaMemopets'
 
 export const TITULOS_MEMOPET = {
   SIN_FOTO:'Esperando foto', PENDIENTE:'Turno nocturno', EN_COLA:'En cola', PAUSADO:'Generar', GENERANDO:'Generando…',
@@ -16,7 +18,6 @@ export const TITULOS_MEMOPET = {
 const base = '/studio/memopets/'
 const copias = n => n === 1 ? '1 copia' : n + ' copias'
 const paraImprimir = 'Imprime en A4 al 100 %, sin ajustar a la página. Recorta por la línea del corazón.'
-const referencia = ({ id, version }) => ({ id, version })
 const archivo = (m, tipo) => base + m.id + '/' + tipo + '?version=' + encodeURIComponent(m.version)
 
 function useDescarga(actualizar) {
@@ -84,60 +85,9 @@ export function MemopetProduccion({ id, foto }) {
   </div>
 }
 
-function SeleccionLote({ aprobados, actualizar, cerrar }) {
-  const [items, setItems] = useState([])
-  const [busqueda, setBusqueda] = useState('')
-  const { descargar, ocupado, error, limpiarError } = useDescarga(actualizar)
-  function elegir(nuevos) {
-    limpiarError()
-    setItems(nuevos)
-  }
-  // El sondeo puede traer una nueva prueba mientras se prepara la hoja.
-  // Nunca sustituir silenciosamente una versión marcada por otra.
-  const elegidos = items.map(i => aprobados.find(m => i.id === m.id && i.version === m.version))
-  const cambio = elegidos.some(m => !m)
-  const total = elegidos.reduce((n, m) => n + (m?.cantidad || 0), 0)
-  const hojas = Math.ceil(total / 8)
-  const filtro = busqueda.trim().toLocaleLowerCase()
-  const visibles = aprobados.filter(m => [m.nombre, m.contacto].join(' ').toLocaleLowerCase().includes(filtro))
-
-  return <Modal open title="Imprimir lote de Memopets" onClose={cerrar}>
-    <div className="space-y-3 text-sm text-slate-700">
-      <p>Selecciona hasta 8 pedidos aprobados y 40 copias en total. Se incluyen todas las copias de cada pedido en el orden que marques.</p>
-      {(aprobados.length > 8 || busqueda) && <input type="search" aria-label="Buscar por mascota o contacto"
-        className="min-h-11 w-full rounded-lg border border-slate-300 px-3 text-base" placeholder="Buscar por mascota o contacto"
-        value={busqueda} onChange={e => setBusqueda(e.target.value)}/>}
-      <div role="group" aria-label="Memopets aprobados" className="max-h-[40vh] space-y-1.5 overflow-y-auto p-1">
-        {!visibles.length && <p role="status">No hay pedidos aprobados para mostrar.</p>}
-        {visibles.map(m => {
-          const orden = elegidos.indexOf(m)
-          const marcado = orden >= 0
-          const limite = items.length >= 8 || total + m.cantidad > 40
-          return <label key={m.id} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border p-3 has-disabled:cursor-default has-disabled:opacity-60 ${marcado ? 'border-blue-600 bg-blue-50' : 'border-slate-200'}`}>
-            <input type="checkbox" className="size-5 shrink-0 accent-blue-700" checked={marcado} disabled={ocupado || cambio || (!marcado && limite)}
-              onChange={() => elegir(marcado ? items.filter(i => i.id !== m.id) : [...items, referencia(m)])}/>
-            <span className="min-w-0 flex-1 break-words">
-              <strong className="block text-[#0B1D4F]">{marcado && (orden+1)+'. '}{m.nombre}</strong>
-              <span className="text-xs tabular-nums">{m.contacto} · #{m.id.slice(0,8)}</span>
-            </span>
-            <span className="text-xs font-semibold">{copias(m.cantidad)}</span>
-          </label>
-        })}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-slate-200 pt-2">
-        {cambio ? <p role="alert" className="text-amber-900">Cambió un pedido. Limpia la selección y vuelve a elegir.</p>
-          : <strong role="status" className="text-[#0B1D4F]">{items.length} de 8 pedidos · {copias(total)} · {hojas === 1 ? '1 hoja' : hojas+' hojas'}</strong>}
-        <Button type="button" variant="ghost" className="min-h-11 text-slate-700" disabled={ocupado || !items.length}
-          onClick={() => elegir([])}>Limpiar selección</Button>
-      </div>
-      <p className="text-[13px]">{paraImprimir}</p>
-      <Button type="button" className="min-h-11 w-full" disabled={ocupado || !items.length || cambio}
-        onClick={() => descargar(null, items)}>
-        <Download size={16}/>{ocupado ? 'Preparando PDF…' : 'Descargar PDF del lote'}
-      </Button>
-      {error && <p role="alert" className="text-red-700">{error}</p>}
-    </div>
-  </Modal>
+function SeleccionLote({ aprobados, actualizar, cerrar, cargando, fallo }) {
+  const descarga = useDescarga(actualizar)
+  return <HojaMemopets {...{aprobados,actualizar,cerrar,cargando,fallo,descarga}}/>
 }
 
 export function LoteMemopets({ memopets, actualizar }) {
@@ -145,13 +95,35 @@ export function LoteMemopets({ memopets, actualizar }) {
   const aprobados = memopets.filter(m => m.estado === 'APROBADO' && m.version)
   return <>
     <Button type="button" className="min-h-11" disabled={!aprobados.length} onClick={() => setAbierto(true)}>
-      <Printer size={16}/> {aprobados.length ? 'Imprimir lote' : 'Sin pedidos aprobados'}
+      <Printer size={16}/> {aprobados.length ? 'Armar hojas A4 ('+aprobados.length+')' : 'Sin pedidos aprobados'}
     </Button>
     {abierto && <SeleccionLote aprobados={aprobados} actualizar={actualizar} cerrar={() => setAbierto(false)}/>}
   </>
 }
 
-function useOriginal(ruta) {
+export function HojasMemopetsProduccion() {
+  const [abierto, setAbierto] = useState(false)
+  const [intento, setIntento] = useState(0)
+  const [lista, setLista] = useState({})
+  useEffect(() => {
+    if (!abierto) return
+    const ctrl = new AbortController()
+    setLista({cargando:true})
+    orbitApi(base+'imprimibles', {signal:ctrl.signal})
+      .then(aprobados => { if (!ctrl.signal.aborted) setLista({aprobados}) })
+      .catch(e => { if (!ctrl.signal.aborted) setLista({fallo:e.message}) })
+    return () => ctrl.abort()
+  }, [abierto, intento])
+  return <>
+    <Button type="button" variant="secondary" className="min-h-11" onClick={() => { setLista({cargando:true}); setAbierto(true) }}>
+      <Printer size={16}/> Armar hojas de Memopets
+    </Button>
+    {abierto && <SeleccionLote {...lista} actualizar={() => setIntento(i=>i+1)}
+      cerrar={() => { setAbierto(false); setLista({}) }}/>}
+  </>
+}
+
+export function useOriginal(ruta) {
   const [foto, setFoto] = useState(null)
   useEffect(() => {
     if (!ruta) return
@@ -172,52 +144,46 @@ function useOriginal(ruta) {
   return foto?.ruta === ruta ? foto : null
 }
 
-// El centro de la imagen se expresa en porcentajes del corazón, no del papel.
-const fondo = { x:(ANCHO-FOTO_ANCHO)/2, y:(ALTO-FOTO_ALTO)/2, width:FOTO_ANCHO, height:FOTO_ALTO }
-const limitar = (n, min, max) => Math.min(max, Math.max(min, n))
-function limites(encuadre) {
-  const { ancho, alto } = colocarFoto(encuadre)
-  // El centro del marco siempre queda cubierto por la foto nítida.
-  const lado = relacion => Math.min(350, Math.floor(49 * relacion))
-  const dx = lado(ancho / ANCHO), dy = lado(alto / ALTO)
-  return { x:[50-dx, 50+dx], y:[50-dy, 50+dy], zoom:[.1, 3] }
-}
+// Las dos vistas usan la misma foto y las coordenadas del PDF en milímetros.
+const areaFoto = [(ANCHO-FOTO_ANCHO)/2, (ALTO-FOTO_ALTO)/2, FOTO_ANCHO, FOTO_ALTO].join(' ')
+const desplazable = ([min,max]) => max-min > 1e-6
 
-function Marco({ original, nombre, encuadre, mover, guia }) {
+export function Marco({ original, nombre, encuadre, mover, guia }) {
   const uid = useId().replaceAll(':','')
   const arrastre = useRef(null)
-  const { x, y, ancho, alto } = colocarFoto(encuadre)
+  const posicion = limitarEncuadre(encuadre)
+  const { x, y, ancho, alto } = colocarFoto(posicion)
 
   function iniciar(e) {
     if (!mover || !e.isPrimary || e.button !== 0) return
-    e.currentTarget.setPointerCapture(e.pointerId)
     const escala = e.currentTarget.getBoundingClientRect().width / FOTO_ANCHO
-    arrastre.current = { x:e.clientX, y:e.clientY, inicio:encuadre, escala }
+    if (!escala) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    arrastre.current = { x:e.clientX, y:e.clientY, posicion, escala }
   }
   function arrastrar(e) {
     const p = arrastre.current
     if (!p || !mover || !e.currentTarget.hasPointerCapture(e.pointerId)) return
-    mover({
-      ...p.inicio,
-      x:p.inicio.x + (e.clientX-p.x) * 100 / (p.escala*ANCHO),
-      y:p.inicio.y + (e.clientY-p.y) * 100 / (p.escala*ALTO),
+    // Partir siempre de la última posición permitida para poder volver desde
+    // un borde de inmediato aunque el puntero se haya salido de la imagen.
+    const siguiente = limitarEncuadre({
+      ...p.posicion,
+      x:p.posicion.x + (e.clientX-p.x) * 100 / (p.escala*ANCHO),
+      y:p.posicion.y + (e.clientY-p.y) * 100 / (p.escala*ALTO),
     })
+    arrastre.current = { x:e.clientX, y:e.clientY, posicion:siguiente, escala:p.escala }
+    if (p.posicion.x !== siguiente.x || p.posicion.y !== siguiente.y) mover(siguiente)
   }
 
   return <svg role="img" aria-label={guia ? 'Guía de corte de '+nombre : nombre+' dentro del corazón'}
-    viewBox={[fondo.x, fondo.y, FOTO_ANCHO, FOTO_ALTO].join(' ')}
+    viewBox={areaFoto}
     onPointerDown={iniciar} onPointerMove={arrastrar} onLostPointerCapture={() => { arrastre.current = null }}
-    className={`mx-auto block w-full max-w-[490px] select-none overflow-hidden drop-shadow-md ${mover ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}>
+    className={`mx-auto block w-full max-w-[490px] select-none overflow-hidden ${mover ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}>
     <defs>
       <clipPath id={uid+'-corazon'}><path d={CORAZON}/></clipPath>
-      <filter id={uid+'-fondo'} filterUnits="userSpaceOnUse" {...fondo} colorInterpolationFilters="sRGB">
-        <feGaussianBlur stdDeviation="1.5" edgeMode="duplicate"/>
-      </filter>
     </defs>
-    <g clipPath={guia ? undefined : 'url(#'+uid+'-corazon)'} pointerEvents="none">
-      <image href={original} {...fondo} preserveAspectRatio="xMidYMid slice" filter={'url(#'+uid+'-fondo)'}/>
-      <image href={original} x={x} y={y} width={ancho} height={alto} preserveAspectRatio="none"/>
-    </g>
+    <image href={original} x={x} y={y} width={ancho} height={alto} preserveAspectRatio="xMidYMid slice"
+      clipPath={guia ? undefined : 'url(#'+uid+'-corazon)'} pointerEvents="none"/>
     {guia && <>
       <path d={CORAZON} fill="none" stroke="white" strokeWidth=".26"/>
       <path d={CORAZON} fill="none" stroke="black" strokeWidth=".11"/>
@@ -225,10 +191,12 @@ function Marco({ original, nombre, encuadre, mover, guia }) {
   </svg>
 }
 
-function Controles({ encuadre, manual, cambiar, guardar, cancelar, ocupado, cambios }) {
-  const rangos = limites(encuadre)
+function Controles({ encuadre, rangos, manual, cambiar, guardar, cancelar, ocupado, cambios }) {
   function ajustar(clave, valor) {
-    if (clave !== 'zoom') return manual({ ...encuadre, [clave]:valor })
+    if (clave !== 'zoom') {
+      const [min,max] = rangos[clave]
+      return manual({ ...encuadre, [clave]:min + (max-min)*valor/100 })
+    }
     // Al ampliar, el punto del retrato que se veía en el centro queda en su sitio.
     const escala = valor / encuadre.zoom
     manual({ ...encuadre, zoom:valor, x:50+(encuadre.x-50)*escala, y:50+(encuadre.y-50)*escala })
@@ -236,23 +204,29 @@ function Controles({ encuadre, manual, cambiar, guardar, cancelar, ocupado, camb
   return <fieldset disabled={ocupado} className="min-w-0 space-y-2 text-sm">
     <legend className="mb-2 font-bold text-[#0B1D4F]">Ajustar foto</legend>
     {['zoom','x','y'].map((k,i) => {
-      const [min,max] = rangos[k]
+      const zoom = k === 'zoom'
+      const [min,max] = zoom ? [ZOOM_MIN, ZOOM_MAX] : rangos[k]
+      const fijo = !zoom && !desplazable(rangos[k])
+      // En los ejes, el 0 y el 100 son los extremos posibles para esta ampliación.
+      const posicion = zoom ? encuadre.zoom : fijo ? 50 : 100*(encuadre[k]-min)/(max-min)
       const titulo = ['Ampliación','Posición horizontal','Posición vertical'][i]
-      const valor = Math.round(encuadre[k] * (i ? 1 : 100))+' %'
+      const valor = fijo ? 'Centrada' : Math.round(posicion * (zoom ? 100 : 1))+' %'
       return <label key={k} className="block font-medium text-slate-700">
         <span className="flex justify-between">{titulo}<span className="tabular-nums">{valor}</span></span>
-        <input type="range" aria-label={titulo} aria-valuetext={valor} className="h-11 w-full cursor-pointer accent-[#174daa]"
-          min={min} max={max} step={i ? 1 : .01} value={encuadre[k]} onChange={e => ajustar(k,Number(e.target.value))}/>
+        <input type="range" aria-label={titulo} aria-valuetext={valor} disabled={fijo}
+          className="h-11 w-full cursor-pointer accent-[#174daa] disabled:cursor-default disabled:opacity-50"
+          min={zoom ? min : 0} max={zoom ? max : 100} step={zoom ? .01 : .1}
+          value={posicion} onChange={e => ajustar(k,Number(e.target.value))}/>
       </label>
     })}
     <div className="flex flex-wrap gap-1.5">
-      <Button type="button" variant="secondary" className="min-h-11 px-3 aria-pressed:border-blue-700 aria-pressed:bg-blue-50" aria-pressed={encuadre.modo === 'completa'}
-        onClick={() => cambiar({...completaMemopet(encuadre.aspecto),modo:'completa'})}>Foto completa</Button>
+      <Button type="button" variant="secondary" className="min-h-11 px-3"
+        onClick={() => cambiar({...completaMemopet(encuadre.aspecto),modo:'completa'})}>Centrar y ajustar</Button>
       <Button type="button" variant="ghost" className="min-h-11 px-3 text-slate-700" disabled={!cambios} onClick={() => cambiar(null)}>
         <RotateCcw size={14}/> Restablecer
       </Button>
     </div>
-    <p className="text-[13px] leading-5 text-slate-600">El espacio libre se rellena con la misma foto desenfocada. <strong>El informe de calidad se actualiza al generar la nueva prueba.</strong></p>
+    <p className="text-[13px] leading-5 text-slate-600">Al 100 % la foto cubre toda la guía. Amplía para moverla más. <strong>El informe de calidad se actualiza al generar la nueva prueba.</strong></p>
     <div className="flex flex-wrap gap-2 pt-1">
       <Button type="button" className="min-h-11 grow" disabled={!cambios} onClick={() => guardar(encuadre)}>Generar nueva prueba</Button>
       <Button type="button" variant="secondary" className="min-h-11 grow" onClick={cancelar}>Cancelar</Button>
@@ -303,13 +277,16 @@ function Prueba({ memopet, original, accion, ocupado, actualizar }) {
   const [editar, setEditar] = useState(false)
   const [borrador, setBorrador] = useState(null)
   const editando = editar && estado === 'REVISION'
-  const actual = (editando && borrador) || {...encuadre,modo:memopet.ajustes?.modo}
+  const actual = (editando && borrador) || limitarEncuadre(encuadre)
+  const rangos = limitesEncuadre(actual)
+  const horizontal = desplazable(rangos.x), vertical = desplazable(rangos.y)
+  const instruccion = horizontal && vertical ? 'Arrastra la foto para centrar el rostro.'
+    : horizontal ? 'Arrastra la foto a la izquierda o a la derecha.'
+    : vertical ? 'Arrastra la foto hacia arriba o hacia abajo.'
+    : 'Amplía la foto para poder desplazarla.'
 
   function manual(m) {
-    const zoom = limitar(m.zoom, .1, 3)
-    const rango = limites({...m,zoom})
-    setBorrador({ aspecto:encuadre.aspecto, modo:'manual', zoom,
-      x:limitar(m.x,...rango.x), y:limitar(m.y,...rango.y) })
+    setBorrador({ ...limitarEncuadre(m), modo:'manual' })
   }
   function generar({modo, x, y, zoom}) {
     const ajustes = modo === 'manual' ? {modo,x,y,zoom} : {modo,x:50,y:50,zoom:1}
@@ -325,15 +302,15 @@ function Prueba({ memopet, original, accion, ocupado, actualizar }) {
       <div className="rounded-2xl bg-[#f1f4f9] p-3 text-center sm:p-5">
         {guia && <p className="mx-auto max-w-[490px] break-words bg-white px-1 py-1.5 text-[13px] font-medium text-slate-950">{nombre} {contacto}</p>}
         <Marco original={original} nombre={nombre} guia={guia} encuadre={actual}
-          mover={editando && !ocupado ? manual : null}/>
+          mover={editando && !ocupado && (horizontal || vertical) ? manual : null}/>
         <p className="mt-3 flex items-center justify-center gap-2 text-xs leading-5 text-[#17365c]">
-          {editando ? <><Move size={15} className="shrink-0"/>Arrastra la foto para ajustar el encuadre.</>
+          {editando ? <><Move size={15} aria-hidden className="shrink-0"/>{instruccion}</>
             : guia ? 'El nombre y el teléfono quedan fuera del corte.'
             : 'Abertura del corazón · '+[ANCHO,ALTO].map(n => n.toFixed(2).replace('.',',')).join(' × ')+' mm'}
         </p>
       </div>
     </section>
-    {editando ? <Controles encuadre={actual} manual={manual} cambiar={setBorrador} guardar={generar} ocupado={ocupado} cambios={!!borrador}
+    {editando ? <Controles encuadre={actual} rangos={rangos} manual={manual} cambiar={setBorrador} guardar={generar} ocupado={ocupado} cambios={!!borrador}
       cancelar={() => { setBorrador(null); setEditar(false) }}/> :
       <div className="min-w-0 space-y-3 text-sm">
         <figure>
