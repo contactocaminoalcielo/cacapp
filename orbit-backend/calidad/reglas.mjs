@@ -11,6 +11,7 @@ export const motivos={
 }
 export function revision(datos,seleccion,resultado,job) {
   const {tipo,mascota,fecha,item,servicio_id,control_auto}=datos
+  if(resultado?.anterior || control_auto?.rescateAnterior)return 'Recuperación de un fallo anterior. Solo revisión privada.'
   if(!mascota || !/^[\p{L}\p{M} .’'-]{1,50}$/u.test(mascota.trim()))return motivos.datos
   if(!/^[a-f0-9]{64}$/.test(resultado?.digest||''))return motivos.fuente
   if(tipo==='MEMORIAL'){

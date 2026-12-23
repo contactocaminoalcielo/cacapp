@@ -2,12 +2,14 @@ import { useState, useEffect, useRef } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { db } from '@/lib/supabase'
 import { compressImage, sniffMime, extDeMime, MIMES_IMAGEN_OK } from '@/lib/imageUtils'
-import { portalDatos, portalRecibir, requiereImagen } from '@/lib/imagenes'
+import { portalDatos, portalRecibir, portalPermiso, requiereImagen } from '@/lib/imagenes'
 import { LOCALIDADES_BOGOTA } from '@/components/ui/localidad-select'
 import { Ilustracion, PAPEL, PAPEL2, TINTA, APAGADO, HONDO, VERDE, BORDE } from '@/components/portal/Botanica'
 import AvisoAusencia from '@/components/portal/AvisoAusencia'
 import { Camera, Check, ChevronLeft, Loader2, Send, X, Plus, Gift, Package, Smartphone, Heart } from 'lucide-react'
 import CasillaDatos from '@/components/CasillaDatos'
+import PermisoFotos from '@/components/portal/PermisoFotos'
+import { alcanceFotos, permisoFotos } from '@/lib/permisoFotos.mjs'
 import { VERSION as POLITICA_VERSION } from '@/lib/privacidad'
 import { limpiarYRecargar } from '@/lib/versionApp'
 
@@ -94,9 +96,8 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const [textos,      setTextos]     = useState({})
   const [comentarios, setComentarios]= useState('')
   const [entrega,     setEntrega]    = useState({ direccion: '', barrio: '', localidad: '', recibe: '', telefono: '', telefono_adicional: '', horarios: '' })
-  const [autorizo,    setAutorizo]   = useState(false)
-  const [privado, setPrivado] = useState(false)
-  const [sinYoutube,setSinYoutube] = useState(false)
+  const [eleccion, setEleccion] = useState(null)
+  const [modal, setModal] = useState(null)
   const [anticipados, setAnticipados]= useState(null)
   const [interes,     setInteres]    = useState({ quiere: false, recordatorio_id: '', texto: '' })
   const [catalogo,    setCatalogo]   = useState([])
@@ -176,14 +177,18 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const mascota      = servicio?.mascota || 'tu mascota'
   // Un recordatorio declinado ("no deseo") cuenta como resuelto: no exige fotos.
   const todoListo    = items.every(it => declinados.has(it.id) || itemListo(it, fotos, textos))
-  const ofreceIG = items.some(it => it.memorial_ig === true && !declinados.has(it.id))
-  // La aceptación anterior no ampara un texto distinto.
-  const tiposYT = ['VIDEO','SHORT'].filter(t => items.some(it=>it.youtube_tipo===t && !declinados.has(it.id)))
-  const mediosYT = tiposYT.map(t=>t==='VIDEO'?'la película':'el Short').join(' y ')
-  const ofrecePublico=!!mediosYT && tiposYT.every(t=>items.some(it=>it.youtube_tipo===t && it.youtube_publico && !declinados.has(it.id)))
-  const aceptaYT=!!mediosYT && !sinYoutube
-  const publicoYT=aceptaYT && ofrecePublico
-  useEffect(() => { setAutorizo(false) }, [ofreceIG,mediosYT,ofrecePublico])
+  const alcance = alcanceFotos(codigo, servicio?.id, items, declinados)
+  const digitales = items.filter(it => (it.digital_fotos || it.memorial_ig || it.youtube_tipo) && !declinados.has(it.id))
+  const autorizacion = permisoFotos(alcance, eleccion, POLITICA_VERSION)
+  const autorizo = !!autorizacion
+  const permiso = {
+    listo: !digitales.some(it => it.id === itemActual?.id) || autorizo,
+    abrir: el => {
+      if (digitales.some(it => it.id === itemActual?.id) && !autorizo) setModal({el,clave:alcance.clave})
+      else el?.click()
+    },
+  }
+  useEffect(() => { setEleccion(null); setModal(null) }, [alcance.clave])
   // Una oferta está resuelta si dijo que no, o si dijo que sí y ya subió lo suyo.
   function ofertaResuelta(of) {
     const r = ofertaResp[of.id]
@@ -239,6 +244,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
     if (!plantaLista) return ir(pasoPlanta)
     if (!entregaReqOk && pasoEntrega >= 0) return ir(pasoEntrega)
     if (!autorizo) {
+      if (digitales.length) { setModal({clave:alcance.clave}); return }
       casillaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       setAvisoAutoriza(n => n + 1)
     }
@@ -273,9 +279,8 @@ export default function FotosCliente({ codigo: codigoProp }) {
       const it = (r.items || []).map(x => ({ ...x, id: x.sr_id,
         recordatorios: { ...x.recordatorio, nombre: x.recordatorio?.nombre_cliente || x.recordatorio?.nombre } }))
       setItems(it)
-      setPrivado(false)
-      setSinYoutube(false)
-      setAutorizo(false)
+      setEleccion(null)
+      setModal(null)
       setIncluye(Array.isArray(r.incluye) ? r.incluye : [])
       setVioPortada(false)
       setDeclinados(new Set())
@@ -323,7 +328,8 @@ export default function FotosCliente({ codigo: codigoProp }) {
   // ── Subida segura de una imagen ─────────────────────────────────────────────
   // `carpeta` es el 2º segmento de la ruta (sr_id, o `oferta-<id>` cuando el
   // recordatorio todavía no existe porque lo crea el backend al recibir).
-  async function subirArchivo(carpeta, file) {
+  async function subirArchivo(carpeta, file, archivo) {
+    if (!autorizacion || (digitales.some(it => it.id === carpeta) && !archivo)) throw new Error('Revisa la autorización de las fotos.')
     const mime = await sniffMime(file)
     if (!MIMES_OK.includes(mime))
       throw new Error('Ese archivo no es una foto válida. Usa una imagen (JPG, PNG, WEBP o HEIC).')
@@ -332,7 +338,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
     if (blob.size > maxBytes)
       throw new Error(`La imagen supera ${limites.max_mb} MB. Intenta con otra foto.`)
     const ext  = extDeMime(blob.type === 'image/jpeg' ? 'image/jpeg' : mime)
-    const path = `${servicio.id}/${carpeta}/${crypto.randomUUID()}.${ext}`   // único → no sobrescribe
+    const path = `${servicio.id}/${carpeta}/${archivo || crypto.randomUUID()}.${ext}`   // único → no sobrescribe
     const { error } = await db.storage.from('fotos-clientes')
       .upload(path, blob, { upsert: false, contentType: blob.type || mime })
     if (error) {
@@ -348,16 +354,27 @@ export default function FotosCliente({ codigo: codigoProp }) {
 
   // ── Guardar (transaccional en el backend; el navegador no cambia estados) ───
   async function guardar() {
-    if (!puedeEnviar) return
+    if (!puedeEnviar || guardando) return
     setConfirmando(false)
     setGuardando(true)
     try {
+      let pase, archivos
+      if (digitales.length) {
+        const r = await portalPermiso(codigo, {autorizacion, declinados:[...declinados]})
+        if (r.ya_recibido) { setFase('ya_procesado'); return }
+        if (!r.ok || !r.pase) {
+          if (r.error === 'falta_autorizacion') { setEleccion(null); setModal({clave:alcance.clave}) }
+          throw new Error(r.mensaje || 'No se pudo comprobar la autorización. Tus fotos siguen en tu dispositivo.')
+        }
+        pase = r.pase
+        archivos = r.archivos
+      }
       const recordatorios = []
       for (const item of items) {
         if (declinados.has(item.id)) continue   // declinado: no se suben fotos
         const files = (fotos[item.id] || []).filter(Boolean)
         const urls  = []
-        for (const f of files) urls.push(await subirArchivo(item.id, f))
+        for (const f of files) urls.push(await subirArchivo(item.id, f, archivos?.[item.id]?.[urls.length]))
         recordatorios.push({ sr_id: item.id, urls, textos: textos[item.id] || {} })
       }
 
@@ -389,13 +406,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
         anticipados: preguntarAnticipados ? anticipados : undefined,
         adicional_interes: interes.quiere ? { recordatorio_id: interes.recordatorio_id || null, texto: interes.texto.trim() || null } : null,
         entrega: entregaLlena ? entrega : undefined,
-        autorizacion: {
-          aceptada: autorizo, politica_version: POLITICA_VERSION,
-          memorial_instagram: autorizo && ofreceIG && !privado,
-          modalidad_memorial: ofreceIG ? (privado ? 'PRIVADO' : 'INSTAGRAM') : null,
-          youtube_oculto: aceptaYT && !publicoYT, youtube_publico: publicoYT,
-          piezas_youtube: aceptaYT ? tiposYT : [],
-        },
+        autorizacion, pase,
         ofertas: ofertasPayload.length ? ofertasPayload : undefined,
         // Solo ids y cantidades: el precio de la segunda planta lo pone el backend.
         planta: hayPasoPlanta ? {
@@ -409,6 +420,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
       }
       const r = await portalRecibir(codigo, payload)
       if (r.ok || r.ya_recibido) { setPlazo(r.plazo || null); setFase('enviado'); return }
+      if (r.error === 'permiso_vencido') { setEleccion(null); setModal({clave:alcance.clave}); return }
       if (r.error === 'incompleto')
         throw new Error('Faltan imágenes o datos: ' + (r.faltantes || []).join(', '))
       if (r.error === 'entrega_incompleta')
@@ -508,7 +520,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
             <div className="max-w-lg mx-auto px-5 pt-7 pb-40">
               {paso === 0 && <AvisoAusencia aviso={ausencia} className="mb-6" />}
               {itemActual && (
-                <PasoItem
+                <PasoItem permiso={permiso}
                   item={itemActual}
                   mascota={mascota}
                   files={fotos[itemActual.id] || []}
@@ -520,7 +532,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
                 />
               )}
               {ofertaActual && (
-                <PasoOferta
+                <PasoOferta permiso={permiso}
                   key={ofertaActual.id}
                   oferta={ofertaActual}
                   mascota={mascota}
@@ -570,35 +582,15 @@ export default function FotosCliente({ codigo: codigoProp }) {
                   transition={{ duration: 0.45 }}
                   className="mt-5 rounded-2xl"
                   style={avisoAutoriza && !autorizo ? { boxShadow: '0 0 0 2px #B45309' } : undefined}>
-                  {ofreceIG && (
-                    <div className="mb-3 text-sm leading-5 text-[#2A2620]">
-                      <p aria-live="polite" className="font-semibold">
-                        {privado ? 'El memorial será privado.' : 'Compartir el memorial en Instagram es opcional.'}
-                      </p>
-                      <p className="mt-1">Recibirás el memorial de {mascota} en ambos casos. Puedes retirar tu permiso cuando quieras.</p>
-                      <button type="button" className="cac-foco min-h-11 font-semibold text-[#2F5D45] underline underline-offset-4"
-                        onClick={() => { setAutorizo(false); setPrivado(v => !v) }}>
-                        {privado ? 'Quiero permitir la publicación en Instagram' : 'Prefiero que sea privado'}
-                      </button>
-                    </div>
-                  )}
-                  {mediosYT && <div className="mb-3 text-sm leading-5 text-[#2A2620]">
-                    <p aria-live="polite" className="font-semibold">{sinYoutube?'Entrega privada sin YouTube':ofrecePublico?'YouTube público · opcional':'YouTube oculto · opcional'}</p>
-                    {sinYoutube ? <p>Recibirás {mediosYT} de forma privada.</p> : <p>
-                      Con tu autorización, subiremos {mediosYT} al canal de Camino al Cielo. {ofrecePublico
-                        ? 'Cualquier persona podrá encontrar y compartir las fotos, el nombre de tu mascota y las dedicatorias.'
-                        : 'Cualquiera con el enlace podrá verlo y compartirlo.'} Puedes retirar tu permiso cuando quieras.
-                    </p>}
-                    <button type="button" className="cac-foco min-h-11 font-semibold text-[#2F5D45] underline underline-offset-4"
-                      onClick={()=>{setAutorizo(false);setSinYoutube(v=>!v)}}>
-                      {sinYoutube?(ofrecePublico?'Permitir YouTube público':'Permitir YouTube oculto'):'Prefiero entrega privada sin YouTube'}
-                    </button>
-                  </div>}
-                  <CasillaDatos tono="portal" checked={autorizo} onChange={setAutorizo}
-                    textoTitular={!ofreceIG && !mediosYT ? undefined :
-                      'Autorizo a Camino al Cielo a tratar mis datos para prestar el servicio' +
-                      (ofreceIG && !privado ? ', a publicar el memorial de mi mascota sin personas ni datos familiares en Instagram público (@memorialcaminoalcielo)' : '') +
-                      (aceptaYT ? ', a subir '+mediosYT+' a YouTube en modo '+(publicoYT?'público':'oculto') : '') + ', conforme a la'} />
+                  {digitales.length ? <section className="rounded-2xl border border-[#E3DDCE] bg-white p-4 text-sm leading-6 text-[#243F32]">
+                    <h3 className="font-bold">{autorizo ? 'Permisos de tus fotos' : 'Falta confirmar el uso de las fotos'}</h3>
+                    {autorizo && <><p>Autorizaste la elaboración de los recuerdos de {mascota}.</p>
+                      {alcance.ig && <p>Memorial · Instagram público</p>}
+                      {!!alcance.piezas.length && <p>{alcance.piezas.map(t => t === 'VIDEO' ? 'Película' : 'Short').join(' y ')} · {alcance.publico ? 'YouTube público' : 'YouTube oculto'}</p>}
+                    </>}
+                    <button type="button" className="cac-foco min-h-11 font-semibold underline" disabled={guardando}
+                      onClick={() => setModal({clave:alcance.clave})}>{autorizo ? 'Cambiar permisos' : 'Revisar permisos'}</button>
+                  </section> : <CasillaDatos tono="portal" checked={autorizo} onChange={uso => setEleccion({clave:alcance.clave,uso})} />}
                 </motion.div>
               )}
             </div>
@@ -680,7 +672,10 @@ export default function FotosCliente({ codigo: codigoProp }) {
         </div>
       </div>
 
-      {confirmando && (
+      {modal && modal.clave === alcance.clave && <PermisoFotos key={modal.clave} mascota={mascota}
+        alcance={alcance} anterior={eleccion} elegir={!!modal.el} cancelar={() => setModal(null)}
+        confirmar={v => {setEleccion(v); setModal(null); if (modal.el?.isConnected) modal.el.click()}} />}
+      {confirmando && autorizo && (
         <ConfirmacionesEnvio
           mascota={mascota}
           items={items} fotos={fotos} declinados={declinados}
@@ -709,7 +704,7 @@ function iniTextos(rec) {
 // ── Captura reutilizable: fotos + campos de texto de UN recordatorio ─────────
 // La usan el paso de recordatorio del plan y el paso de oferta aceptada, para
 // que el cliente vea exactamente la misma mecánica en ambos.
-function CapturaRecordatorio({ rec, mascota, files, textosVals, onFilesChange, onTextosChange }) {
+function CapturaRecordatorio({ permiso, rec, mascota, files, textosVals, onFilesChange, onTextosChange }) {
   const maxFotos = maxFotosCliente(rec)
   const campos   = rec?.campos_texto || []
   const arreglo  = Array.from({ length: maxFotos }, (_, i) => files?.[i] ?? null)
@@ -718,8 +713,9 @@ function CapturaRecordatorio({ rec, mascota, files, textosVals, onFilesChange, o
   const singleRef = useRef(null)
   const multiRef  = useRef(null)
 
-  function setFile(idx, file) { const n = [...arreglo]; n[idx] = file; onFilesChange(n) }
+  function setFile(idx, file) { if (file && !permiso.listo) return; const n = [...arreglo]; n[idx] = file; onFilesChange(n) }
   function onMulti(e) {
+    if (!permiso.listo) { e.target.value = ''; return }
     const sel  = Array.from(e.target.files || []).slice(0, maxFotos)
     const next = [...arreglo]; let slot = 0
     for (const f of sel) { while (slot < maxFotos && next[slot] !== null) slot++; if (slot < maxFotos) { next[slot] = f; slot++ } }
@@ -756,7 +752,7 @@ function CapturaRecordatorio({ rec, mascota, files, textosVals, onFilesChange, o
             <>
               <div className="relative rounded-3xl overflow-hidden border-2"
                 style={{ aspectRatio: '4/3', borderColor: allDone ? G : BORD }}
-                onClick={() => !arreglo[0] && singleRef.current?.click()}>
+                onClick={() => !arreglo[0] && permiso.abrir(singleRef.current)}>
                 <AnimatePresence mode="popLayout">
                   {arreglo[0] ? (
                     <motion.div key="con-foto" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0">
@@ -782,7 +778,7 @@ function CapturaRecordatorio({ rec, mascota, files, textosVals, onFilesChange, o
               </div>
               {arreglo[0] ? (
                 <div className="flex gap-2">
-                  <button onClick={() => singleRef.current?.click()}
+                  <button onClick={() => permiso.abrir(singleRef.current)}
                     className="flex-1 flex items-center justify-center gap-2 py-4 rounded-2xl font-semibold text-[14px] border-2 transition-all"
                     style={{ borderColor: G_MID, color: G, background: G_LITE }}>
                     <Camera size={18} /> Cambiar foto
@@ -794,7 +790,7 @@ function CapturaRecordatorio({ rec, mascota, files, textosVals, onFilesChange, o
                   </button>
                 </div>
               ) : (
-                <button onClick={() => singleRef.current?.click()}
+                <button onClick={() => permiso.abrir(singleRef.current)}
                   className="w-full flex items-center justify-center gap-3 py-5 rounded-2xl font-bold text-[16px] border-2 transition-all"
                   style={{ borderColor: G, color: G, background: 'white' }}>
                   <Camera size={22} /> Abrir cámara o galería
@@ -809,7 +805,7 @@ function CapturaRecordatorio({ rec, mascota, files, textosVals, onFilesChange, o
 
           {maxFotos > 1 && (
             <>
-              <button onClick={() => multiRef.current?.click()}
+              <button onClick={() => permiso.abrir(multiRef.current)}
                 className="w-full flex items-center justify-center gap-3 py-5 rounded-2xl font-bold text-[16px] border-2 transition-all"
                 style={{ borderColor: allDone ? G : G_MID, color: G, background: allDone ? G_LITE : 'white' }}>
                 <Camera size={22} />
@@ -832,7 +828,7 @@ function CapturaRecordatorio({ rec, mascota, files, textosVals, onFilesChange, o
                         </>
                       ) : (
                         <div className="w-full h-full flex flex-col items-center justify-center gap-2 cursor-pointer" style={{ background: G_LITE }}
-                          onClick={() => multiRef.current?.click()}>
+                          onClick={() => permiso.abrir(multiRef.current)}>
                           <Camera size={28} style={{ color: G }} />
                           <span className="text-[13px] font-semibold" style={{ color: G }}>Foto {idx + 1}</span>
                         </div>
@@ -991,7 +987,7 @@ function PortadaPlan({ mascota, plan, incluye, onEmpezar, ausencia }) {
   )
 }
 
-function PasoItem({ item, mascota, files, textosVals, onFilesChange, onTextosChange, declined, onToggleDeclined }) {
+function PasoItem({ permiso, item, mascota, files, textosVals, onFilesChange, onTextosChange, declined, onToggleDeclined }) {
   const rec    = item.recordatorios
   const nombre = rec?.nombre || 'Recordatorio'
   const [confirmar, setConfirmar] = useState(false) // confirmación de "no deseo"
@@ -1047,7 +1043,7 @@ function PasoItem({ item, mascota, files, textosVals, onFilesChange, onTextosCha
           </div>
         )}
         <div className="mt-3">
-          <CapturaRecordatorio
+          <CapturaRecordatorio permiso={permiso}
             rec={rec} mascota={mascota} files={files} textosVals={textosVals}
             onFilesChange={onFilesChange} onTextosChange={onTextosChange} />
         </div>
@@ -1086,7 +1082,7 @@ function PasoItem({ item, mascota, files, textosVals, onFilesChange, onTextosCha
 // ── PasoOferta ───────────────────────────────────────────────────────────────
 // El anuncio. Sin presión: se explica, se muestra el precio y el cliente decide.
 // Si acepta, se abre debajo la misma captura de fotos/textos que los demás.
-function PasoOferta({ oferta, mascota, acepta, orden, yaLoTiene, onResponder, files, textosVals, onFilesChange, onTextosChange }) {
+function PasoOferta({ permiso, oferta, mascota, acepta, orden, yaLoTiene, onResponder, files, textosVals, onFilesChange, onTextosChange }) {
   const rec   = oferta.recordatorio
   const lista = oferta.precio_lista
   const hayDescuento = lista != null && Number(lista) > Number(oferta.precio_oferta)
@@ -1160,7 +1156,7 @@ function PasoOferta({ oferta, mascota, acepta, orden, yaLoTiene, onResponder, fi
               Necesitamos lo mismo que para los demás recuerdos de {mascota}.
             </p>
           </div>
-          <CapturaRecordatorio
+          <CapturaRecordatorio permiso={permiso}
             rec={rec} mascota={mascota} files={files} textosVals={textosVals}
             onFilesChange={onFilesChange} onTextosChange={onTextosChange} />
         </motion.div>

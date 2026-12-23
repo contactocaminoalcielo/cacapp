@@ -47,8 +47,10 @@ export function movimientos(turno,items,motores){
     const publicado=fecha(d.publicado_en)
     const error=d.estado==='ERROR'?fecha(d.updated_at):j?.state==='error'?fin:0
     const control=fecha(d.actualizado)
+    const rescate=d.rescate||(j?.anterior?'anterior':j?.rescates?.at(-1))
+    const accion=['retrato','codificador','foto','anterior','reintento'].includes(rescate)?rescate:null
     const anotar=(resultado,ms,motivo)=>filas.push({
-      servicio_id:d.servicio,tipo:d.tipo,resultado,momento:new Date(ms).toISOString(),motivo,
+      servicio_id:d.servicio,tipo:d.tipo,resultado,momento:new Date(ms).toISOString(),motivo:accion?motivo+'|'+accion:motivo,
       motor:resultado==='fallo'?j?.motor:null,corte:resultado==='fallo'?j?.corte:null,
     })
     if(d.estado==='PUBLICADO'&&dentro(publicado)){
@@ -61,7 +63,8 @@ export function movimientos(turno,items,motores){
         (['VERIFICAR','SUBIENDO'].includes(d.calidad)||d.estado==='PUBLICANDO'||d.fallo)){
       anotar('verificar',[control,fecha(d.updated_at),generado].find(dentro),'carga')
     }else if(dentro(generado)){
-      if(d.calidad==='PRIVADO'||!d.permiso||!d.nuevo)
+      if(accion==='anterior')anotar('revision',generado,'recuperado')
+      else if(d.calidad==='PRIVADO'||!d.permiso||!d.nuevo)
         anotar('privado',generado,d.calidad==='PRIVADO'&&d.tipo==='MEMORIAL'?'familia':'permiso')
       else anotar('revision',generado,revision(d,j))
     }

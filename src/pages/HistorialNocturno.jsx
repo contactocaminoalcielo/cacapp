@@ -13,7 +13,15 @@ const estados={
   privado:['Privados','Privado','bg-slate-100 text-slate-700'],
   verificar:['Por verificar','Por verificar','bg-orange-50 text-orange-900'],
 }
+const rescates={
+  anterior:'El agente reprocesó un fallo anterior en privado.',
+  foto:'El agente corrigió la lectura y orientación de la foto.',
+  codificador:'El agente redujo el uso del procesador al comprimir el video.',
+  retrato:'El agente recurrió a las fotos originales al fallar el control 3D.',
+  reintento:'El agente recuperó una operación interrumpida.',
+}
 const motivos={
+  recuperado:'Nuevo corte para revisión privada.',
   auto:'Publicación automática',manual:'Registro manual',registrado:'Enlace registrado',
   sin_enlace:'Falta confirmar el enlace.',carga:'Comprueba la carga en la plataforma antes de repetir.',
   rostro:'Faltó confirmar el parecido en 3D. Revisa las fotos del rostro.',
@@ -151,6 +159,7 @@ export default function HistorialNocturno(){
             <span>Mascota</span><span>Digital y hora</span><span>Resultado al cierre</span><span>Estado actual</span>
           </div>
           {data.filas.map(x=>{
+            const [motivo,rescate]=(x.motivo||'').split('|')
             const url=destino(x),[,label,color]=estados[x.resultado]
             const enCola=pendientes.has(clave(x))&&x.retry
             return <article key={clave(x)} className="border-t border-slate-100 grid grid-cols-2 md:grid-cols-[1.1fr_.85fr_1.7fr_1.1fr] gap-3 p-4 items-center text-sm">
@@ -158,7 +167,8 @@ export default function HistorialNocturno(){
                 <span className="text-xs text-slate-500">#{x.servicio.slice(0,8)}</span></div>
               <div>{types[x.tipo]}<p className="text-xs text-slate-600 tabular-nums">{when(Date.parse(x.momento))}</p></div>
               <div className="col-span-2 md:col-span-1"><span className={'inline-block text-xs font-semibold py-1 px-2 rounded-lg '+color}>{label}</span>
-                <p className="text-[13px] text-slate-600 mt-1">{motivos[x.motivo]}</p></div>
+                <p className="text-[13px] text-slate-600 mt-1">{motivos[motivo]}</p>
+                {rescates[rescate] && <p className="mt-1 text-xs font-medium text-slate-700">{rescates[rescate]}</p>}</div>
               <div className="col-span-2 md:col-span-1 text-[13px] text-slate-700">
                 {url?<a href={url} rel="noopener noreferrer" target="_blank" className="inline-flex items-center text-blue-800 font-semibold underline underline-offset-2 gap-1 min-h-11">
                   Ver en {x.tipo==='MEMORIAL'?'Instagram':'YouTube'}<ArrowUpRight size={15}/></a>:

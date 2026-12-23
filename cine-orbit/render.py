@@ -7,6 +7,7 @@ from vision_local import detector
 from geometria import geometry
 import tempfile
 from turnos import atender
+from rescate import anterior, plan, equipo, RETRATO, SERIE
 
 ROOT=Path('/cola')
 os.environ.setdefault('CAMINO_MODELOS',str(ROOT/'modelos'))
@@ -17,12 +18,15 @@ def write(folder,data):
     tmp.write_text(json.dumps(dict(data,updated=time.time()),ensure_ascii=False),encoding='utf8')
     tmp.replace(folder/'resultado.json')
 
-def process(folder):
+def process(folder,usadas):
     start=time.monotonic()
     p=json.loads((folder/'entrada.json').read_text('utf8'))
     def progress(value):
         if (folder/'retirado').exists():raise ValueError('Pedido retirado.')
-        write(folder,dict(state='generando',progress=value,team=p.get('team',[])))
+        write(folder,dict(state='generando',progress=value,team=p.get('team',[]),rescates=usadas,anterior=bool(p.get('rescateAnterior'))))
+    if anterior(folder).get('anterior'):
+        p['rescateAnterior']=True
+        p['privateOnly']=True
     progress(1)
     p.update(photos=[],warnings=[],phrases=[dict(after=i,text=t) for i,t in zip((2,5),p['texts'])])
     for i,digest in enumerate(p['hashes']):
@@ -32,13 +36,20 @@ def process(folder):
         if any(x['hash']==digest for x in p['photos']):p['warnings'].append(f'La familia repitió la foto {i+1}.')
         p['photos'].append(f)
     prepare(folder,p)
+    p['team'].extend(equipo(usadas))
+    if RETRATO in usadas:
+        p.update(character='paisaje',privateOnly=True)
+    p['serie']=SERIE in usadas
     progress(3)
     hits,misses=geometry.hits,geometry.misses
     video=render(folder,p,progress)
     p['qualityReport']['sources']=hashlib.sha256('|'.join(p['hashes']).encode()).hexdigest()
     p['qualityReport']['video']=video
     progress(99)
+    if p.get('retratoPrivado') and RETRATO not in usadas:
+        usadas=[*usadas,RETRATO]
     write(folder,dict(state='revisar',progress=100,digest=video,seconds=p['seconds'],
+          rescates=usadas,anterior=bool(p.get('rescateAnterior')),
           stageSeconds=p.get('stageSeconds'),geometryHits=geometry.hits-hits,geometryMisses=geometry.misses-misses,
           renderSeconds=round(time.monotonic()-start),character=p['character'],model=p['direction'].get('model'),privateOnly=p['privateOnly'],
           policyVersion=p.get('policyVersion',0),team=p['team'],warnings=p['warnings'],quality=p['qualityReport'],style=p['styleChoice'],template='retrato-privado' if p.get('retratoPrivado') else 'album-nocturno',variant=p['direction'].get('variant')))
@@ -64,14 +75,22 @@ def check():
             finally:film.camera.ctx.release()
 
 def montar(folder):
-    result=folder/'resultado.json'
+    previo=anterior(folder)
+    usadas=previo.get('rescates',[])
     try:
+        if previo.get('state')=='generando' and usadas:
+            raise ValueError('Se interrumpió la recuperación. Revisar el motor antes de continuar.')
         if shutil.disk_usage(ROOT).free<10*1024**3:raise ValueError('Espacio insuficiente.')
-        process(folder)
+        process(folder,usadas)
     except Exception as exc:
         print('Fallo de montaje',type(exc).__name__)
-        write(folder,dict(state='error',team=json.loads(result.read_text()).get('team',[]) if result.exists() else [],error=str(exc)[:160] if isinstance(exc,ValueError)
-              else 'Error técnico de render. Revisa los originales y el motor.'))
+        cambio=plan(folder,'VIDEO',exc,usadas)
+        if cambio:
+            write(folder,dict(state='cola',anterior=bool(previo.get('anterior')),rescates=cambio,team=equipo(cambio)))
+            return
+        detalle=str(exc)[:160] if isinstance(exc,ValueError) else 'Error técnico de render. Revisa los originales y el motor.'
+        write(folder,dict(state='error',anterior=bool(previo.get('anterior')),rescates=usadas,team=anterior(folder).get('team',[]),
+              error=('Recuperación agotada. ' if usadas else '')+detalle))
 
 def main():
     with (ROOT/'motor.lock').open('a') as lock:
@@ -87,7 +106,7 @@ def main():
                 folder=src.parent
                 result=folder/'resultado.json'
                 if (folder/'retirado').exists():continue
-                if result.exists() and json.loads(result.read_text())['state']!='generando':continue
+                if result.exists() and json.loads(result.read_text())['state'] not in ('generando','cola'):continue
                 pendientes.append(folder)
             if not atender(ROOT,'VIDEO',pendientes,montar):time.sleep(5)
 

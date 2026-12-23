@@ -33,6 +33,11 @@ SELECT d.servicio,d.tipo,d.mascota,d.alta,d.fotos,d.proceso,d.duplicado,d.enviad
   coalesce(d.control_auto->>'colaNocturna'='true',false) reserva,
   d.control_auto->'renderSeconds' AS segundos,d.control_auto->'renderAt' AS terminado,
   d.control_auto->'uploadSeconds' AS subida,
+  CASE WHEN d.control_auto->>'rescateAnterior'='true' THEN 'anterior'
+       WHEN d.control_auto->'foto'->>'reintento'='normalización de foto' THEN 'foto'
+       WHEN d.control_auto->'foto'->>'reintento'='la codificación del memorial' THEN 'codificador'
+       WHEN d.control_auto->'foto'->>'reintento' IS NOT NULL THEN 'reintento'
+       ELSE d.control_auto->>'rescate' END AS rescate,
   coalesce(d.control_auto->'foto'->>'aplicado'='true',false) AS ajustada,
   d.control_auto->'foto'->>'reintento' IS NOT NULL AS recuperada,
   coalesce(d.control_auto->>'segundas','0')<>'0' AS segundas,

@@ -11,6 +11,7 @@
 // duplicarse, ninguna carga incompleta debe pasar a Producción y ninguna
 // solicitud de adicional debe convertirse en compra sin validación humana."
 import { pool, log } from './db.js'
+import { validarDecision, prepararCarga, comprobarCarga } from './permiso-carga.js'
 import { autorizaIG, permisosYT, marcarMemoriales, FINALIDAD } from './ig-permisos.js'
 import {
   cargarConfigImagenes, construirEnlace, mensajeSolicitud, requiereImagen, itemsPortal, incluyePortal,
@@ -424,7 +425,7 @@ export async function datosPortal({ codigo }) {
 
 // ─── Portal público: recepción transaccional de imágenes/textos (POST) ──────
 // payload: { recordatorios:[{sr_id, urls:[], textos:{}}], comentarios, anticipados, adicional_interes:{recordatorio_id?, texto?}, entrega:{direccion,barrio,localidad,recibe,telefono,telefono_adicional,horarios} }
-export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {} }) {
+export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {}, preparar = false }) {
   const cod = (codigo || '').trim().toUpperCase()
   if (!cod) return { status: 400, body: { ok: false, error: 'Código requerido' } }
   const client = await pool.connect()
@@ -485,13 +486,29 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
       (payload.declinados || []).map(String).filter(id => items.some(it => String(it.sr_id) === id))
     )
     await marcarMemoriales(client, items, s)
+    const digitales = items.some(i => i.digital_fotos && !declinados.has(String(i.sr_id)))
+    if (preparar || digitales) {
+      const decision = validarDecision(payload,items,declinados)
+      if (!decision) { await client.query('ROLLBACK'); return FALTA_AUTORIZACION }
+      if (preparar) {
+        const body = await prepararCarga(client,s.id,clienteId,decision)
+        await client.query('COMMIT')
+        return {status:200,body}
+      }
+      if (!await comprobarCarga(client,s.id,clienteId,decision,payload.pase,entradas)) {
+        await client.query('ROLLBACK')
+        return {status:409,body:{ok:false,error:'permiso_vencido',mensaje:'Revisa los permisos de tus fotos y vuelve a enviar.'}}
+      }
+      await client.query('DELETE FROM public.permiso_carga_digital WHERE servicio_id=$1',[s.id])
+    }
     const permiteIG = autorizaIG(payload, items, declinados)
     const youtube = permisosYT(payload,items,declinados)
     await registrarAutorizacion(client, {
       origen: 'PORTAL_FOTOS', medio: 'PORTAL_WEB', politicaVersion: versionPolitica,
       titular, servicioId: s.id, clienteId, contexto,
       finalidades: ['SERVICIO', ...(permiteIG?[FINALIDAD]:[]), ...youtube],
-      notas: [permiteIG ? 'Memorial público en @memorialcaminoalcielo, solo mascota.'
+      notas: [digitales ? 'Uso de las fotos confirmado antes de la carga.' : '',
+        permiteIG ? 'Memorial público en @memorialcaminoalcielo, solo mascota.'
         : payload.autorizacion.modalidad_memorial === 'PRIVADO' ? 'Memorial privado elegido por la familia.' : '',
         youtube.length ? (youtube[0].endsWith('_PUBLICO')?'YouTube público · ':'YouTube oculto · ')+youtube.join(', ') : ''].filter(Boolean).join(' ') || null,
     })

@@ -1896,6 +1896,13 @@ app.get('/portal/imagenes/:codigo', async (req, res) => {
   }
 })
 
+app.post('/portal/imagenes/:codigo/permiso', async (req, res) => {
+  try {
+    const r = await recibirImagenesPortal({codigo:req.params.codigo, payload:req.body || {}, preparar:true})
+    res.set('Cache-Control','no-store').status(r.status).json(r.body)
+  } catch (e) { errorInterno(res, 'portal/imagenes/permiso', e) }
+})
+
 app.post('/portal/imagenes/:codigo', async (req, res) => {
   try {
     const r = await recibirImagenesPortal({ codigo: req.params.codigo, payload: req.body || {}, contexto: contextoPeticion(req) })

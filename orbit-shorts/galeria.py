@@ -178,7 +178,7 @@ if '--muestra' in sys.argv:
   shots.append(cv.resize(frame(i/F-6),(225,400),interpolation=cv.INTER_AREA))
  cv.imwrite(str(job/'muestra2.jpg'),np.hstack(shots))
  sys.exit()
-cmd=['ffmpeg','-nostdin','-v','error','-y','-f','rawvideo','-pix_fmt','bgr24','-s','1080x1920','-r','24','-i','pipe:0','-i',str(R/'galeria.flac'),'-c:v','libx264','-preset','veryfast','-threads','2','-crf','16','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',str(job/'corte.mp4')]
+cmd=['ffmpeg','-nostdin','-v','error','-y','-f','rawvideo','-pix_fmt','bgr24','-s','1080x1920','-r','24','-i','pipe:0','-i',str(R/'galeria.flac'),'-c:v','libx264','-preset','veryfast','-threads','1' if '--serie' in sys.argv else '2','-crf','16','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',str(job/'corte.mp4')]
 with subprocess.Popen(cmd,stdin=subprocess.PIPE) as pipe:
  for j in range(576):
   if j%24==0:

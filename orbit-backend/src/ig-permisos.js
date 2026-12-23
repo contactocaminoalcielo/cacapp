@@ -38,6 +38,7 @@ export async function marcarMemoriales(client, items, servicio, cfg = estadoIG()
   const {id,corto,pelicula,desde,publico} = rows[0] || {}
   for (const item of items) {
     const rec=item.estado!=='ENTREGADO' && item.recordatorio?.id
+    item.digital_fotos = !!rec && [id, corto, pelicula].includes(rec)
     item.memorial_ig = !!nuevo && !!id && rec===id
     item.youtube_tipo = rec && +new Date(servicio.created_at)>=Date.parse(desde)
       ? (rec===corto?'SHORT':rec===pelicula?'VIDEO':null) : null
