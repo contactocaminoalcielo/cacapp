@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import sharp from 'sharp'
 import fontkit from '@pdf-lib/fontkit'
 import {
-  PDFDocument, PrintScaling, rgb, pushGraphicsState, popGraphicsState,
+  PDFDocument, PrintScaling, StandardFonts, rgb, pushGraphicsState, popGraphicsState,
   concatTransformationMatrix, clip, endPath,
 } from 'pdf-lib'
 import { svgPathToOperators } from 'pdf-lib/cjs/api/svgPath.js'
@@ -142,10 +142,22 @@ export async function imprimir({nombre,cantidad,pieza}, imagenes, marco) {
   return {pdf,prueba:await prueba(pdf,postal),size}
 }
 
-// Al armar un lote se copia la primera pareja de cada PDF aprobado, conservando
-// incluso la variante de papel y la posición exacta del retrato que se revisó.
-export async function lotePostales(pedidos) {
+// La marca aparece en cada pieza recortada y deja libres la foto y el nombre.
+function marcarPrueba(pagina,y,fuente,dorso) {
+  const size=10, texto='PRUEBA', width=fuente.widthOfTextAtSize(texto,size)+18
+  for (let i=0;i<postales.columnas;i++) {
+    const x=i*ancho+(dorso ? (ancho-width)/2 : 12)
+    pagina.drawRectangle({x,y:y+alto-29,width,height:18,color:rgb(.12,.22,.34)})
+    pagina.drawText(texto,{font:fuente,size,x:x+9,y:y+alto-24,color:rgb(1,1,1)})
+  }
+}
+
+// Cada fila conserva el fondo, la posición del retrato y los reversos del
+// PDF individual. La prueba se marca en el documento nuevo, nunca en el original.
+export async function lotePostales(pedidos,{prueba=false}={}) {
   const doc = await documento('Postales · A3')
+  const marca = prueba ? await doc.embedFont(StandardFonts.HelveticaBold) : null
+  if (marca) doc.setTitle('Postales · Prueba de distribución A3')
   let frente, dorso, n=0
   for (const {binario,cantidad} of pedidos) {
     const original = await PDFDocument.load(binario,{updateMetadata:false})
@@ -162,6 +174,10 @@ export async function lotePostales(pedidos) {
       const puesto = {x:0,y:postales.h-(1+n%4)*alto,width:postales.w,height:alto}
       frente.drawPage(par,puesto)
       dorso.drawPage(reverso,puesto)
+      if (marca) {
+        marcarPrueba(frente,puesto.y,marca,false)
+        marcarPrueba(dorso,puesto.y,marca,true)
+      }
     }
   }
   return Buffer.from(await doc.save())

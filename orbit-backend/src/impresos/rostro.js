@@ -29,18 +29,28 @@ export function componerRostro(d, marco, cabeza, zonas, dentro, minimo, pareja) 
   }).filter(([l,,r])=>l<r)
   if (!franjas.length) return null
   const puntos = [a,b,nariz,[ox,oy]]
+  // Una toma vertical puede perder las orejas aunque los ojos estén
+  // centrados. En un primer plano alto, permitir alejar la cámara virtual
+  // y prolongar el fondo a los lados sin estirar ni reducir el original.
+  const altoRostro=(menton-arriba)/alto
+  const vertical=h>w && !corazon && marco?.id!=='principal' && altoRostro>.78
+  const limite=vertical ? (postal ? .56 : .76) : 1
+  // La silueta a veces empieza en la frente y omite un adorno o pelo fino.
+  const inicio=postal && vertical ? Math.max(0,Math.min(arriba,oy-1.52*pupilas)) : arriba
+  const alturas=vertical ? [0,-.04,.04,.08,-.08,.12,.16,.2] : [0,-.04,.04,.08,-.08,.12]
   const intentos = new Set()
   let mejor
-  for (let paso=0; paso<=Math.floor((tope-1)*25); paso++) {
-    const zoom=(25+paso)/25
-    const width=Math.max(1,Math.round(ancho/zoom)), height=Math.max(1,Math.round(alto/zoom))
+  for (let paso=Math.round((limite-1)*25); paso<=Math.floor((tope-1)*25); paso++) {
+    const escala=(25+paso)/25, zoom=Math.max(1,escala)
+    const width=Math.max(1,Math.round(ancho/escala)), height=Math.max(1,Math.round(alto/escala))
+    if (height>h) continue
     const margen=Math.min(width,height)
     // Cuando la frente ya toca el extremo del original, dejar aire por
     // encima en vez de agrandar el rostro hasta perder las orejas.
     const aire=Math.round(.12*Math.min(width,height))
-    const superior=arriba<.075*h ? Math.round(.085*height) : 0
-    const lateral=cabeza.tocaBorde ? aire : 0
-    for (const cx of [.5,.46,.54,.42,.58,.36,.64]) for (const dy of [0,-.04,.04,.08,-.08,.12]) {
+    const superior=arriba<.075*h ? Math.round((vertical && !postal ? .17 : .085)*height) : 0
+    const lateral=width>w ? Math.ceil((width-w)/2+.065*width) : cabeza.tocaBorde ? aire : 0
+    for (const cx of [.5,.46,.54,.42,.58,.36,.64]) for (const dy of alturas) {
       const left=limitar(ox-width*cx+lateral,w-width+2*lateral)-lateral
       const top=limitar(oy-height*(objetivoY+dy)+superior,h-height+superior)-superior
       const codigo=left+top*(w+2*lateral+1)
@@ -70,8 +80,9 @@ export function componerRostro(d, marco, cabeza, zonas, dentro, minimo, pareja) 
       const protegido=!cabeza.tocaBorde && seguro && zonas.every(([l,t,r,f])=>
         dentro((l*w-left)/width-.012,(t*h-top)/height-.012,(r*w-left)/width+.012,(f*h-top)/height+.012))
       const extra=(Math.max(-left,left+width-w,0)+Math.max(-top,0))/margen
+      const perdidaSuperior=vertical ? Math.max(0,(top-inicio)/height+.033) : 0
       const coste=5*(x-.5)**2+6*(y-objetivoY)**2+1.7*(tamano-objetivoAlto)**2+1.8*extra**2+
-        3.4*corte+(seguro ? 0 : .55)+(protegido ? 0 : .09)+.07*(zoom-1)**2+
+        (vertical ? 8 : 3.4)*corte+4*perdidaSuperior+(seguro ? 0 : .55)+(protegido ? 0 : .09)+.07*(zoom-1)**2+
         (libre(nariz[0],menton,.02*margen) ? 0 : .23)
       if (mejor && coste>=mejor.coste) continue
       mejor={coste,tamano,mirada:y,completa:false,left,top,width,height,zoom,

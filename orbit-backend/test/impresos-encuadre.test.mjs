@@ -160,6 +160,27 @@ test('El perfil conserva la parte del hocico que llega al borde izquierdo o dere
   }
 })
 
+test('Un retrato vertical deja sitio para las orejas y los adornos en las dos postales',async()=>{
+  const fotos=[
+    {x:.52,y:.45,fin:.745,rasgos:[[.65,.46],[.39,.44],[.53,.60]],
+      bordes:[[.27,.269,.65],[.37,.34,.67],[.32,.4,.72]],inicio:.16},
+    {x:.53,y:.435,fin:.753,rasgos:[[.66,.485],[.4,.385],[.45,.60]],
+      bordes:[[.435,.024,.50],[.37,.09,.53],[.33,.16,.53],[.32,.26,.99],[.29,.38,.8]],inicio:.024},
+  ]
+  for (const marco of postales.plantillas) for (const {inicio,...c} of fotos) {
+    const cabeza={...c,tocaBorde:true}
+    const d=medidas(marco,1200,1600)
+    const e=await encuadreImpreso(d,{marco,sujeto:{...sujeto,cabeza}})
+    assert.ok(e.margen && e.revisar && !e.completa)
+    const alto=e.height+e.margen.top+e.margen.bottom
+    assert.ok((inicio*d.h-e.top+e.margen.top)/alto>.01,'La silueta superior sigue visible')
+    assert.ok((c.fin*d.h-e.top+e.margen.top)/alto<1,'El mentón sigue visible')
+    assert.ok(Math.abs((e.width+e.margen.left+e.margen.right)-alto*marco.w/marco.h)<2)
+    const manual=await encuadreImpreso(d,{marco,sujeto:{...sujeto,cabeza},ajustes:{modo:'manual',x:50,y:50,zoom:1}})
+    assert.equal(manual.margen,undefined)
+  }
+})
+
 test('El relleno conserva todos los píxeles del recorte y su posición, incluso al reducir',async()=>{
   const foto=sharp({create:{width:40,height:30,channels:3,background:'#934a56'}})
   const original=await foto.clone().raw().toBuffer()

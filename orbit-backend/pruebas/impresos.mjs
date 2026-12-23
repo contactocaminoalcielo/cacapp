@@ -229,6 +229,9 @@ test('Studio genera postales y afiches privados desde las fotos del pedido y val
   assert.equal((await aprobar(poster)).status, 200)
   await comprobarPdf(await pdf(poster), 1)
   assert.ok([400, 409].includes((await lote([uno, poster])).status))
+  assert.equal((await api('/postales/hoja','ADMIN',{prueba:true,items:[
+    {id:poster.id,version:poster.version,cantidad:1},
+  ]})).status,409)
 
   // El orden de las fotos es parte del diseño. No heredar ajustes ni aprobar
   // entregables de la versión anterior cuando cambia una posición.
@@ -254,6 +257,77 @@ test('Studio genera postales y afiches privados desde las fotos del pedido y val
   await db.query("UPDATE servicios SET estado='CANCELADO'")
   assert.equal((await api('/' + luna.id)).status, 404)
   assert.deepEqual(await (await api()).json(), [])
+})
+
+test('La hoja de cuatro mascotas separa la revisión de la impresión y respeta cada pedido vigente', {
+  skip: !port, timeout: 90000,
+}, async t => {
+  const {db,motor}=await baseLocal(t)
+  const api=await abrirApi(t,motor)
+  const tipo=randomUUID()
+  await db.query("INSERT INTO recordatorios VALUES($1,'Postales',NULL,true,false,2)",[tipo])
+  const ids=[]
+  const mascotas=Array.from({length:4},()=>randomUUID())
+  // Dos mascotas comparten el nombre y un servicio tiene dos pedidos de la misma mascota.
+  for (const [i,mascota] of mascotas.entries()) {
+    const servicio=randomUUID()
+    await db.query('INSERT INTO mascotas VALUES($1,NULL,$2,NULL)',[mascota,['Nina','Nina','Sol','Pipo'][i]])
+    await db.query("INSERT INTO servicios VALUES($1,$2,'EN_PRODUCCION','2026-12-01',NULL)",[servicio,mascota])
+    for (let j=0;j<(i===3?2:1);j++) {
+      const id=randomUUID(), urls=[foto(servicio,id,0),foto(servicio,id,1)]
+      ids.push(id)
+      await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'EN_PROCESO','PLAN',$4,$5,$6)",
+        [id,servicio,tipo,i===0?6:2,urls[0],urls])
+    }
+  }
+  const ejemplo=await PDFDocument.create()
+  for (const texto of ['Frente','Reverso']) ejemplo.addPage([842.25,1190.25]).drawText(texto,{x:20,y:1100})
+  const binario=Buffer.from(await ejemplo.save())
+  const crear=async()=>({estado:'REVISION',pdf:binario,prueba:Buffer.from('prueba')})
+  for (const id of ids) assert.equal(await procesarImpresos(motor,crear),1,id)
+  const disponibles=async rol=>(await api('/postales/disponibles',rol)).json()
+  assert.equal((await api('/postales/disponibles','TECNICO')).status,403)
+  assert.deepEqual(await disponibles('PRODUCTOR'),[])
+  const lista=await disponibles('ADMIN')
+  assert.equal(lista.length,5)
+  const normales=await (await api()).json()
+  const items=ids.map((id,i)=>{
+    const p=lista.find(item=>item.id===id)
+    assert.deepEqual(Object.keys(p).sort(),['cantidad','estado','fondo','id','mascota','nombre','pieza','version'])
+    assert.equal(p.mascota,mascotas[Math.min(i,3)])
+    assert.equal(p.mascota,normales.find(item=>item.id===id).mascota)
+    assert.equal(p.cantidad,i===0?3:1)
+    return {id,version:p.version,cantidad:1}
+  })
+  const [a,b,c,d,repetida]=items
+  const hoja=(items,prueba,rol='ADMIN')=>api('/postales/hoja',rol,{items,prueba})
+  const aprobar=({id,version})=>api('/'+id+'/aprobar','COORDINADOR',{version})
+  const cuatro=[d,b,c,a]
+  assert.equal((await hoja(cuatro,true,'PRODUCTOR')).status,403)
+  assert.equal((await hoja(cuatro,false,'TECNICO')).status,403)
+  assert.equal((await hoja(cuatro,false)).status,409)
+  for (const mal of [[],items,[a,a],[d,repetida],[{...a,cantidad:3},b,c],[{...b,cantidad:2}],
+    [{...b,cantidad:1.5}],[{...a,cantidad:0}],[{...a,cantidad:'1'}],[{...a,url:'externa'}]])
+    assert.equal((await hoja(mal,true)).status,400)
+  assert.equal((await hoja([a],undefined)).status,400)
+  assert.equal((await hoja([a],'false')).status,400)
+  assert.equal((await hoja([{...a,version:randomUUID()}],true)).status,409)
+  assert.equal((await aprobar(a)).status,200)
+  assert.deepEqual((await disponibles('PRODUCTOR')).map(p=>p.id),[a.id])
+  assert.equal((await hoja(cuatro,false,'PRODUCTOR')).status,409)
+  const prueba=await hoja(cuatro,true,'COORDINADOR')
+  assert.match(prueba.headers.get('content-disposition'),/postales-prueba\.pdf/)
+  await comprobarPdf(prueba,2,true)
+  assert.equal((await disponibles('COORDINADOR')).filter(p=>p.estado==='REVISION').length,4)
+  for (const i of [b,c,d]) assert.equal((await aprobar(i)).status,200)
+  await comprobarPdf(await hoja(cuatro,false,'PRODUCTOR'),2,true)
+  await comprobarPdf(await hoja([{...a,cantidad:3},c],false,'PRODUCTOR'),2,true)
+  await comprobarPdf(await hoja([a],false),2,true)
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM servicio_recordatorios WHERE estado='EN_PROCESO'")).rows[0].n,5)
+  await db.query('UPDATE servicio_recordatorios SET cantidad=2 WHERE id=$1',[a.id])
+  assert.equal((await hoja(cuatro,true)).status,409)
+  assert.equal((await hoja(cuatro,false)).status,409)
+  assert.ok(!(await disponibles('ADMIN')).some(p=>p.id===a.id))
 })
 
 test('Un corte puede resolverse con una carga posterior de la mascota. El editor conserva el origen y permite restaurarlo', {

@@ -9,6 +9,7 @@ import { sondearVisible } from '@/lib/sondeos'
 import { RevisarAltar, TITULOS } from './Altar'
 import { RevisarMemopet, LoteMemopets, TITULOS_MEMOPET } from './Memopet'
 import { RevisarImpreso, LotePostales, TITULOS_IMPRESOS, esImpreso } from './Impresos'
+import { HojaPostales } from './HojaPostales'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Etiqueta } from './ui'
@@ -178,7 +179,7 @@ function BotonPrueba({ pieza, dato, abrir }) {
 
 const disponibles = PIEZAS.filter(p => p.etapa === 'disponible').map(p => p.clave)
 
-export default function Cola({ cola, inicial, pedido = null, abrirImpreso = false, pruebaId, cargando, error, recargar, onFiltrar }) {
+export default function Cola({ cola, inicial, pedido = null, abrirImpreso = false, abrirHoja = false, pruebaId, cargando, error, recargar, onFiltrar }) {
   const filtro = inicial === 'otra' || PIEZAS.some(p => p.clave === inicial) ? inicial : 'todas'
   // Clara enlaza una línea de la cola actual. Nunca buscar por nombre de mascota
   // ni usar el identificador del enlace para cargar un photobook terminado.
@@ -210,6 +211,7 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
   const memopets = usePruebas('/studio/memopets', visible('memopet'), revision?.pieza === 'memopet', cargando)
   const impresos = usePruebas('/studio/impresos', visible('postales') || visible('afiche'), !!id && esImpreso(revision?.pieza), cargando)
   const talleres = { altar: altares, memopet: memopets, postales: impresos, afiche: impresos }
+  const aprobadas = Object.values(impresos.porId).filter(p=>p.pieza==='postales' && p.estado==='APROBADO')
 
   const [trabajos, setTrabajos] = useState({ disponible: false, porItem: {} })
   const [pidiendo, setPidiendo] = useState('')
@@ -353,8 +355,12 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
       )}
 
       {!individual && filtro === 'altar' && !altares.error && <IndicadoresAltar altares={altares.porId} />}
-      {!individual && filtro === 'postales' && !impresos.error && <LotePostales
-        pedidos={filas.map(f=>impresos.porId[f.id]).filter(p=>p?.estado==='APROBADO')} actualizar={impresos.actualizar} />}
+      {(filtro==='postales' || filtro==='todas') && <HojaPostales puedeRevisar abrir={abrirHoja} />}
+      {!individual && filtro==='postales' && aprobadas.length>=2 && aprobadas.some(p=>p.cantidad>1) &&
+        <details className="rounded-xl border border-slate-200 bg-white">
+          <summary className="cursor-pointer p-3 text-sm font-semibold text-slate-700">Imprimir todas las copias de varios pedidos aprobados</summary>
+          <LotePostales pedidos={aprobadas} actualizar={impresos.actualizar}/>
+        </details>}
       {!individual && filtro === 'memopet' && !memopets.error && (
         <section className="studio-card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
           <div>
