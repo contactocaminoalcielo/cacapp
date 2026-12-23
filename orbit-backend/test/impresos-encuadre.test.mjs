@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import sharp from 'sharp'
 import { encuadreImpreso } from '../src/impresos/encuadre.js'
+import { extenderFondo } from '../src/impresos/margen.js'
+import { zonaRostro } from '../src/impresos/distribucion.js'
 
 const { postales, afiche } = JSON.parse(readFileSync(new URL('../pdf/impresos/plantillas.json', import.meta.url)))
 const marcos = [...postales.plantillas, ...afiche.fotos]
@@ -131,6 +133,51 @@ test('Un ojo ya pegado al borde del original exige revisión y evita recortarlo'
   const e=await encuadreImpreso(medidas(marco),{marco,sujeto:{...sujeto,cabeza}})
   assert.ok(e.completa && e.revisar)
   assert.match(e.texto,/ojo/)
+})
+
+test('El perfil conserva la parte del hocico que llega al borde izquierdo o derecho del archivo', async()=>{
+  for (const lado of [-1,1]) {
+    const derecha=lado===1
+    const marco=afiche.fotos.find(m=>m.id===(derecha ? 'lateralIzquierda':'lateralDerecha'))
+    const d=medidas(marco,1200,900)
+    const detalle={x:derecha ? .81 : .19,y:.45}
+    const sujeto={x0:derecha ? .4 : 0,y0:0,x1:derecha ? 1 : .6,y1:1,detalle:35}
+    const e=await encuadreImpreso(d,{marco,sujeto,detalle})
+    assert.equal(e.perfil,lado)
+    assert.ok(e.revisar && e.margen && !e.completa)
+    assert.equal(derecha ? e.left+e.width : e.left,derecha ? d.w : 0)
+    const {x,y,w,h,clip}=marco
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="none"><path d="${clip}"/></svg>`
+    const alfa=await sharp(Buffer.from(svg)).extractChannel('alpha').raw().toBuffer()
+    const ancho=e.width+e.margen.left+e.margen.right, alto=e.height+e.margen.top+e.margen.bottom
+    const i=Math.floor((e.margen.left+(derecha ? e.width : 0))*512/ancho)
+    for (let fila=225;fila<=325;fila++) {
+      const j=Math.floor((e.margen.top+fila-e.top)*512/alto)
+      assert.equal(alfa[j*512+i],255)
+    }
+    const manual=await encuadreImpreso(d,{marco,sujeto,detalle,ajustes:{modo:'manual',x:50,y:50,zoom:1}})
+    assert.equal(manual.margen,undefined)
+  }
+})
+
+test('El relleno conserva todos los píxeles del recorte y su posición, incluso al reducir',async()=>{
+  const foto=sharp({create:{width:40,height:30,channels:3,background:'#934a56'}})
+  const original=await foto.clone().raw().toBuffer()
+  const e={width:80,height:60,margen:{left:8,top:6,right:4,bottom:0}}
+  const extendida=await extenderFondo(foto,e)
+  const meta=await extendida.metadata()
+  assert.deepEqual([meta.width,meta.height],[46,33])
+  assert.deepEqual(await extendida.extract({left:4,top:3,width:40,height:30}).raw().toBuffer(),original)
+})
+
+test('Mide la luz en las coordenadas del recorte y excluye el fondo añadido',()=>{
+  const entrada={sujeto:{cabeza:{rasgos:[[.25,.22],[.45,.22],[.35,.34]]}}}
+  const e={left:100,top:60,width:500,height:400,margen:{top:50}}
+  const zona=zonaRostro({entrada,e,w:1000,h:1000})
+  assert.equal(zona.x,.5)
+  assert.equal(zona.y,.5)
+  assert.equal(zona.rx,.4)
+  assert.equal(zonaRostro({entrada,e:{...e,left:270},w:1000,h:1000}),undefined)
 })
 
 test('Rechaza medidas y controles manuales que saldrían del original', async () => {

@@ -1,5 +1,6 @@
 // Las dos lecturas de AP-10K aportan dos ojos y una nariz en el original
 // ya orientado. Se prueba cada recorte en la silueta real, en píxeles.
+import { limitarVentana } from './margen.js'
 const unidad = n => Number.isFinite(n) && n>=0 && n<=1
 const limitar = (v,max) => Math.max(0,Math.min(max,Math.round(v)))
 
@@ -8,6 +9,7 @@ export function componerRostro(d, marco, cabeza, zonas, dentro, minimo, pareja) 
       !cabeza.rasgos.every(p=>Array.isArray(p) && p.length===2 && p.every(unidad))) return null
   const {w,h,mw,mh} = d
   const [a,b,nariz] = cabeza.rasgos.map(([x,y])=>[x*w,y*h])
+  if ([a,b].some(([x,y])=>Math.min(x,w-x,y,h-y)<.008*Math.min(w,h))) return null
   const ox=(a[0]+b[0])/2, oy=(a[1]+b[1])/2
   const pupilas = Math.hypot(a[0]-b[0],a[1]-b[1])
   const arriba = zonas[0][1]*h, menton=cabeza.fin*h
@@ -33,9 +35,15 @@ export function componerRostro(d, marco, cabeza, zonas, dentro, minimo, pareja) 
     const zoom=(25+paso)/25
     const width=Math.max(1,Math.round(ancho/zoom)), height=Math.max(1,Math.round(alto/zoom))
     const margen=Math.min(width,height)
+    // Cuando la frente ya toca el extremo del original, dejar aire por
+    // encima en vez de agrandar el rostro hasta perder las orejas.
+    const aire=Math.round(.12*Math.min(width,height))
+    const superior=arriba<.075*h ? Math.round(.085*height) : 0
+    const lateral=cabeza.tocaBorde ? aire : 0
     for (const cx of [.5,.46,.54,.42,.58,.36,.64]) for (const dy of [0,-.04,.04,.08,-.08,.12]) {
-      const left=limitar(ox-width*cx,w-width), top=limitar(oy-height*(objetivoY+dy),h-height)
-      const codigo=left+top*w
+      const left=limitar(ox-width*cx+lateral,w-width+2*lateral)-lateral
+      const top=limitar(oy-height*(objetivoY+dy)+superior,h-height+superior)-superior
+      const codigo=left+top*(w+2*lateral+1)
       if (intentos.has(codigo)) continue
       intentos.add(codigo)
       const libre=(x,y,r=0)=>dentro((x-left-r)/width,(y-top-r)/height,(x-left+r)/width,(y-top+r)/height)
@@ -44,6 +52,12 @@ export function componerRostro(d, marco, cabeza, zonas, dentro, minimo, pareja) 
       const ojos=(r)=>dentro((Math.min(a[0],b[0])-left-r)/width,(Math.min(a[1],b[1])-top-r)/height,
         (Math.max(a[0],b[0])-left+r)/width,(Math.max(a[1],b[1])-top+r)/height)
       if (!puntos.every(([x,y])=>libre(x,y,.035*margen)) || !ojos(.025*margen)) continue
+      // La punta de la nariz puede caber aunque el labio y el mentón
+      // queden fuera de una curva. Comprobar la zona del hocico completa.
+      const rx=.43*pupilas, ry=.18*pupilas
+      const hocico=dentro((nariz[0]-rx-left)/width,(nariz[1]-ry-top)/height,
+        (nariz[0]+rx-left)/width,(menton-top)/height)
+      if (!hocico) continue
       const seguro=ojos(.07*margen) && libre(...nariz,.07*margen)
       const x=(ox-left)/width, y=(oy-top)/height, tamano=(menton-arriba)/height
       let perdidas=0
@@ -55,7 +69,8 @@ export function componerRostro(d, marco, cabeza, zonas, dentro, minimo, pareja) 
       const corte=perdidas/(5*franjas.length)
       const protegido=!cabeza.tocaBorde && seguro && zonas.every(([l,t,r,f])=>
         dentro((l*w-left)/width-.012,(t*h-top)/height-.012,(r*w-left)/width+.012,(f*h-top)/height+.012))
-      const coste=5*(x-.5)**2+6*(y-objetivoY)**2+1.7*(tamano-objetivoAlto)**2+
+      const extra=(Math.max(-left,left+width-w,0)+Math.max(-top,0))/margen
+      const coste=5*(x-.5)**2+6*(y-objetivoY)**2+1.7*(tamano-objetivoAlto)**2+1.8*extra**2+
         3.4*corte+(seguro ? 0 : .55)+(protegido ? 0 : .09)+.07*(zoom-1)**2+
         (libre(nariz[0],menton,.02*margen) ? 0 : .23)
       if (mejor && coste>=mejor.coste) continue
@@ -63,9 +78,9 @@ export function componerRostro(d, marco, cabeza, zonas, dentro, minimo, pareja) 
         x:width===w ? 50 : left*100/(w-width),y:height===h ? 50 : top*100/(h-height),
         interior:{x:0,y:0,w:1,h:1},ppp:Math.floor(25.4*Math.min(width/mw,height/mh)),
         revisar:!protegido,texto:protegido ? 'Rostro y orejas dentro del marco.' :
-          'Ambos ojos y la nariz están visibles. Revisa las orejas y el borde del rostro.'}
+          'Ambos ojos y el hocico quedan dentro del marco. Revisa las orejas y el borde del original.'}
     }
     intentos.clear()
   }
-  return mejor
+  return mejor ? limitarVentana(mejor,w,h) : null
 }

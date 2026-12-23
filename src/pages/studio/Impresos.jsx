@@ -268,7 +268,8 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
   const [intento,setIntento] = useState(0)
   const [ampliar,setAmpliar] = useState(false)
   const lista = ['APROBADO','REVISION'].includes(estado)
-  const opciones = pieza.informe?.find(a=>a.clave==='curador')?.opciones
+  const {opciones,revisionEncuadre=0} = pieza.informe?.find(a=>a.clave==='curador') || {}
+  const puedeReencuadrar = estado==='REVISION' && !pieza.ajustes && revisionEncuadre<3
   const urls = fila?.imagenes_cliente_urls?.filter(Boolean) || []
   if (!urls.length && fila?.imagen_cliente_url) urls.push(fila.imagen_cliente_url)
   useEffect(()=>{
@@ -328,13 +329,20 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
               El equipo comparó {opciones} distribuciones para elegir la posición de cada foto.
             </p>}
             <div className="divide-y divide-slate-200 rounded-xl border border-slate-200">
-              {pieza.encuadres.map((e,i)=><details key={i} className="px-3">
+              {pieza.encuadres.map((e,i)=><details key={i} className="min-w-0 break-words px-3">
                 <summary className="cursor-pointer py-3 text-[13px] font-semibold">
                   {posiciones[pieza.pieza][i]} · Foto {e.indice+1} · {e.ppp} ppp
                   {(e.revisar || e.avisos.length>0) && <span className="ml-2 text-xs text-amber-800">Revisar</span>}
+                  {(e.luzRostro?.corregida || e.sombras || e.margenExtra) && <span className="mt-1 block text-xs text-teal-800">
+                    Ajuste automático · {e.luzRostro?.corregida || e.sombras ? (e.margenExtra ? 'Sombras y fondo' : 'Sombras') : 'Fondo'}
+                  </span>}
                 </summary>
                 <div className="space-y-1 pb-3 text-xs leading-5">
                   <p>{e.texto}</p>
+                  {e.luzRostro && <p>Luminosidad del rostro (0–255) · Antes {e.luzRostro.antes} · Después {e.luzRostro.despues}</p>}
+                  {e.luzRostro?.corregida && <p>Orbit recuperó automáticamente el detalle en las sombras del rostro.</p>}
+                  {e.sombras && <p>Orbit aclaró las zonas oscuras de la foto.</p>}
+                  {e.margenExtra && <p>Orbit amplió el fondo para evitar recortar el rostro.</p>}
                   <p>Luz {e.brillo} % · Color {e.color} % · Nitidez {e.nitidez}</p>
                   {e.avisos.map(a=><p key={a} className="font-semibold text-amber-900">{a}</p>)}
                 </div>
@@ -342,7 +350,7 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
             </div>
             {estado==='APROBADO' ? <Descargar pieza={pieza} actualizar={actualizar}/> : <>
               <p>Comprueba el nombre, el rostro y las orejas en cada foto antes de aprobar.</p>
-              {!pieza.ajustes && opciones==null && <Button type="button" className="min-h-11 w-full"
+              {puedeReencuadrar && <Button type="button" className="h-auto min-h-11 w-full whitespace-normal"
                 disabled={ocupado} variant="secondary" onClick={()=>accion('generar')}>
                 <RefreshCw size={16}/>Reencuadrar con los agentes
               </Button>}

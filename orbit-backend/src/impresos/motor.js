@@ -1,6 +1,7 @@
 import sharp from 'sharp'
 import { fotoPropia, leerRetrato, detectar } from '../studio-retrato.js'
-import { distribuir } from './distribucion.js'
+import { distribuir, zonaRostro } from './distribucion.js'
+import { extenderFondo } from './margen.js'
 import { ajustarFoto } from './ajustes.js'
 import { afiche, postales, imprimir } from './pdf.js'
 
@@ -33,20 +34,24 @@ function validar(r) {
   if (r.ajustes && !ajustesValidos(r.ajustes,r)) return 'Revisa los ajustes de las fotos.'
 }
 
-async function revelar(imagen, marco, e, ajuste) {
+async function revelar(imagen, marco, e, ajuste, rostro) {
   const foto = sharp(imagen,{limitInputPixels:40000000}).rotate().flatten({background:'#fff'})
   const {left,top,width,height,interior} = e
   const pixeles = pt => Math.max(1,Math.round(pt*300/72))
+  const mx=e.margen ? e.margen.left+e.margen.right : 0
+  const my=e.margen ? e.margen.top+e.margen.bottom : 0
   const recorte = foto.clone().extract({left,top,width,height})
-    .resize(pixeles(marco.w*interior.w),pixeles(marco.h*interior.h),{fit:'inside',withoutEnlargement:true})
-  const {foto:lista,informe} = await ajustarFoto(recorte,ajuste)
+    .resize(pixeles(marco.w*interior.w*width/(width+mx)),pixeles(marco.h*interior.h*height/(height+my)),
+      {fit:'inside',withoutEnlargement:true})
+  const {foto:retocada,informe} = await ajustarFoto(recorte,ajuste,rostro)
+  const lista=await extenderFondo(retocada,e)
   const jpeg = await lista.jpeg({quality:97,chromaSubsampling:'4:4:4'}).toBuffer()
   // La capa nítida se conserva independiente del relleno, incluso en el corazón.
   const fondo = e.completa ? await sharp(jpeg).resize(Math.round(marco.w*2),Math.round(marco.h*2))
     .blur(12).jpeg({quality:91}).toBuffer() : null
   return {imagen:{foto:jpeg,fondo,interior}, encuadre:{
     completa:e.completa,x:e.x,y:e.y,zoom:e.zoom,ppp:Math.min(e.ppp,300),
-    revisar:e.revisar,texto:e.texto,...informe,
+    revisar:e.revisar,texto:e.texto,margenExtra:!!e.margen,...informe,
   }}
 }
 
@@ -82,7 +87,7 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   })
   for (const [i,marco] of marcos.entries()) {
     const {entrada:{indice,bytes,sujeto,ajuste},e}=seleccion[i]
-    const {imagen,encuadre} = await revelar(bytes,marco,e,ajuste)
+    const {imagen,encuadre} = await revelar(bytes,marco,e,ajuste,zonaRostro(seleccion[i]))
     if (!sujeto) encuadre.avisos.push('Sin detección del primer plano.')
     else if (sujeto.detalle < 10+equipo.curador.dial*.5) encuadre.avisos.push('Poco detalle en el primer plano.')
     if (encuadre.ppp<minimo) encuadre.avisos.push('Resolución inferior a '+minimo+' ppp.')
@@ -102,7 +107,7 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   evaluar('curador',elegidas.size+' fotos distintas en '+marcos.length+' espacios.'+
     (opciones>1 ? ' Se compararon '+opciones+' distribuciones por encuadre, nitidez y resolución.' :
       r.ajustes ? ' Se respetaron las posiciones elegidas.' : '')+
-    (repetidas ? ' Hay fotos repetidas.' : '')+(omitidas ? ' Hay fotos sin usar.' : ''),repetidas || omitidas,{opciones})
+    (repetidas ? ' Hay fotos repetidas.' : '')+(omitidas ? ' Hay fotos sin usar.' : ''),repetidas || omitidas,{opciones,revisionEncuadre:3})
   evaluar('director',fondo ? (fondo==='marmol' ? 'Mármol' : 'Dorado')+' y reverso de Camino al Cielo. Foto '+
     (encuadres[0].indice+1)+' a la izquierda y foto '+(encuadres[1].indice+1)+' a la derecha.' :
     'Foto '+(encuadres[0].indice+1)+' en el centro de la huella y foto '+(encuadres[5].indice+1)+' en el corazón.')
