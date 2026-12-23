@@ -3,11 +3,11 @@ import {
   PDFDocument, PDFName, PDFNumber, PrintScaling, StandardFonts, rgb,
   pushGraphicsState, popGraphicsState, rectangle, clip, endPath,
 } from 'pdf-lib'
-import { ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, CORAZON, colocarFoto } from '../memopet-geometria.js'
+import { ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, CORAZON, VERSION_MOLDE, colocarFoto } from '../memopet-geometria.js'
 
 const MM = 72 / 25.4
 const A4 = [210*MM, 297*MM]
-const COPIAS = PDFName.of('OrbitMemopetV1')
+const COPIAS = PDFName.of('OrbitMemopetV'+VERSION_MOLDE)
 const negro = rgb(0,0,0)
 const blanco = rgb(1,1,1)
 

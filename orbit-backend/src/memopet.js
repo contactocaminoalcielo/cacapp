@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import sharp from 'sharp'
 import { prepararFoto } from './altar-foto.js'
 import { fotoPropia, detectar, leerRetrato } from './studio-retrato.js'
-import { ANCHO, ALTO, colocarFoto, encuadrarMemopet } from './memopet-geometria.js'
+import { ANCHO, ALTO, VERSION_MOLDE, colocarFoto, encuadrarMemopet } from './memopet-geometria.js'
 import { imprimirMemopet } from './pdf-plantillas/memopet.js'
 
 export { reglasRetrato as reglasMemopet } from './studio-retrato.js'
@@ -10,7 +10,7 @@ export { imprimirLoteMemopets } from './pdf-plantillas/memopet.js'
 
 export function fuenteMemopet(r, {equipo, humana}) {
   return createHash('sha256').update(JSON.stringify([
-    'memopet-v1',r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
+    'memopet-v'+VERSION_MOLDE,r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
     r.fotos,r.oferta,r.reutilizada,equipo,humana,
   ])).digest('hex')
 }

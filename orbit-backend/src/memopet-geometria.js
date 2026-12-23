@@ -1,27 +1,28 @@
 // Abertura interior de la huella superior izquierda de «MEMOPETS PDF ENCUADRE».
 // Las cuatro aberturas coinciden. Curvas Bézier originales a escala 1:1, giradas
-// -90° y trasladadas al origen de sus extremos reales (no al de sus controles).
+// 90° en sentido horario. La punta va hacia los dedos de la huella, arriba.
 // Milímetros, eje Y hacia abajo. Este módulo se usa en Studio y en el PDF.
 export const ANCHO = 70.48694
 export const ALTO = 57.30623
 export const FOTO_ANCHO = 84.68
 export const FOTO_ALTO = 62.31
+export const VERSION_MOLDE = 2
 
-export const CORAZON = `M 15.59395 0.07976
-C 11.11394 0.07976 7.48055 1.31444 5.15225 3.39566
-C -0.20965 8.19316 -1.30323 17.01214 1.48357 23.22064
-C 3.56486 27.87703 7.12767 31.40463 10.54947 35.00275
-C 13.15984 37.71893 15.31164 40.71743 17.25186 43.92753
-C 19.43897 47.52566 21.52026 51.22965 25.04785 53.80475
-C 29.56316 57.08544 34.50177 58.14364 39.82847 56.62683
-C 45.01405 55.14523 48.50634 51.47656 51.32835 46.99656
-C 53.23325 43.96285 54.85596 40.75274 57.25467 38.03643
-C 59.90036 35.10855 62.65185 32.28643 65.22695 29.28803
-C 69.53066 24.31415 71.40024 18.74054 70.05977 12.03815
-C 68.57817 4.73604 62.79296 0.29125 55.87887 0.04434
-C 51.96325 -0.09676 48.36505 1.27903 44.73166 2.37254
-C 38.48783 4.20684 32.42035 4.24215 26.14126 2.30195
-C 22.61387 1.24386 19.12155 -0.37885 15.59395 0.07976 Z`
+export const CORAZON = `M 54.89299 57.22647
+C 59.37300 57.22647 63.00639 55.99179 65.33469 53.91057
+C 70.69659 49.11307 71.79017 40.29409 69.00337 34.08559
+C 66.92208 29.42920 63.35927 25.90160 59.93747 22.30348
+C 57.32710 19.58730 55.17530 16.58880 53.23508 13.37870
+C 51.04797 9.78057 48.96668 6.07658 45.43909 3.50148
+C 40.92378 0.22079 35.98517 -0.83741 30.65847 0.67940
+C 25.47289 2.16100 21.98060 5.82967 19.15859 10.30967
+C 17.25369 13.34338 15.63098 16.55349 13.23227 19.26980
+C 10.58658 22.19768 7.83509 25.01980 5.25999 28.01820
+C 0.95628 32.99208 -0.91330 38.56569 0.42717 45.26808
+C 1.90877 52.57019 7.69398 57.01498 14.60807 57.26189
+C 18.52369 57.40299 22.12189 56.02720 25.75528 54.93369
+C 31.99911 53.09939 38.06659 53.06408 44.34568 55.00428
+C 47.87307 56.06237 51.36539 57.68508 54.89299 57.22647 Z`
 
 // (x,y) es el centro de la fotografía, como porcentaje del marco. Zoom 1
 // llena su rectángulo envolvente sin deformar la imagen de la familia.
@@ -31,8 +32,8 @@ export function colocarFoto({ x, y, zoom, aspecto }) {
   return { x: x * ANCHO / 100 - ancho / 2, y: y * ALTO / 100 - alto / 2, ancho, alto }
 }
 
-// Intersecciones con las dos paredes del corazón cada 0,25 mm. Por debajo
-// de la hendidura superior siempre hay un solo intervalo visible por fila.
+// Intersecciones con las dos paredes del corazón cada 0,25 mm. Solo usamos
+// las filas anteriores a la hendidura inferior, con un intervalo continuo.
 function medirAbertura() {
   const filas = []
   const puntos = CORAZON.match(/-?\d+\.\d+/g).map(Number)
@@ -59,7 +60,7 @@ const limitar = (v,min,max) => Math.max(min, Math.min(max,v))
 
 // El detector entrega franjas normalizadas [izquierda, arriba, derecha].
 // Se protege todo el ancho de cada franja hasta el inicio de la siguiente,
-// con margen para el corte, incluso donde el corazón se estrecha abajo.
+// con margen para el corte, incluso donde la huella se estrecha sobre las orejas.
 function ajustar(aspecto, { bordes, fin, x, y }, maxZoom, alturaObjetivo = 43) {
   const base = colocarFoto({aspecto, zoom:1, x:50, y:50})
   const inicio = bordes[0][1]
@@ -69,7 +70,9 @@ function ajustar(aspecto, { bordes, fin, x, y }, maxZoom, alturaObjetivo = 43) {
   for (let n = 0; n < 55; n++) {
     const zoom = zoomObjetivo * .96**n
     const ancho = base.ancho*zoom, alto = base.alto*zoom
-    for (let arriba = 5.5; arriba <= Math.min(20, 54 - (fin-inicio)*alto); arriba += .5) {
+    // La hendidura empieza a 53,56 mm. Reservar 1,5 mm más el redondeo
+    // del muestreo e incluir la zona ancha inferior en la búsqueda.
+    for (let arriba = 3.5; arriba <= 51.5 - (fin-inicio)*alto; arriba += .5) {
       const top = arriba - inicio*alto
       let min = -Infinity, max = Infinity
       for (const [i, [izq, desde, der]] of bordes.entries()) {
@@ -88,7 +91,7 @@ function ajustar(aspecto, { bordes, fin, x, y }, maxZoom, alturaObjetivo = 43) {
       // Priorizar un retrato amplio con los ojos centrados y sin bandas de fondo.
       const margen = Math.max(0,left) + Math.max(0,ANCHO-left-ancho) +
         Math.max(0,top) + Math.max(0,ALTO-top-alto)
-      const penalidad = 1.3*n + Math.abs(top+y*alto-ALTO*.42) + 2.5*Math.abs(left-preferida) + margen*.65
+      const penalidad = 1.3*n + Math.abs(top+y*alto-ALTO*.52) + 2.5*Math.abs(left-preferida) + margen*.65
       if (penalidad < costo) {
         costo = penalidad
         mejor = {aspecto, zoom, x:100*(left+ancho/2)/ANCHO, y:100*(top+alto/2)/ALTO}

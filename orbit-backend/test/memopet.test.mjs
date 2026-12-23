@@ -39,6 +39,13 @@ function dentro(x,y) {
   return adentro
 }
 
+test('la punta de la abertura mira hacia los dedos, con dos lóbulos y la hendidura abajo', () => {
+  assert.ok(dentro(35,1))
+  assert.ok(!dentro(15,1) && !dentro(55,1))
+  assert.ok(!dentro(35,56))
+  assert.ok(dentro(15,56) && dentro(55,56))
+})
+
 test('el corazón mide lo mismo que la abertura de Corel y cabe la foto completa aun en formatos extremos', () => {
   assert.equal(puntos.length,14*200)
   for (const [eje,mm] of [70.48694,57.30623].entries()) {
@@ -49,7 +56,7 @@ test('el corazón mide lo mismo que la abertura de Corel y cabe la foto completa
   for (const aspecto of [1/6,.35,.75,1,1.6,3,6,30]) {
     const f = colocarFoto(completaMemopet(aspecto))
     assert.ok(Math.abs(f.ancho/f.alto-aspecto)<.00001)
-    for (const x of [f.x,f.x+f.ancho]) for (const y of [f.y,f.y+f.alto]) assert.ok(dentro(x,y))
+    for (const x of [f.x,f.x+f.ancho/2,f.x+f.ancho]) for (const y of [f.y,f.y+f.alto]) assert.ok(dentro(x,y))
   }
 })
 

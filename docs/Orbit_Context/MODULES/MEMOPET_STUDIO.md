@@ -3,7 +3,7 @@
 ## Del portal a la hoja impresa
 
 1. La familia envía la foto del Memopet. Con el piloto de **Studio → Agentes** activo, se prepara la prueba en segundo plano. Si está en pausa, coordinación puede pedirla en **Studio → Cola → Memopet**.
-2. En **Revisar prueba**, compara la foto de la familia con **En el marco**. Comprueba que la hendidura superior deje espacio por encima de las orejas y que el hocico quede dentro del corazón. **Guía de corte** muestra la fotografía rectangular que se imprime y el rótulo que quedará fuera de la pieza.
+2. En **Revisar prueba**, compara la foto de la familia con **En el marco**. La punta del corazón mira hacia arriba, hacia los dedos de la huella. Comprueba que las orejas quepan en la parte estrecha y el hocico quede por encima de la hendidura inferior. **Guía de corte** muestra la fotografía rectangular que se imprime y el rótulo que quedará fuera de la pieza.
 3. Para corregir el resultado, elige **Ajustar foto**, arrastra la imagen o usa los controles de posición y ampliación. **Foto completa** conserva también las esquinas de la imagen. El espacio libre se rellena con un fondo desenfocado. **Generar nueva prueba** reemplaza la versión revisable. **Regenerar automáticamente** descarta la posición manual.
 4. Verifica el nombre y el teléfono. La ficha de la mascota y el WhatsApp del cliente son la fuente del rótulo. Si falta un WhatsApp válido, se usa el teléfono. Los números colombianos de diez dígitos se imprimen sin el prefijo 57. Los datos incompletos se corrigen en la ficha.
 5. Tras aprobar, descarga el PDF desde Studio o desde el ítem en Producción. **Imprimir lote** reúne hasta ocho pedidos aprobados y 40 copias en total, en el orden de selección. Conserva todas las copias de cada pedido. Los PDF de entrada deben sumar como máximo 40 MiB.
@@ -11,7 +11,7 @@
 
 ## Medidas y controles
 
-La guía se obtuvo de las 14 curvas Bézier del contorno interior de la huella superior izquierda del plano de CorelDRAW. Se giró un cuarto de vuelta hacia la izquierda y se pasó de puntos a milímetros. Las cuatro aberturas del plano coinciden. El ancho máximo es 70,49 mm y el alto máximo es 57,31 mm. El PDF coloca dos columnas de cuatro fotos de 84,68 × 62,31 mm. El nombre y el teléfono van centrados encima de cada foto.
+La guía se obtuvo de las 14 curvas Bézier del contorno interior de la huella superior izquierda del plano de CorelDRAW. Se giró un cuarto de vuelta en sentido horario y se pasó de puntos a milímetros. Las cuatro aberturas del plano coinciden. El ancho máximo es 70,49 mm y el alto máximo es 57,31 mm. El PDF coloca dos columnas de cuatro fotos de 84,68 × 62,31 mm. El nombre y el teléfono van centrados encima de cada foto.
 
 La interfaz y el PDF usan el mismo trazado y la misma función de posición en `orbit-backend/src/memopet-geometria.js`. El generador comprueba las franjas de la cabeza detectada contra el perfil del corazón, con 1,5 mm de margen interior. Si el contorno es desproporcionado para la cara, por ejemplo porque incluye un mueble, propone un encuadre aproximado y pide revisión. Cuando solo reconoce la silueta, intenta incluir todo el primer plano. Si falla la detección, usa la foto completa. Una foto que ya se recibió cortada requiere revisión o reemplazo.
 

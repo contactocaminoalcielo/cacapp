@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { pool, log } from './db.js'
 import { despertarAltares } from './studio-altares.js'
+import { VERSION_MOLDE } from './memopet-geometria.js'
 import {
   ajustesMemopetValidos, elaborarMemopet, fuenteMemopet, imprimirLoteMemopets, reglasMemopet,
 } from './memopet.js'
@@ -68,7 +69,7 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false } = {}) {
   return rows.map(r => {
     r.contacto = contacto(r.whatsapp,r.telefono)
     const reglas = reglasMemopet(r.config)
-    const clave = createHash('sha256').update(JSON.stringify(r.fotos)).digest('hex')
+    const clave = createHash('sha256').update(JSON.stringify([VERSION_MOLDE,r.fotos])).digest('hex')
     if (r.foto_clave !== clave) r.ajustes = null
     r.foto_clave = clave
     const vigente = r.fuente === fuenteMemopet(r,reglas)
