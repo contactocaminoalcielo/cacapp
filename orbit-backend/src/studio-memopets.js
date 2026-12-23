@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib'
 import sharp from 'sharp'
 import { restantes } from '../memorial/noche.mjs'
 import { pool, log } from './db.js'
@@ -38,10 +39,15 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManua
   if (archivo === 'lote') {
     // Limitar el peso antes de transferir a Node y componer en memoria.
     binario = `, CASE WHEN sum(octet_length(t.pdf)) OVER () <= ${MAX_BYTES_LOTE} THEN t.pdf END AS binario`
-  } else if (archivo === 'miniatura') {
-    binario = ", CASE WHEN t.estado='APROBADO' THEN t.original END AS binario"
-  } else if (archivo === 'original' || archivo === 'pdf') {
-    binario = ', t.' + archivo + ' AS binario'
+  } else if (ids?.length===1 && (archivo === 'miniatura' || archivo === 'prueba')) {
+    // Traer un solo archivo de la pieza consultada. La corrección está en el PDF.
+    const foto = "CASE WHEN t.encuadre->'iluminacion' IS NOT NULL THEN t.pdf ELSE t.original END"
+    binario = archivo === 'miniatura' ? `, CASE WHEN t.estado='APROBADO' THEN ${foto} END AS binario`
+      : `, ${foto} AS binario`
+  } else if (archivo === 'original') {
+    binario = ', t.original AS binario'
+  } else if (archivo === 'pdf') {
+    binario = ", CASE WHEN t.estado='APROBADO' THEN t.pdf END AS binario"
   }
   const {rows} = await db.query(`
     SELECT sr.id, s.id AS servicio, m.id_mascota AS mascota, m.nombre, c.whatsapp, c.telefono,
@@ -153,11 +159,24 @@ export async function procesarMemopets(db = pool, elaborar = elaborarMemopet, ah
   return 0
 }
 
+// Todas las copias reutilizan el mismo JPEG. Extraerlo conserva el ajuste
+// exacto de la impresión sin aplicar de nuevo la corrección a la referencia.
+async function fotoPrueba({binario,encuadre}) {
+  if (!Object.hasOwn(encuadre || {},'iluminacion')) return binario
+  const doc = await PDFDocument.load(binario,{updateMetadata:false})
+  const imagenes = doc.context.enumerateIndirectObjects().map(([,o])=>o)
+    .filter(o=>o instanceof PDFRawStream && o.dict.get(PDFName.of('Subtype'))===PDFName.of('Image'))
+  if (imagenes.length!==1 || imagenes[0].dict.get(PDFName.of('Filter'))!==PDFName.of('DCTDecode'))
+    throw Error('FORMATO_MEMOPET')
+  return sharp(imagenes[0].getContents()).resize(1152,1152,{fit:'inside',withoutEnlargement:true})
+    .jpeg({quality:91}).toBuffer()
+}
+
 // El taller solo recibe el recorte que ya puede imprimir. El original y
 // los controles de revisión siguen reservados a Studio.
-async function miniatura({binario, encuadre}) {
-  const {x,y,ancho,alto} = colocarFoto(encuadre)
-  const imagen = sharp(binario)
+async function miniatura(r) {
+  const {x,y,ancho,alto} = colocarFoto(r.encuadre)
+  const imagen = sharp(await fotoPrueba(r))
   const {width,height} = await imagen.metadata()
   const izquierda = Math.max(0, Math.round(((ANCHO-FOTO_ANCHO)/2-x)*width/ancho))
   const arriba = Math.max(0, Math.round(((ALTO-FOTO_ALTO)/2-y)*height/alto))
@@ -238,6 +257,10 @@ export function rutasMemopets(app, auth, rol, db = pool) {
   app.get(base+'/:id/original', auth, coord, ruta('original',(p,_req,res) => {
     if (!p.r.binario) return res.status(409).json({error:'La foto de referencia aún no está lista.'})
     return res.type('image/jpeg').send(p.r.binario)
+  }))
+  app.get(base+'/:id/prueba', auth, coord, ruta('prueba',async (p,_req,res) => {
+    if (!p.r.binario) return res.status(409).json({error:'La prueba aún no está lista.'})
+    return res.type('image/jpeg').send(await fotoPrueba(p.r))
   }))
   app.get(base+'/:id/pdf', auth, produccion, ruta('pdf',(p,_req,res) => {
     if (p.estado !== 'APROBADO' || !p.r.binario)

@@ -26,14 +26,59 @@ const modulos = registerHooks({
     return siguiente(id, contexto)
   },
   load(url, contexto, siguiente) {
-    if (url === editor.href) return { shortCircuit: true, format:'module', source:code+'\nexport { Prueba }' }
+    if (url === editor.href) return { shortCircuit: true, format:'module', source:code+'\nexport { Prueba, rutasPrueba }' }
     return siguiente(url, contexto)
   },
 })
 const { db } = await import('@/lib/supabase')
 const { PIEZAS, armarPiezas, piezaDeFila, cargarCola } = await import('../src/lib/studio.js')
-const { Marco, Prueba } = await import(editor.href)
+const { Marco, Prueba, rutasPrueba } = await import(editor.href)
 modulos.deregister()
+
+test('Solo una versión con luz corregida requiere una segunda descarga autenticada', () => {
+  const m = { id:'pedido', version:'v1', estado:'REVISION', encuadre:{} }
+  const original = '/studio/memopets/pedido/original?version=v1'
+  assert.deepEqual(rutasPrueba(m), {original, corregida:null})
+  m.encuadre.iluminacion = {antes:18, despues:34}
+  for (const estado of ['REVISION','APROBADO']) {
+    assert.deepEqual(rutasPrueba({...m, estado}), {
+      original, corregida:'/studio/memopets/pedido/prueba?version=v1',
+    })
+  }
+  assert.deepEqual(rutasPrueba({...m, estado:'GENERANDO'}), {})
+})
+
+test('La luz corregida se ve en el marco y se conserva el original sin bordes en la comparación', () => {
+  const encuadre = { x:50, y:50, zoom:1, aspecto:1.5,
+    extension:{left:100,right:100,top:50,bottom:50,width:1000,height:700} }
+  const memopet = { nombre:'Luna', estado:'REVISION', cantidad:1, encuadre }
+  const ver = corregida => renderToStaticMarkup(createElement(Prueba, {memopet, original:'blob:familia', corregida}))
+  const normal = ver(null)
+  assert.match(normal, /<image href="blob:familia"/)
+  assert.match(normal, /Aprobar para imprimir/)
+  assert.doesNotMatch(normal, /Luz ajustada/)
+  encuadre.iluminacion = {antes:18, despues:34}
+  const conLuz = ver({url:'blob:impresion'})
+  const [marco, familia] = conLuz.split('<figure>')
+  assert.match(marco, /<image href="blob:impresion"/)
+  assert.doesNotMatch(marco, /blob:familia/)
+  assert.match(marco, /Brillo del 18 % al 34 %/)
+  assert.match(familia, /<image href="blob:familia" x="-100" y="-50"/)
+  assert.doesNotMatch(familia, /blob:impresion/)
+  assert.match(familia, /Aprobar para imprimir/)
+  encuadre.iluminacion = {antes:33.6, despues:34.1}
+  const sinCambioVisible = ver({url:'blob:impresion'})
+  assert.match(sinCambioVisible, /Luz ajustada automáticamente/)
+  assert.doesNotMatch(sinCambioVisible, /Brillo del/)
+  const cargando = ver(null), fallo = ver({error:'Error al descargar'})
+  assert.match(cargando, /Cargando la prueba/)
+  assert.match(fallo, /Reintentar carga/)
+  for (const pendiente of [cargando, fallo]) {
+    assert.doesNotMatch(pendiente, /Aprobar para imprimir|Ajustar foto|Luz ajustada automáticamente/)
+    assert.doesNotMatch(pendiente.split('<figure>')[0], /blob:familia/)
+    assert.match(pendiente, /Foto de la familia/)
+  }
+})
 
 test('La comparación recorta solo el borde añadido y conserva la imagen preparada en el corazón', () => {
   const original = 'blob:familia'

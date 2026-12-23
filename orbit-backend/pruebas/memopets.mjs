@@ -11,6 +11,7 @@ import { PDFDocument } from 'pdf-lib'
 import { requireRol } from '../src/auth.js'
 import { procesarMemopets, rutasMemopets } from '../src/studio-memopets.js'
 import { elaborarMemopet } from '../src/memopet.js'
+import { imprimirMemopet } from '../src/pdf-plantillas/memopet.js'
 import { FOTO_ANCHO, FOTO_ALTO, limitesEncuadre } from '../src/memopet-geometria.js'
 
 const port = Number(process.env.ORBIT_MEMOPET_TEST_PORT)
@@ -82,6 +83,7 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   }
   const miniatura = (id,version,rol='PRODUCTOR') => api('/'+id+'/miniatura?version='+version,rol)
   const original = v => '/'+i+'/original?version='+v
+  const vista = v => '/'+i+'/prueba?version='+v
   const archivo = v => '/'+i+'/pdf?version='+v
   const generar = (version,ajustes,rol='ADMIN') => api('/'+i+'/generar',rol,{version,ajustes})
   const aprobar = (version,rol='ADMIN') => api('/'+i+'/aprobar',rol,{version})
@@ -295,6 +297,54 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
       assert.deepEqual(await simular(),cambio.modo==='auto' ? cambio : {...cambio,extension})
       assert.deepEqual((await detalle()).ajustes,cambio)
     }
+  })
+
+  await t.test('La prueba muestra la luz del PDF y Producción solo ve el recorte aprobado', async () => {
+    // El mismo encuadre con dos niveles de luz conocidos, sin depender del detector.
+    const foto = background => sharp({create:{width:1800,height:1200,channels:3,background}}).jpeg().toBuffer()
+    const oscura = await foto('#303030'), clara = await foto('#cccccc')
+    const referencia = await sharp(oscura).resize(1152).jpeg({quality:91}).toBuffer()
+    const simular = async corregida => {
+      const solicitud = await generar((await detalle()).version,automatico)
+      assert.equal(solicitud.status,202)
+      const {version} = await solicitud.json()
+      assert.equal((await api(vista(version))).status,409)
+      assert.equal(await procesarMemopets(db,async row => {
+        const encuadre = {aspecto:1.5,x:50,y:50,zoom:1}
+        if (corregida) encuadre.iluminacion = {aplicada:true}
+        const {pdf} = await imprimirMemopet(row,corregida ? clara : oscura,encuadre)
+        return {estado:'REVISION',pdf,original:referencia,encuadre}
+      },()=>dia),1)
+      return version
+    }
+    const jpeg = async (ruta,rol) => {
+      const respuesta = await api(ruta,rol)
+      assert.equal(respuesta.status,200)
+      assert.equal(respuesta.headers.get('content-type'),'image/jpeg')
+      assert.equal(respuesta.headers.get('cache-control'),'private, no-store')
+      return Buffer.from(await respuesta.arrayBuffer())
+    }
+    const primera = await simular(false)
+    assert.deepEqual(await jpeg(vista(primera),'ADMIN'),referencia)
+    const vigente = await simular(true)
+    assert.equal((await api('/'+i+'/prueba')).status,409)
+    assert.equal((await api(vista(primera))).status,409)
+    for (const rol of ['PRODUCTOR','OPERARIO','TECNICO','MENSAJERO','COMERCIAL'])
+      assert.equal((await api(vista(vigente),rol)).status,403)
+    assert.equal((await api(archivo(vigente),'PRODUCTOR')).status,409)
+    assert.equal((await miniatura(i,vigente)).status,409)
+    assert.deepEqual(await jpeg(original(vigente),'ADMIN'),referencia)
+    const corregida = await jpeg(vista(vigente),'COORDINADOR')
+    assert.deepEqual(corregida,await sharp(clara).resize(1152).jpeg({quality:91}).toBuffer())
+    assert.equal((await aprobar(vigente)).status,200)
+    assert.equal((await api(vista(vigente),'PRODUCTOR')).status,403)
+    assert.equal((await api(original(vigente),'PRODUCTOR')).status,403)
+    assert.deepEqual(await jpeg(vista(vigente),'ADMIN'),corregida)
+    const recorte = await miniatura(i,vigente)
+    assert.equal(recorte.status,200)
+    const imagen = sharp(Buffer.from(await recorte.arrayBuffer()))
+    assert.equal((await imagen.metadata()).width,480)
+    assert.ok((await imagen.stats()).channels.every(c=>Math.abs(c.mean-204)<2))
   })
 
   await cambiarFoto(foto(s,i))
