@@ -71,7 +71,17 @@ function Descargar({ pieza, items, actualizar, disabled }) {
   </div>
 }
 
-export function ImpresoProduccion({ id, fotos }) {
+function AccesoPrueba({id,dato,puedeRevisar}) {
+  if (!puedeRevisar || dato?.id!==id || !esImpreso(dato?.pieza) ||
+      ['SIN_FOTO','APROBADO'].includes(dato.estado)) return null
+  const destino=new URLSearchParams({v:'cola',pieza:dato.pieza,pedido:id,revisar:'1'})
+  return <a href={'/studio?'+destino} target="_blank" rel="noopener noreferrer"
+    className="inline-flex min-h-11 items-center rounded-lg bg-blue-800 px-3 text-xs font-semibold text-white hover:bg-blue-900">
+    Abrir prueba en Studio<span className="sr-only"> en otra pestaña</span>
+  </a>
+}
+
+export function ImpresoProduccion({ id, fotos, puedeRevisar }) {
   const [dato,setDato] = useState(null)
   const [intento,setIntento] = useState(0)
   const actualizar = () => setIntento(i=>i+1)
@@ -85,9 +95,12 @@ export function ImpresoProduccion({ id, fotos }) {
   return <div className="rounded-xl bg-blue-50 p-3 text-sm text-blue-950">
     {dato?.estado==='APROBADO' && dato.id===id
       ? <Descargar key={dato.version} pieza={dato} actualizar={actualizar}/>
-      : <div className="flex items-center justify-between gap-2">
+      : <div className="flex flex-wrap items-center justify-between gap-2">
         <span role="status">{dato?.motivo || (dato ? 'Orbit Studio · '+TITULOS_IMPRESOS[dato.estado] : 'Consultando el PDF…')}</span>
-        <Button type="button" variant="secondary" className="min-h-11" onClick={actualizar}>Actualizar</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <AccesoPrueba id={id} dato={dato} puedeRevisar={puedeRevisar}/>
+          <Button type="button" variant="secondary" className="min-h-11" onClick={actualizar}>Actualizar</Button>
+        </div>
       </div>}
   </div>
 }
@@ -346,7 +359,7 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
   const [ampliar,setAmpliar] = useState(false)
   const lista = ['APROBADO','REVISION'].includes(estado)
   const {opciones,revisionEncuadre=0} = pieza.informe?.find(a=>a.clave==='curador') || {}
-  const puedeReencuadrar = estado==='REVISION' && !pieza.ajustes && revisionEncuadre<4
+  const puedeReencuadrar = estado==='REVISION' && !pieza.ajustes
   const conReemplazos = pieza.encuadres?.some(e=>e.sustitucion)
   const urls = fila?.imagenes_cliente_urls?.filter(Boolean) || []
   if (!urls.length && fila?.imagen_cliente_url) urls.push(fila.imagen_cliente_url)
@@ -438,7 +451,7 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
               <p>Comprueba el nombre, el rostro y las orejas en cada foto antes de aprobar.</p>
               {puedeReencuadrar && <Button type="button" className="h-auto min-h-11 w-full whitespace-normal"
                 disabled={ocupado} variant="secondary" onClick={()=>accion('generar')}>
-                <RefreshCw size={16}/>Reencuadrar con los agentes
+                <RefreshCw size={16}/>{revisionEncuadre<4 ? 'Reencuadrar con los agentes' : 'Generar otra prueba con los agentes'}
               </Button>}
               <div className="flex flex-wrap gap-2">
                 <Button type="button" disabled={ocupado || !imagen || urls.length!==pieza.recibidas} onClick={()=>setEditar(true)}

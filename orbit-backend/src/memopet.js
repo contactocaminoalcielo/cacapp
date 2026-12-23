@@ -4,7 +4,8 @@ import { prepararFoto } from './altar-foto.js'
 import { fotoPropia, detectar, leerRetrato } from './studio-retrato.js'
 import { VERSION_MOLDE, ZOOM_MIN, ZOOM_MAX, cabezaValida, cabezaEnMarco, dentroDeAbertura, encuadrarMemopet } from './memopet-geometria.js'
 import { centroPanel, rescatarEncuadre, rectanguloOriginal, extenderBordes, extensionValida } from './memopet-rescate.js'
-import { cuidarResolucion, medirRetrato, revisarBrillo, revisarEncuadre } from './memopet-calidad.js'
+import { cuidarResolucion, medirRetrato, revisarEncuadre } from './memopet-calidad.js'
+import { corregirIluminacion, informeIluminacion } from './memopet-iluminacion.js'
 import { imprimirMemopet } from './pdf-plantillas/memopet.js'
 
 export { reglasRetrato as reglasMemopet } from './studio-retrato.js'
@@ -12,7 +13,7 @@ export { imprimirLoteMemopets } from './pdf-plantillas/memopet.js'
 
 export function fuenteMemopet(r, {equipo, humana}) {
   return createHash('sha256').update(JSON.stringify([
-    'memopet-v'+VERSION_MOLDE,'calidad-v2',r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
+    'memopet-v'+VERSION_MOLDE,'calidad-v3',r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
     r.fotos,r.oferta,r.reutilizada,equipo,humana,
     ...(['manual','completa'].includes(r.ajustes?.modo) ? [] : ['encuadre-auto-v2']),
   ])).digest('hex')
@@ -71,8 +72,13 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const encuadre = rescate ?? (optimizar ? cuidarResolucion(propuesta,sujeto.cabeza,width,minimo) : propuesta)
   if (margen) encuadre.extension=margen
   const rect = rectanguloOriginal(encuadre)
-  const impresion=await extenderBordes(preparada.imagen,encuadre.extension)
-  const resultado = await imprimirMemopet(r,impresion,encuadre)
+  const cabeza = cabezaValida(sujeto?.cabeza) ? sujeto.cabeza : null
+  const medida = await medirRetrato(preparada.imagen,rect,cabeza)
+  const referencia=await extenderBordes(preparada.imagen,encuadre.extension)
+  const correccion=equipo.director.activo
+    ? await corregirIluminacion(referencia,medida,rect,cabeza,encuadre.extension) : null
+  if (correccion) encuadre.iluminacion=correccion.iluminacion
+  const resultado = await imprimirMemopet(r,correccion?.imagen ?? referencia,encuadre)
   if (resultado.motivo) return {estado:'BLOQUEADO',motivo:resultado.motivo}
   const {pdf,ppp,size} = resultado
   const informe = []
@@ -81,15 +87,13 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
     informe.push({clave,activo,texto,indicacion:activo ? instrucciones : '',
       revisar:!activo || !!instrucciones || alerta})
   }
-  const cabeza = cabezaValida(sujeto?.cabeza) ? sujeto.cabeza : null
-  const medida = await medirRetrato(preparada.imagen,rect,cabeza)
   const exigencia = 10 + equipo.curador.dial*.5
   const nitidez = !medida ? 'No hay suficiente área visible para comprobar la nitidez.'
     : medida.detalle<exigencia ? (cabeza ? 'Poco detalle en el rostro. Revisa el enfoque.' : 'La foto visible tiene poco detalle.')
     : !sujeto ? 'No se localizó la mascota. Comprueba la nitidez del rostro.'
     : sujeto.detalle<exigencia ? 'Poco detalle en la mascota. Comprueba la nitidez.' : null
   evaluar('curador',nitidez || (cabeza ? 'Buen detalle en el rostro y la silueta.' : 'Buen detalle en la silueta.'),!!nitidez)
-  const luz = revisarBrillo(medida,cabeza)
+  const luz = informeIluminacion(medida,cabeza,correccion)
   evaluar('director',luz.texto,luz.revisar)
   const recuperada=rescate && modo==='recorte' && cabeza && !cabeza.tocaBorde && cabezaEnMarco(rect,cabeza)
   let aviso = revisarEncuadre(recuperada?'rostro':modo,rect,cabeza)
@@ -119,7 +123,7 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const copias = r.cantidad === 1 ? '1 copia' : r.cantidad+' copias'
   evaluar('preprensa',copias+' en '+(hojas === 1 ? '1 hoja' : hojas+' hojas')+' A4. Guía de 70,49 × 57,31 mm. Imprime al 100 %.')
   const revision = humana || informe.some(a => a.revisar)
-  const original=encuadre.extension ? await sharp(impresion).resize(1152,1152,{fit:'inside',withoutEnlargement:true})
+  const original=encuadre.extension ? await sharp(referencia).resize(1152,1152,{fit:'inside',withoutEnlargement:true})
     .jpeg({quality:91}).toBuffer() : preparada.original
   return {estado:revision ? 'REVISION' : 'APROBADO',informe,pdf,original,encuadre}
 }

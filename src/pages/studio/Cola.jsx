@@ -178,7 +178,7 @@ function BotonPrueba({ pieza, dato, abrir }) {
 
 const disponibles = PIEZAS.filter(p => p.etapa === 'disponible').map(p => p.clave)
 
-export default function Cola({ cola, inicial, pedido = null, pruebaId, cargando, error, recargar, onFiltrar }) {
+export default function Cola({ cola, inicial, pedido = null, abrirImpreso = false, pruebaId, cargando, error, recargar, onFiltrar }) {
   const filtro = inicial === 'otra' || PIEZAS.some(p => p.clave === inicial) ? inicial : 'todas'
   // Clara enlaza una línea de la cola actual. Nunca buscar por nombre de mascota
   // ni usar el identificador del enlace para cargar un photobook terminado.
@@ -201,11 +201,14 @@ export default function Cola({ cola, inicial, pedido = null, pruebaId, cargando,
     return () => { vigente = false }
   }, [individual, mostrarLibros, pruebaId, cargando])
 
-  const [revision, setRevision] = useState(null)
+  // Un enlace de Producción abre la vista sin enviar ninguna orden de generación.
+  // La fila debe seguir en la cola y coincidir con la pieza del enlace.
+  const directa = individual && abrirImpreso && esImpreso(filtro)
+  const [revision, setRevision] = useState(() => directa ? {id:pedido.toLowerCase(),pieza:filtro} : null)
   const id = individual && !actual ? null : revision?.id
   const altares = usePruebas('/studio/altares', visible('altar'), revision?.pieza === 'altar', cargando)
   const memopets = usePruebas('/studio/memopets', visible('memopet'), revision?.pieza === 'memopet', cargando)
-  const impresos = usePruebas('/studio/impresos', visible('postales') || visible('afiche'), esImpreso(revision?.pieza), cargando)
+  const impresos = usePruebas('/studio/impresos', visible('postales') || visible('afiche'), !!id && esImpreso(revision?.pieza), cargando)
   const talleres = { altar: altares, memopet: memopets, postales: impresos, afiche: impresos }
 
   const [trabajos, setTrabajos] = useState({ disponible: false, porItem: {} })
@@ -281,9 +284,10 @@ export default function Cola({ cola, inicial, pedido = null, pruebaId, cargando,
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">{individual ? 'Pedido del informe de Clara' : 'Por diseñar'}</h2>
+          <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">{directa ? 'Prueba de impresión' : individual ? 'Pedido del informe de Clara' : 'Por diseñar'}</h2>
           <p className="mt-1 max-w-xl text-[13px] text-gray-600">
-            {individual ? 'El estado actual puede haber cambiado desde el cierre del turno.'
+            {directa ? 'Revisa el encuadre y la luz antes de aprobar el PDF. La generación conserva las fotos originales.'
+              : individual ? 'El estado actual puede haber cambiado desde el cierre del turno.'
               : filtro === 'memopet' ? 'El turno automático va de 10 p. m. a 6 a. m. de Bogotá. Para adelantar un pedido, ábrelo y elige «Generar ahora».'
               : filtro === 'photobook' ? 'Orbit genera los tres diseños de 29 fotos entre las 10 p. m. y las 6 a. m. de Bogotá. Elige uno para descargar el PDF de dos páginas con guías de corte.'
               : 'Revisa las pruebas y descarga los PDF aprobados. En Producción puedes actualizar el estado de cada pedido.'}
@@ -300,7 +304,7 @@ export default function Cola({ cola, inicial, pedido = null, pruebaId, cargando,
       {altares.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Altares · {altares.error}</p>}
       {memopets.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Memopets · {memopets.error}</p>}
       {impresos.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Postales y afiches · {impresos.error}</p>}
-      {esImpreso(revision?.pieza) && impresos.porId[id] && <RevisarImpreso
+      {esImpreso(revision?.pieza) && impresos.porId[id]?.pieza===revision.pieza && impresos.porId[id].estado!=='SIN_FOTO' && <RevisarImpreso
         key={id+'-'+impresos.porId[id].version} pieza={impresos.porId[id]} fila={cola.find(f=>f.id===id)}
         actualizar={impresos.actualizar} cerrar={() => setRevision(null)} />}
       {revision?.pieza === 'memopet' && memopets.porId[id] && <RevisarMemopet key={id+'-'+memopets.porId[id].version}
@@ -361,7 +365,7 @@ export default function Cola({ cola, inicial, pedido = null, pruebaId, cargando,
         </section>
       )}
       {individual && !actual && !error && <p role="status" className="studio-card p-5 text-sm text-slate-700">
-        {cargando ? 'Buscando el pedido…' : 'Este pedido ya no figura en la cola de esta pieza. Puedes consultar la cola completa o volver al informe en Inicio.'}
+        {cargando ? 'Buscando el pedido…' : 'Este pedido ya no figura en la cola de esta pieza. Puedes consultar la cola completa.'}
       </p>}
       {tarjetas && <ul className={individual ? '' : 'grid gap-2 md:hidden'}>
         {filas.map(f=>{

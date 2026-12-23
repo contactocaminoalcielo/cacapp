@@ -25,14 +25,22 @@ La comprobación final distingue los rasgos visibles del contorno completo. Cuan
 
 ### Control de calidad
 
-Cada vez que se genera la prueba, Studio muestra los avisos junto a **Aprobar para imprimir**. Los demás resultados se pueden desplegar. Se analiza la zona visible dentro del corazón. La imagen de la familia se conserva sin retoques de luz ni de enfoque.
+Cada vez que se genera la prueba, Studio muestra los avisos junto a **Aprobar para imprimir**. Los demás resultados se pueden desplegar. Se analiza la zona visible dentro del corazón. **Foto de la familia** conserva la referencia original. El marco, la guía y la miniatura de impresión muestran el ajuste de luz de la versión que irá al PDF.
 
 - **Curador** mide el detalle de la silueta y, si localiza la cara, contrasta el enfoque en la zona de los ojos y el hocico. Usa la varianza del laplaciano y la exigencia configurada. Si falta la detección o hay pocos píxeles visibles, se requiere revisión.
-- **Director de arte** informa el brillo medio de la cara o, si no hay rasgos fiables, de la foto visible. Avisa cuando el promedio en escala de 0 a 255 está por debajo de 50 o por encima de 210, o si al menos un cuarto de la muestra está en sombras profundas (0 a 12) o altas luces (245 a 255). En mascotas de pelaje muy claro u oscuro, revisa si aún se distinguen los ojos, la nariz y el pelo.
+- **Director de arte** mide la luz en el rostro o, cuando no localiza los rasgos, en la foto visible dentro de la guía. Evalúa las medias inferiores a 50 o superiores a 210 en la escala de 0 a 255. También revisa los casos en que un cuarto de la muestra está en sombras profundas (0 a 12) o altas luces (245 a 255).
 - **Maquetador** vuelve a calcular el margen de corte con la posición final. Avisa si la cabeza llega al borde de la imagen original, invade el margen o mide menos de 18 mm de alto en papel, la mitad de la altura buscada.
 - **Control de calidad** calcula la resolución efectiva al tamaño de impresión. Con el rigor predeterminado pide 255 ppp. En un encuadre automático de rostro puede reducir la ampliación hasta un 20 % si así alcanza el mínimo, mantiene la cabeza de al menos 18 mm dentro del margen y cubre todo el corazón sin relleno. Respeta los ajustes manuales. Si sigue faltando resolución, revisa la ampliación o solicita una foto de mayor resolución.
 
 Los umbrales son orientativos. La revisión humana está activa de forma predeterminada. Si se desactiva en Agentes, solo un encuadre automático de rostro fiable con todos los controles activos y sin avisos puede aprobarse automáticamente. Los ajustes manuales y las indicaciones escritas también requieren revisión humana.
+
+### Iluminación automática
+
+Si el director de arte está activo, aclara las sombras de una imagen oscura o reduce la intensidad de las zonas demasiado claras cuando hay detalle aprovechable. Conserva los extremos de blanco y negro y aplica el ajuste solo a la copia de impresión. La medición final excluye el borde de apoyo. Studio muestra el brillo antes y después como porcentaje de la escala tonal de la zona medida.
+
+El taller descarta una corrección que no mejora la exposición o que aumenta el recorte de negros o blancos por encima de la tolerancia. Las fotos equilibradas conservan su iluminación. La saturación extrema, la falta de detalle y las mediciones dudosas requieren revisión. Un reflejo de flash que ya oculta una pupila puede exigir otra foto.
+
+Cada regeneración parte de la foto enviada por la familia. El ajuste manual de posición se conserva y el brillo se vuelve a calcular sobre el nuevo encuadre. El visor obtiene la foto corregida del propio PDF de la versión seleccionada. Producción solo puede ver la miniatura corregida tras aprobar la pieza.
 
 ## Informe al inicio del día
 
