@@ -40,10 +40,12 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManua
     // Limitar el peso antes de transferir a Node y componer en memoria.
     binario = `, CASE WHEN sum(octet_length(t.pdf)) OVER () <= ${MAX_BYTES_LOTE} THEN t.pdf END AS binario`
   } else if (ids?.length===1 && (archivo === 'miniatura' || archivo === 'prueba')) {
-    // Traer un solo archivo de la pieza consultada. La corrección está en el PDF.
-    const foto = "CASE WHEN t.encuadre->'iluminacion' IS NOT NULL THEN t.pdf ELSE t.original END"
-    binario = archivo === 'miniatura' ? `, CASE WHEN t.estado='APROBADO' THEN ${foto} END AS binario`
-      : `, ${foto} AS binario`
+    // Elegir una sola fuente para la pieza consultada e indicar al lector
+    // si debe extraer el JPEG del PDF o usar directamente la referencia.
+    const corregida = "t.encuadre ?| ARRAY['iluminacion','nitidez']"
+    const foto = `CASE WHEN ${corregida} THEN t.pdf ELSE t.original END`
+    const disponible = archivo === 'miniatura' ? `CASE WHEN t.estado='APROBADO' THEN ${foto} END` : foto
+    binario = `, ${corregida} AS corregida, ${disponible} AS binario`
   } else if (archivo === 'original') {
     binario = ', t.original AS binario'
   } else if (archivo === 'pdf') {
@@ -161,8 +163,8 @@ export async function procesarMemopets(db = pool, elaborar = elaborarMemopet, ah
 
 // Todas las copias reutilizan el mismo JPEG. Extraerlo conserva el ajuste
 // exacto de la impresión sin aplicar de nuevo la corrección a la referencia.
-async function fotoPrueba({binario,encuadre}) {
-  if (!Object.hasOwn(encuadre || {},'iluminacion')) return binario
+async function fotoPrueba({binario,corregida}) {
+  if (!corregida) return binario
   const doc = await PDFDocument.load(binario,{updateMetadata:false})
   const imagenes = doc.context.enumerateIndirectObjects().map(([,o])=>o)
     .filter(o=>o instanceof PDFRawStream && o.dict.get(PDFName.of('Subtype'))===PDFName.of('Image'))

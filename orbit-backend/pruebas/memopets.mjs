@@ -299,19 +299,20 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
     }
   })
 
-  await t.test('La prueba muestra la luz del PDF y Producción solo ve el recorte aprobado', async () => {
-    // El mismo encuadre con dos niveles de luz conocidos, sin depender del detector.
-    const foto = background => sharp({create:{width:1800,height:1200,channels:3,background}}).jpeg().toBuffer()
-    const oscura = await foto('#303030'), clara = await foto('#cccccc')
+  const probarCorreccion = async cambios => {
+    // Dos grises distinguen los archivos de referencia e impresión sin
+    // depender de la decisión del detector ni de la magnitud de cada ajuste.
+    await cambiarFoto(foto(s,i).replace('original.jpg',Object.keys(cambios).join('-')+'.jpg'))
+    const gris = background => sharp({create:{width:1800,height:1200,channels:3,background}}).jpeg().toBuffer()
+    const oscura = await gris('#303030'), clara = await gris('#cccccc')
     const referencia = await sharp(oscura).resize(1152).jpeg({quality:91}).toBuffer()
     const simular = async corregida => {
-      const solicitud = await generar((await detalle()).version,automatico)
+      const solicitud = corregida ? await generar((await detalle()).version,automatico) : await generar(null)
       assert.equal(solicitud.status,202)
       const {version} = await solicitud.json()
       assert.equal((await api(vista(version))).status,409)
       assert.equal(await procesarMemopets(db,async row => {
-        const encuadre = {aspecto:1.5,x:50,y:50,zoom:1}
-        if (corregida) encuadre.iluminacion = {aplicada:true}
+        const encuadre = {aspecto:1.5,x:50,y:50,zoom:1,...(corregida ? cambios : {})}
         const {pdf} = await imprimirMemopet(row,corregida ? clara : oscura,encuadre)
         return {estado:'REVISION',pdf,original:referencia,encuadre}
       },()=>dia),1)
@@ -345,7 +346,12 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
     const imagen = sharp(Buffer.from(await recorte.arrayBuffer()))
     assert.equal((await imagen.metadata()).width,480)
     assert.ok((await imagen.stats()).channels.every(c=>Math.abs(c.mean-204)<2))
-  })
+  }
+  const iluminacion = {aplicada:true}, nitidez = {aplicada:true}
+  for (const cambios of [{iluminacion},{nitidez},{iluminacion,nitidez}]) {
+    const nombre = Object.keys(cambios).join(' y ')
+    await t.test('Prueba del PDF y miniatura aprobada con '+nombre,()=>probarCorreccion(cambios))
+  }
 
   await cambiarFoto(foto(s,i))
   await db.query('UPDATE servicio_recordatorios SET imagenes_cliente_urls=array_append(imagenes_cliente_urls,$1) WHERE id=$2',
