@@ -24,7 +24,8 @@ const firma=b=>'sha256='+createHmac('sha256',env.REDES_META_SECRET).update(b).di
 const llamada=(c)=>({object:c.canal==='INSTAGRAM'?'instagram':'page',entry:[{
   id:c.id,time:Date.now(),messaging:[{message:{text:'Hola',mid:'mid.abc'},timestamp:Date.now(),
     sender:{id:base.autor},recipient:{id:c.id}}],changes:[c===fb?
-    {field:'feed',value:{item:'comment',verb:'add',comment_id:base.externo,from:{id:base.autor},message:base.texto}}:
+    {field:'feed',value:{item:'comment',verb:'add',comment_id:base.externo,created_time:+base.fecha,
+      from:{id:base.autor},message:base.texto}}:
     {field:'comments',value:{id:'90909',from:{id:base.autor},text:base.texto}}]}]})
 
 test('Valeria usa el número autorizado y reserva quejas, ambigüedad, datos y adjuntos para revisión',()=>{
@@ -72,6 +73,9 @@ test('Meta exige firma válida, cuenta autorizada y emisor externo',()=>{
 test('Facebook e Instagram responden en la página y el comentario correctos',async t=>{
   const calls=[]
   t.mock.method(globalThis,'fetch',async (url,opts)=>{
+    if (opts.method==='GET' && url.includes('/101_100?')) return Response.json({
+      id:base.externo,from:{id:base.autor},message:base.texto,created_time:base.fecha.toISOString(),
+      is_hidden:false,can_comment:true,comment_count:0})
     if(opts.method==='GET')return Response.json({id:fb.id,instagram_business_account:{id:ig.id}})
     calls.push([url,JSON.parse(opts.body)])
     return Response.json({id:'56789',message_id:'m.001'})

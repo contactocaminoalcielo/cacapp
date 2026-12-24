@@ -142,6 +142,23 @@ export async function comprobarMeta(c) {
   }
 }
 
+// El aviso feed puede omitir el texto. La identidad proviene del aviso firmado
+// de la página. Graph a veces omite "from" incluso para comentarios visibles.
+export async function leerComentarioFacebook(c,m) {
+  const revisar=()=>new FalloCanal('Compruebe el comentario original en Facebook.', 'REVISION')
+  if (!c?.activa || c.canal!=='FACEBOOK' || c.clave!==m.cuenta || m.canal!=='FACEBOOK' ||
+      m.tipo!=='COMENTARIO' || !numero(m.autor) || !/^\d{1,30}(?:_\d{1,30})?$/.test(m.externo) ||
+      paginas.some(p=>p.pagina===m.autor || p.ig===m.autor)) throw revisar()
+  const campos='id,from{id},message,comment_count,can_comment,created_time,is_hidden,attachment,parent{id}'
+  const r=await api(graph+m.externo+'?fields='+campos,c.token)
+  const texto=typeof r.message==='string' ? r.message.trim() : ''
+  if (r.id!==m.externo || (r.from && r.from.id!==m.autor) || r.parent || r.attachment ||
+      r.is_hidden!==false || r.can_comment!==true || r.comment_count!==0 ||
+      Date.parse(r.created_time)!==+new Date(m.fecha) || !texto || texto.length>6000 ||
+      texto.includes('\0')) throw revisar()
+  return texto
+}
+
 export function vencido(m) {
   return m.tipo==='DM' && !(Date.now() < new Date(m.fecha).getTime()+86400000)
 }
@@ -175,6 +192,13 @@ export async function enviar(c, m, sigueVigente) {
     datos = {recipient:{id:m.autor},message:{text:m.respuesta},messaging_type:'RESPONSE'}
   } else {
     if (!externo(m.externo)) throw new FalloCanal('Comentario inválido.')
+    // Verificar de nuevo antes del POST. Un error de lectura no justifica enviar.
+    if (c.canal==='FACEBOOK' && !m.revisado_por) {
+      const texto=await leerComentarioFacebook(c,m).catch(()=>null)
+      if (!texto || m.adjunto || texto!==m.texto) {
+        throw new FalloCanal('Revise si el comentario de Facebook cambió o ya tiene respuesta.', 'REVISION')
+      }
+    }
     ruta = m.externo+(c.canal==='INSTAGRAM' ? '/replies' : '/comments')
     datos = {message:m.respuesta}
   }

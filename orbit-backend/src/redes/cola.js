@@ -1,6 +1,6 @@
 import { consultarYoutube } from './youtube.js'
 import { log } from '../db.js'
-import { cuentas, enviar, consultarGoogle, vencido, FalloCanal } from './canales.js'
+import { cuentas, enviar, consultarGoogle, vencido, FalloCanal, comprobarMeta, leerComentarioFacebook } from './canales.js'
 import { proponer, textoValido } from './valeria.js'
 
 export const pendientes = "('REVISION','FALLIDO','VERIFICAR')"
@@ -65,6 +65,23 @@ async function tomar(db, estado, siguiente) {
 }
 
 async function preparar(db,m,c,agente) {
+  if (m.canal==='FACEBOOK' && m.tipo==='COMENTARIO' && !m.texto && m.adjunto && c?.activa) {
+    // Recuperar fuera del webhook para que la recepción no dependa de Graph.
+    // Si no se puede verificar el texto, se conserva la revisión del adjunto.
+    let texto
+    try {
+      await comprobarMeta(c)
+      texto=await leerComentarioFacebook(c,m)
+    } catch { texto=null }
+    if (texto) {
+      const {rows:[actual]}=await db.query(`UPDATE public.redes_mensajes
+        SET texto=$2,adjunto=false,actualizado=now()
+        WHERE id=$1 AND estado='PROCESANDO' AND texto='' AND adjunto AND revisado_por IS NULL
+          AND publicado IS NULL AND id_respuesta IS NULL RETURNING *`,[m.id,texto])
+      if (!actual) return
+      m=actual
+    }
+  }
   const previos = await anteriores(db,m)
   const historia = previos.filter(x=>x.estado==='ENVIADO').map(x=>x.respuesta?.slice(0,500))
   const d = await agente(m,historia)
