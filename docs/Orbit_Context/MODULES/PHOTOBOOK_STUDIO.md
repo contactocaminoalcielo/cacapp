@@ -15,6 +15,14 @@ En **Studio → Cola → Photobook** puedes programar los pedidos anteriores y r
 
 Orbit no imprime ni envía archivos. Las plantillas de producción conservan medidas, ilustraciones, logo y guías. Los controles de boceto de Diseños solo modifican la vista de prueba.
 
+## Color de impresión de los photobooks
+
+El motor aplica una compensación de brillo del 20 % en sombras y tonos medios de todas las fotos. A partir de 150 sobre 255 en el canal más luminoso la ganancia disminuye hasta el blanco para conservar texturas. Se aplica una sola vez, antes de convertir a CMYK. La lámina se obtiene del pliego corregido. Se conservan los colores de marca, los textos, las guías y los archivos originales de la familia.
+
+Los tres PDF usan el perfil ICC GRACoL 2013 CRPC6 incrustado en la plantilla. Fotos, logos y vectores imprimen en CMYK. Las máscaras de transparencia tienen un canal de opacidad. El informe guarda los datos en `versiones[clave].color`.
+
+Para probar en la Ricoh MP C3004ex, selecciona impresión a color, el papel y gramaje reales y tamaño al 100 %. Empieza con brillo neutro en el controlador. Si se usa gestión de color en la aplicación, evita añadir una segunda corrección automática en el controlador. El perfil de referencia del PDF no sustituye la calibración de la máquina y del papel. Revisa una primera copia antes de imprimir el lote.
+
 ## Instalación
 
 - Verifica que estén instaladas las migraciones 256 y 257 de Studio. La 258 corresponde a los altares. Para el photobook, aplica `migrations/259_studio_photobooks_oficiales.sql` junto al despliegue del backend actualizado y de la aplicación. La restricción de elección conserva los valores históricos A y B.

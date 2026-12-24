@@ -34,6 +34,14 @@ Cada vez que se genera la prueba, Studio muestra los avisos junto a **Aprobar pa
 
 Los umbrales son orientativos. La revisión humana está activa de forma predeterminada. Si se desactiva en Agentes, solo un encuadre automático de rostro fiable con todos los controles activos y sin avisos puede aprobarse automáticamente. Los ajustes manuales y las indicaciones escritas también requieren revisión humana.
 
+### Perfiles y nitidez
+
+Cuando el primer encuadre automático deja dudas, el maquetador compara las dos lecturas del detector y comprueba el contorno de la cabeza en la máscara de la mascota. Distingue el perfil de la vista frontal, separa elementos ajenos al retrato y prueba otras escalas y posiciones. Antes de retirar el aviso comprueba la altura de la cabeza, el contorno con 1,5 mm de margen y la posición de los rasgos sobre la curva real. Los ajustes manuales y la opción de foto completa se respetan.
+
+El curador puede realzar el detalle en la copia de impresión cuando la cara o la silueta están por debajo del mínimo configurado. Prueba intensidades progresivas a partir de la misma imagen, después de corregir la luz. Vuelve a medir tanto el rostro o la zona visible como la silueta en el JPEG de impresión. Descarta las pruebas que empeoran la exposición o no mejoran ambas mediciones. Si falta detalle recuperable, la máscara no es fiable o el resultado no alcanza el mínimo, deja el aviso para revisión.
+
+En la ficha, **Foto de la familia** conserva la referencia original. Tanto la luz como la nitidez se comprueban en la prueba extraída del PDF de esa versión. La aprobación humana y la elección de las piezas para imprimir siguen siendo pasos independientes.
+
 ### Iluminación automática
 
 Si el director de arte está activo, aclara las sombras de una imagen oscura o reduce la intensidad de las zonas demasiado claras cuando hay detalle aprovechable. Conserva los extremos de blanco y negro y aplica el ajuste solo a la copia de impresión. La medición final excluye el borde de apoyo. Studio muestra el brillo antes y después como porcentaje de la escala tonal de la zona medida.

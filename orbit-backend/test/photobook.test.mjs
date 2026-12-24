@@ -10,6 +10,34 @@ import { PDFDocument, PDFName, decodePDFRawStream } from 'pdf-lib'
 import { variantes, planOficial, marcos, recurso, tiras } from '../src/photobook/oficiales.js'
 import { generarOficiales } from '../src/photobook/imprenta.js'
 import { preparar, esFotoDelPedido } from '../src/photobook/fotos.js'
+import { compensarRGB, prepararArteCMYK, perfilCMYK } from '../src/photobook/color.js'
+
+test('La compensación de imprenta da +20 % en sombras y medios tonos sin quemar los blancos', () => {
+  const gris = Buffer.from(Array.from({ length: 256 }, (_, n) => [n, n, n]).flat())
+  compensarRGB(gris)
+  const escala = Array.from({ length: 256 }, (_, i) => gris[i * 3])
+  assert.deepEqual(escala.slice(0, 151), Array.from({ length: 151 }, (_, i) => Math.round(i * 1.2)))
+  assert.ok(escala.slice(1).every((x, i) => x >= escala[i]))
+  assert.ok(escala[225] < escala[240] && escala[240] < escala[250] && escala[250] < 255)
+  assert.equal(escala[255], 255)
+  const color = Buffer.from([50, 100, 150, 120, 240, 60])
+  compensarRGB(color)
+  assert.deepEqual([...color.slice(0, 3)], [60, 120, 180])
+  assert.ok(Math.abs(color[3] * 2 - color[4]) <= 1 && Math.abs(color[5] * 4 - color[4]) <= 2)
+})
+
+test('No se entrega un PDF si falta el ICC de cuatro canales o el arte contiene RGB', async () => {
+  const doc = await PDFDocument.load(await readFile(recurso('B', 'pdf')))
+  const p = doc.getPage(0)
+  p.node.set(PDFName.of('Contents'), doc.context.register(doc.context.flateStream('1 0 0 rg 0 0 14 14 re f')))
+  assert.throws(() => prepararArteCMYK(doc), /fuera de CMYK/)
+  doc.catalog.delete(PDFName.of('OutputIntents'))
+  assert.throws(() => prepararArteCMYK(doc), /perfil CMYK/)
+  const pasaporte = await PDFDocument.load(await readFile(recurso('C', 'pdf')))
+  const degradados = pasaporte.getPage(1).node.Resources().lookup(PDFName.of('Shading'))
+  degradados.lookup(PDFName.of('Sh0')).set(PDFName.of('ColorSpace'), PDFName.of('DeviceRGB'))
+  assert.throws(() => prepararArteCMYK(pasaporte), /degradado fuera de CMYK/)
+})
 
 test('Solo acepta imágenes del pedido o de su oferta en el portal', () => {
   const item = { id: 'r1', servicio_id: 's1', oferta: 'o1' }
@@ -121,6 +149,23 @@ test('Solo se publican tres láminas y tres PDF de dos caras con las medidas del
       const pliego = await PDFDocument.load(await readFile(path.join(carpeta, v + '-pliego.pdf')))
       assert.equal(pliego.getPageCount(), 2)
       assert.equal(resultado[v].paginas, 16)
+      assert.equal(resultado[v].color.brillo_pct, 20)
+      assert.equal(perfilCMYK(pliego).toString('ascii', 16, 20), 'CMYK')
+      let clientes = 0
+      for (const page of pliego.getPages()) {
+        for (const [k, ref] of page.node.Resources().lookup(PDFName.of('XObject')).entries()) {
+          const imagen = pliego.context.lookup(ref)
+          assert.equal(imagen.dict.lookup(PDFName.of('ColorSpace')).toString(), '/DeviceCMYK')
+          if (k.toString().startsWith('/Cliente')) {
+            clientes++
+            const meta = await sharp(imagen.getContents()).metadata()
+            assert.equal(meta.space, 'cmyk')
+            assert.equal(meta.channels, 4)
+            assert.deepEqual(imagen.dict.lookup(PDFName.of('Decode')).asArray().map(x => x.asNumber()), [1,0,1,0,1,0,1,0])
+          }
+        }
+      }
+      assert.equal(clientes, 29)
       for (const p of pliego.getPages()) {
         assert.equal(p.getRotation().angle, 0)
         for (const caja of [p.getMediaBox(), p.getCropBox(), p.getTrimBox()])

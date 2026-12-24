@@ -4,6 +4,7 @@ from pathlib import Path
 from motor import sha,inspect_image,ASSETS
 from direccion import prepare,render
 from vision_local import detector
+from montaje_youtube import sello_montaje
 from geometria import geometry
 import tempfile
 from turnos import atender
@@ -35,6 +36,7 @@ def process(folder,usadas):
         if min(f['width'],f['height'])<600:p['warnings'].append(f'Foto {i+1} de resolución baja.')
         if any(x['hash']==digest for x in p['photos']):p['warnings'].append(f'La familia repitió la foto {i+1}.')
         p['photos'].append(f)
+    p['seleccionarYoutube']=RETRATO not in usadas
     prepare(folder,p)
     p['team'].extend(equipo(usadas))
     if RETRATO in usadas:
@@ -45,10 +47,15 @@ def process(folder,usadas):
     video=render(folder,p,progress)
     p['qualityReport']['sources']=hashlib.sha256('|'.join(p['hashes']).encode()).hexdigest()
     p['qualityReport']['video']=video
+    montaje=None
+    if p.get('albumSeguro'):
+        plan=[[s['image']+1] for s in p['scenes'] if s['style']=='photo']
+        if plan!=p['albumSeguro']:raise ValueError('Cambió la selección del álbum.')
+        montaje=sello_montaje('VIDEO',plan,p['hashes'],video)
     progress(99)
     if p.get('retratoPrivado') and RETRATO not in usadas:
         usadas=[*usadas,RETRATO]
-    write(folder,dict(state='revisar',progress=100,digest=video,seconds=p['seconds'],
+    write(folder,dict(state='revisar',progress=100,digest=video,seconds=p['seconds'],montaje=montaje,
           rescates=usadas,anterior=bool(p.get('rescateAnterior')),
           stageSeconds=p.get('stageSeconds'),geometryHits=geometry.hits-hits,geometryMisses=geometry.misses-misses,
           renderSeconds=round(time.monotonic()-start),character=p['character'],model=p['direction'].get('model'),privateOnly=p['privateOnly'],

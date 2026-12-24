@@ -94,7 +94,7 @@ async function pedidos(db,ids=null,accion='lista') {
 }
 
 function resumen({r,estado,vigente}) {
-  return {id:r.id,pieza:r.pieza,nombre:r.nombre,cantidad:r.cantidad,estado,version:vigente ? r.version : null,
+  return {id:r.id,mascota:r.mascota,pieza:r.pieza,nombre:r.nombre,cantidad:r.cantidad,estado,version:vigente ? r.version : null,
     recibidas:r.fotos.length,esperadas:r.max_fotos,fondo:fondoPostal(r),ajustes:r.ajustes,
     encuadres:vigente && r.encuadres ? r.encuadres.map(e=>{
       if (!e.sustitucion) return e
@@ -151,8 +151,9 @@ export async function procesarImpresos(db=pool, elaborar=elaborarImpreso) {
 
 export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
   const base = '/studio/impresos'
-  const taller = rol('ADMIN','COORDINADOR')
-  const produccion = rol('ADMIN','COORDINADOR','PRODUCTOR')
+  const revisores = ['ADMIN','COORDINADOR']
+  const taller = rol(...revisores)
+  const produccion = rol(...revisores,'PRODUCTOR')
   const cambio = res => res.status(409).json({error:'Cambió el pedido. Actualiza y revisa la versión vigente.'})
   const ruta = (accion,fn) => async (req,res) => {
     res.set('Cache-Control','private, no-store')
@@ -172,6 +173,15 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
     }
   }
   app.get(base,auth,taller,ruta('lista',async (_p,_req,res)=>res.json((await pedidos(db)).map(resumen))))
+  app.get(base+'/postales/disponibles',auth,produccion,ruta('disponibles',async (_p,req,res)=>{
+    const revisar = revisores.includes(req.personal.rol)
+    const lista = (await pedidos(db)).filter(({r,estado})=>r.pieza==='postales' &&
+      (estado==='APROBADO' || (revisar && estado==='REVISION')))
+    res.json(lista.map(({r,estado})=>({
+      id:r.id,version:r.version,pieza:r.pieza,nombre:r.nombre,mascota:r.mascota,
+      cantidad:r.cantidad,fondo:fondoPostal(r),estado,
+    })))
+  }))
   app.get(base+'/:id',auth,produccion,ruta('detalle',(p,_req,res)=>res.json(resumen(p))))
   app.post(base+'/:id/generar',auth,taller,ruta('generar',async (p,req,res)=>{
     if (!['PAUSADO','PENDIENTE','ERROR','BLOQUEADO','REVISION'].includes(p.estado)) return cambio(res)
@@ -217,23 +227,42 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
   }))
 
   let ocupado=false
-  app.post(base+'/lote',auth,produccion,ruta('lote',async (_p,req,res)=>{
+  // El lote histórico mantiene todas las copias. Una hoja usa solo las parejas
+  // elegidas, con un máximo de cuatro filas y dos postales por fila.
+  const agrupar = hoja => ruta(hoja ? 'hoja' : 'lote',async (_p,req,res)=>{
     const items = req.body?.items
-    if (!Array.isArray(items) || items.length<2 || items.length>4 ||
+    const prueba = hoja && req.body?.prueba
+    if (hoja && (typeof prueba!=='boolean' || Object.keys(req.body).some(k=>!['items','prueba'].includes(k))))
+      return res.status(400).json({error:'Indica si deseas una prueba o una hoja de impresión.'})
+    if (prueba && !revisores.includes(req.personal.rol))
+      return res.status(403).json({error:'Solo el taller puede descargar pruebas.'})
+    if (!Array.isArray(items) || items.length<(hoja ? 1 : 2) || items.length>4 ||
         !items.every(i=>uuid(i?.id) && uuid(i.version)) || new Set(items.map(i=>i.id.toLowerCase())).size!==items.length)
-      return res.status(400).json({error:'Elige de dos a cuatro pedidos distintos de postales.'})
+      return res.status(400).json({error:hoja ? 'Elige de una a cuatro mascotas distintas.' : 'Elige de dos a cuatro pedidos distintos de postales.'})
+    if (hoja && (items.some(i=>!Number.isInteger(i.cantidad) || i.cantidad<1 ||
+        Object.keys(i).some(k=>!['id','version','cantidad'].includes(k))) || items.reduce((n,i)=>n+i.cantidad,0)>4))
+      return res.status(400).json({error:'La hoja A3 admite de una a cuatro parejas de postales.'})
     if (ocupado) return res.status(503).json({error:'Hay otro lote en preparación. Inténtalo en unos segundos.'})
     ocupado=true
     try {
       const actuales = await pedidos(db,items.map(i=>i.id),'lote')
       const lote = items.map(i=>actuales.find(p=>p.r.id===i.id.toLowerCase()))
-      if (lote.some((p,i)=>p?.estado!=='APROBADO' || p.r.pieza!=='postales' || p.r.version!==items[i].version))
+      if (lote.some((p,i)=>!p || p.r.pieza!=='postales' || p.r.version!==items[i].version ||
+          (p.estado!=='APROBADO' && !(prueba && p.estado==='REVISION'))))
         return cambio(res)
-      if (lote.some(p=>!p.r.binario) || lote.reduce((n,p)=>n+p.r.cantidad,0)>40)
+      if (hoja && new Set(lote.map(p=>p.r.mascota)).size!==items.length)
+        return res.status(400).json({error:'Elige un solo pedido por mascota.'})
+      if (hoja && lote.some((p,i)=>items[i].cantidad>p.r.cantidad))
+        return res.status(400).json({error:'La cantidad supera las parejas del pedido.'})
+      const filas = lote.map(({r},i)=>({binario:r.binario,cantidad:hoja ? items[i].cantidad : r.cantidad}))
+      if (filas.some(f=>!f.binario) || filas.reduce((n,f)=>n+f.cantidad,0)>40)
         return res.status(413).json({error:'Divide el lote en grupos de hasta 40 parejas y 40 MB.'})
-      const pdf = await lotePostales(lote.map(p=>p.r))
-      res.set('Content-Disposition','attachment; filename="postales.pdf"')
+      const pdf = await lotePostales(filas,{prueba})
+      if (hoja && pdf.length>MAX_LOTE) return res.status(413).json({error:'La hoja supera los 40 MB. Elige menos pedidos.'})
+      res.set('Content-Disposition',prueba ? 'attachment; filename="postales-prueba.pdf"' : 'attachment; filename="postales.pdf"')
       res.type('application/pdf').send(pdf)
     } finally { ocupado=false }
-  }))
+  })
+  app.post(base+'/lote',auth,produccion,agrupar(false))
+  app.post(base+'/postales/hoja',auth,produccion,agrupar(true))
 }

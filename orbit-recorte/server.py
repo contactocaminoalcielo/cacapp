@@ -17,6 +17,7 @@ Dos pasos:
 Se copió el patrón de `orbit-whisper`: sin puerto al host, un modelo en un
 volumen y de a una petición por vez.
 """
+import base64
 import io
 import json
 import os
@@ -186,14 +187,14 @@ def foto_heic(datos: bytes):
     return salida.getvalue()
 
 
-def segmentar(datos: bytes, para_altar=False):
+def segmentar(datos: bytes, para_altar=False, memopet=False):
     from rembg import remove
     img = abrir_foto(datos)
     img.thumbnail((LADO_ENTRADA, LADO_ENTRADA), Image.LANCZOS)
     with turno:
         sin_fondo = remove(img, session=sesion(), post_process_mask=True)
         if para_altar:
-            return analizar_altar(img, sin_fondo.convert('RGBA'))
+            return analizar_altar(img, sin_fondo.convert('RGBA'), memopet)
     return sin_fondo.convert('RGBA')
 
 
@@ -272,7 +273,20 @@ def contorno_cabeza(mascara, puntos, confianza):
                 any(x < .005 or z > .995 for x, y, z in bordes if y < nariz[1]/h))
 
 
-def analizar_altar(img, rgba):
+def vision_memopet(rgba, puntos, confianza):
+    """Solo geometría de dos vistas y máscara binaria. No se devuelve la foto."""
+    if not np.isfinite(puntos).all() or not np.isfinite(confianza).all():
+        return None
+    # En la vista reflejada también hay que intercambiar la confianza de los ojos.
+    c = confianza.copy()
+    c[1] = c[1, [1, 0, 2]]
+    alpha = np.asarray(rgba.getchannel('A').resize((320, 320), Image.Resampling.BOX)) > 128
+    return dict(p=(puntos / [rgba.width, rgba.height]).round(5).tolist(),
+                c=c.round(3).tolist(),
+                mask=base64.b64encode(np.packbits(alpha).tobytes()).decode('ascii'))
+
+
+def analizar_altar(img, rgba, memopet=False):
     sujeto = medir_sujeto(rgba)
     if not sujeto:
         return None
@@ -294,9 +308,12 @@ def analizar_altar(img, rgba):
         conf = np.minimum(xx.max(2), yy.max(2))[:,:3]
         pts[1,:,0] = 255-pts[1,:,0]
         pts[1] = pts[1,[1,0,2]]
-        cabeza = contorno_cabeza(mask, (pts-128)*(lado/256)+[cx,cy], conf)
+        puntos = (pts-128)*(lado/256)+[cx,cy]
+        cabeza = contorno_cabeza(mask, puntos, conf)
         if cabeza:
             sujeto['cabeza'] = cabeza
+        if memopet:
+            sujeto['vision'] = vision_memopet(rgba, puntos, conf)
     except Exception as e:
         print('[altar] rostro no disponible', type(e).__name__, flush=True)
     return sujeto
@@ -347,7 +364,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return self.wfile.write(jpeg)
             if ruta == '/encuadre':
-                return self._json(200, {'sujeto': segmentar(datos, para_altar=True)})
+                memopet = 'modo=memopet' in consulta.split('&')
+                return self._json(200, {'sujeto': segmentar(datos, para_altar=True, memopet=memopet)})
             r = recortar(datos, completo)
         except Exception as e:  # una foto dañada no puede tumbar el servicio
             print(f'[recorte] fallo: {type(e).__name__}: {e}', flush=True)

@@ -19,10 +19,11 @@ const base = '/studio/memopets/'
 const copias = n => n === 1 ? '1 copia' : n + ' copias'
 const paraImprimir = 'Imprime en A4 al 100 %, sin ajustar a la página. Recorta por la línea del corazón.'
 const archivo = (m, tipo) => base + m.id + '/' + tipo + '?version=' + encodeURIComponent(m.version)
+const fotoCorregida = encuadre => !!(encuadre?.iluminacion || encuadre?.nitidez)
 
 function rutasPrueba(m) {
   if (!['APROBADO','REVISION'].includes(m.estado)) return {}
-  return { original:archivo(m,'original'), corregida:m.encuadre?.iluminacion ? archivo(m,'prueba') : null }
+  return { original:archivo(m,'original'), corregida:fotoCorregida(m.encuadre) ? archivo(m,'prueba') : null }
 }
 
 function useDescarga(actualizar) {
@@ -280,8 +281,11 @@ function ControlCalidad({ informe = [] }) {
 
 function Prueba({ memopet, original, corregida, accion, ocupado, actualizar }) {
   const { nombre, contacto, estado, encuadre, cantidad } = memopet
-  // Si se corrigió la luz, solo el JPEG de impresión sirve para revisar o aprobar.
-  const impresion = encuadre.iluminacion ? corregida?.url : original
+  // Si hay ajustes, la aprobación debe esperar al mismo JPEG que usa el PDF.
+  const conAjustes = fotoCorregida(encuadre)
+  const impresion = conAjustes ? corregida?.url : original
+  const ajuste = encuadre.iluminacion && encuadre.nitidez ? 'Luz y nitidez ajustadas'
+    : encuadre.nitidez ? 'Nitidez ajustada' : 'Luz ajustada'
   const { antes, despues } = encuadre.iluminacion || {}
   const detalleLuz = [antes, despues].every(v => Number.isFinite(v) && v >= 0 && v <= 100)
     && Math.round(antes) !== Math.round(despues)
@@ -309,10 +313,10 @@ function Prueba({ memopet, original, corregida, accion, ocupado, actualizar }) {
 
   return <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.45fr)_minmax(282px,1fr)]">
     <section className="min-w-0 space-y-3">
-      {!impresion && !corregida?.error && <p role="status" className="p-4 text-sm text-slate-700">Cargando la prueba con la luz ajustada…</p>}
+      {!impresion && !corregida?.error && <p role="status" className="p-4 text-sm text-slate-700">Cargando la prueba de impresión…</p>}
       {corregida?.error && (
         <div className="space-y-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
-          <p role="alert">No se pudo cargar la prueba con la luz ajustada para impresión.</p>
+          <p role="alert">No se pudo cargar la prueba de impresión.</p>
           <Button type="button" variant="secondary" className="min-h-11" onClick={corregida.reintentar}>Reintentar carga</Button>
         </div>
       )}
@@ -329,8 +333,8 @@ function Prueba({ memopet, original, corregida, accion, ocupado, actualizar }) {
             : guia ? 'El nombre y el teléfono quedan fuera del corte.'
             : 'Abertura del corazón · '+[ANCHO,ALTO].map(n => n.toFixed(2).replace('.',',')).join(' × ')+' mm'}
         </p>
-        {encuadre.iluminacion && <p className="mt-1 text-xs leading-5 text-slate-700">
-          Luz ajustada automáticamente para impresión.{detalleLuz && !editando && ` Brillo del ${Math.round(antes)} % al ${Math.round(despues)} %.`}
+        {conAjustes && <p className="mt-1 text-xs leading-5 text-slate-700">
+          {ajuste} automáticamente para impresión.{detalleLuz && !editando && ` Brillo del ${Math.round(antes)} % al ${Math.round(despues)} %.`}
         </p>}
       </div>}
     </section>

@@ -173,7 +173,11 @@ export async function encuadreImpreso({w,h,mw,mh}, {sujeto,completa,ajustes,marc
           : sujeto.cabeza ? 'Rostro y orejas dentro del marco.' : 'Primer plano visible. Verifica el rostro.'}
     }
   }
-  if (automatico && !rasgos && !perfil) {
+  // Un punto de detalle puede ser la nariz. Si la silueta no cabe,
+  // centrarlo como si fueran los ojos corta la frente en una postal.
+  // También proteger los retratos que perderían más de 1/4 de su altura.
+  const soloDetalle = !sujeto?.cabeza && (!marco?.id || w*mh/mw < .75*h)
+  if (automatico && !rasgos && !perfil && !soloDetalle) {
     const alternativa = acercar(visible,medidas,marco,sujeto?.cabeza,detalle)
     if (alternativa) return alternativa
   }

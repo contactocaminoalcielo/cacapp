@@ -35,17 +35,19 @@ const { PIEZAS, armarPiezas, piezaDeFila, cargarCola } = await import('../src/li
 const { Marco, Prueba, rutasPrueba } = await import(editor.href)
 modulos.deregister()
 
-test('Solo una versión con luz corregida requiere una segunda descarga autenticada', () => {
+test('La prueba requiere una segunda descarga autenticada solo si cambia la luz o la nitidez', () => {
   const m = { id:'pedido', version:'v1', estado:'REVISION', encuadre:{} }
   const original = '/studio/memopets/pedido/original?version=v1'
   assert.deepEqual(rutasPrueba(m), {original, corregida:null})
-  m.encuadre.iluminacion = {antes:18, despues:34}
-  for (const estado of ['REVISION','APROBADO']) {
-    assert.deepEqual(rutasPrueba({...m, estado}), {
-      original, corregida:'/studio/memopets/pedido/prueba?version=v1',
-    })
+  const iluminacion = {antes:18, despues:34}, nitidez = {antes:121, despues:234}
+  for (const encuadre of [{iluminacion}, {nitidez}, {iluminacion, nitidez}]) {
+    for (const estado of ['REVISION','APROBADO']) {
+      assert.deepEqual(rutasPrueba({...m, estado, encuadre}), {
+        original, corregida:'/studio/memopets/pedido/prueba?version=v1',
+      })
+    }
+    assert.deepEqual(rutasPrueba({...m, estado:'GENERANDO', encuadre}), {})
   }
-  assert.deepEqual(rutasPrueba({...m, estado:'GENERANDO'}), {})
 })
 
 test('La luz corregida se ve en el marco y se conserva el original sin bordes en la comparación', () => {
@@ -77,6 +79,30 @@ test('La luz corregida se ve en el marco y se conserva el original sin bordes en
     assert.doesNotMatch(pendiente, /Aprobar para imprimir|Ajustar foto|Luz ajustada automáticamente/)
     assert.doesNotMatch(pendiente.split('<figure>')[0], /blob:familia/)
     assert.match(pendiente, /Foto de la familia/)
+  }
+})
+
+test('El ajuste de nitidez, solo o con luz, exige ver la prueba antes de aprobar y no muestra la varianza', () => {
+  for (const iluminacion of [null, {antes:18, despues:34}]) {
+    const encuadre = { x:50, y:50, zoom:1, aspecto:1.5, iluminacion, nitidez:{antes:123.456, despues:234.567} }
+    const memopet = { nombre:'Luna', estado:'REVISION', cantidad:1, encuadre }
+    const ver = corregida => renderToStaticMarkup(createElement(Prueba, {memopet, original:'blob:familia', corregida}))
+    for (const pendiente of [ver(null), ver({error:'Error al descargar'})]) {
+      assert.doesNotMatch(pendiente, /Aprobar para imprimir|Ajustar foto|ajustadas? automáticamente|<image /)
+      assert.match(pendiente, /<img src="blob:familia"/)
+    }
+    const prueba = ver({url:'blob:impresion'})
+    assert.match(prueba, /<image href="blob:impresion"/)
+    assert.match(prueba, /<img src="blob:familia"/)
+    assert.match(prueba, /Aprobar para imprimir/)
+    assert.doesNotMatch(prueba, /123[.,]456|234[.,]567|123 %|235 %|varianza/i)
+    if (iluminacion) {
+      assert.match(prueba, /Luz y nitidez ajustadas automáticamente/)
+      assert.match(prueba, /Brillo del 18 % al 34 %/)
+    } else {
+      assert.match(prueba, /Nitidez ajustada automáticamente/)
+      assert.doesNotMatch(prueba, /luz|brillo/i)
+    }
   }
 })
 
