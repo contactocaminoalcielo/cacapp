@@ -378,13 +378,15 @@ function InnerApp() {
 
   // Técnico / Mensajero → TecnicoApp (vista móvil de campo)
   if (config.isTecnico) {
+    const enStudio = /^\/studio\/?$/.test(location.pathname)
+    if (enStudio && !config.routes.has('/studio')) return <Navigate to={config.redirectTo} replace />
     return (
       <Suspense fallback={
         <div style={{ minHeight: '100vh', background: '#0B1D4F', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div className="spinner" style={{ borderColor: '#C4A87A', borderTopColor: 'transparent' }} />
         </div>
       }>
-        {config.routes.has('/studio') && location.pathname === '/studio' ? <Studio /> : <TecnicoApp />}
+        {enStudio ? <Studio /> : <TecnicoApp />}
       </Suspense>
     )
   }

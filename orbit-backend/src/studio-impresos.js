@@ -7,6 +7,7 @@ import { buscarAlternativas, buscarAlternativasLote } from './impresos/fuentes.j
 import { catalogo, firmaCatalogo } from './impresos/sustituciones.js'
 import { ajustesValidos, elaborarImpreso, fondoPostal } from './impresos/motor.js'
 import { lotePostales } from './impresos/pdf.js'
+import { GESTION_STUDIO, IMPRESION_STUDIO, LECTURA_STUDIO } from './studio-permisos.js'
 
 const uuid = s => typeof s==='string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(s)
 const clave = datos => createHash('sha256').update(JSON.stringify(datos)).digest('hex')
@@ -151,9 +152,9 @@ export async function procesarImpresos(db=pool, elaborar=elaborarImpreso) {
 
 export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
   const base = '/studio/impresos'
-  const revisores = ['ADMIN','COORDINADOR']
-  const taller = rol(...revisores)
-  const produccion = rol(...revisores,'PRODUCTOR')
+  const taller = rol(...GESTION_STUDIO)
+  const produccion = rol(...IMPRESION_STUDIO)
+  const lectura = rol(...LECTURA_STUDIO)
   const cambio = res => res.status(409).json({error:'Cambió el pedido. Actualiza y revisa la versión vigente.'})
   const ruta = (accion,fn) => async (req,res) => {
     res.set('Cache-Control','private, no-store')
@@ -172,9 +173,9 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
       return res.status(503).json({error:'No se pudo completar la operación en el taller de postales y afiches.'})
     }
   }
-  app.get(base,auth,taller,ruta('lista',async (_p,_req,res)=>res.json((await pedidos(db)).map(resumen))))
+  app.get(base,auth,lectura,ruta('lista',async (_p,_req,res)=>res.json((await pedidos(db)).map(resumen))))
   app.get(base+'/postales/disponibles',auth,produccion,ruta('disponibles',async (_p,req,res)=>{
-    const revisar = revisores.includes(req.personal.rol)
+    const revisar = GESTION_STUDIO.includes(req.personal.rol)
     const lista = (await pedidos(db)).filter(({r,estado})=>r.pieza==='postales' &&
       (estado==='APROBADO' || (revisar && estado==='REVISION')))
     res.json(lista.map(({r,estado})=>({
@@ -182,7 +183,7 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
       cantidad:r.cantidad,fondo:fondoPostal(r),estado,
     })))
   }))
-  app.get(base+'/:id',auth,produccion,ruta('detalle',(p,_req,res)=>res.json(resumen(p))))
+  app.get(base+'/:id',auth,lectura,ruta('detalle',(p,_req,res)=>res.json(resumen(p))))
   app.post(base+'/:id/generar',auth,taller,ruta('generar',async (p,req,res)=>{
     if (!['PAUSADO','PENDIENTE','ERROR','BLOQUEADO','REVISION'].includes(p.estado)) return cambio(res)
     if (req.body?.ajustes!==undefined) {
@@ -203,7 +204,7 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
       [p.r.id,p.r.version,req.personal.id])
     return rowCount ? res.json({estado:'APROBADO'}) : cambio(res)
   }))
-  app.get(base+'/:id/prueba',auth,taller,ruta('prueba',(p,_req,res)=>{
+  app.get(base+'/:id/prueba',auth,lectura,ruta('prueba',(p,_req,res)=>{
     if (!p.r.binario) return cambio(res)
     res.type('image/jpeg').send(p.r.binario)
   }))
@@ -234,7 +235,7 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
     const prueba = hoja && req.body?.prueba
     if (hoja && (typeof prueba!=='boolean' || Object.keys(req.body).some(k=>!['items','prueba'].includes(k))))
       return res.status(400).json({error:'Indica si deseas una prueba o una hoja de impresión.'})
-    if (prueba && !revisores.includes(req.personal.rol))
+    if (prueba && !GESTION_STUDIO.includes(req.personal.rol))
       return res.status(403).json({error:'Solo el taller puede descargar pruebas.'})
     if (!Array.isArray(items) || items.length<(hoja ? 1 : 2) || items.length>4 ||
         !items.every(i=>uuid(i?.id) && uuid(i.version)) || new Set(items.map(i=>i.id.toLowerCase())).size!==items.length)

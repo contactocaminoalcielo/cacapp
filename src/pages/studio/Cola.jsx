@@ -6,9 +6,10 @@ import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, cargarPhotobookPrueba,
 import { orbitApi } from '@/lib/orbitApi'
 import MiniaturaDigital from '@/components/imagenes/MiniaturaDigital'
 import { sondearVisible } from '@/lib/sondeos'
-import { RevisarAltar, TITULOS } from './Altar'
-import { RevisarMemopet, LoteMemopets, TITULOS_MEMOPET } from './Memopet'
-import { RevisarImpreso, LotePostales, TITULOS_IMPRESOS, esImpreso } from './Impresos'
+import { RevisarAltar } from './Altar'
+import { RevisarMemopet, LoteMemopets } from './Memopet'
+import { RevisarImpreso, LotePostales, esImpreso } from './Impresos'
+import { tituloPrueba } from './estadoPrueba.js'
 import { HojaPostales } from './HojaPostales'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -27,7 +28,7 @@ const ESTADO = { PENDIENTE: 'Pendiente', EN_PROCESO: 'En proceso' }
 
 /** La celda «Diseño» de un photobook: generar → cómo va → comparar los diseños. */
 function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
-  const nFotos = (fila.imagenes_cliente_urls || []).length
+  const nFotos = fila.cantidad_fotos ?? fila.imagenes_cliente_urls?.length ?? 0
   if (!disponible) return <Etiqueta>Sin generar</Etiqueta>
   if (trabajo?.estado === 'EN_COLA') return <Etiqueta tono="azul">En cola nocturna</Etiqueta>
   if (trabajo?.estado === 'GENERANDO')
@@ -47,8 +48,10 @@ function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
         </button>}
       </div>
     )
+  if (!alGenerar && trabajo?.estado === 'ERROR') return <Etiqueta tono="ambar">Error de generación</Etiqueta>
   if (nFotos < FOTOS_PHOTOBOOK)
     return <span className="text-[12px] text-gray-400">{nFotos} de {FOTOS_PHOTOBOOK} fotos · {FOTOS_PHOTOBOOK - nFotos === 1 ? 'Falta 1' : `Faltan ${FOTOS_PHOTOBOOK - nFotos}`}</span>
+  if (!alGenerar) return <Etiqueta>Fotos completas</Etiqueta>
   return (
     <div className="flex flex-col items-end gap-1">
       <Button size="sm" onClick={alGenerar} disabled={pidiendo}>
@@ -166,20 +169,21 @@ function usePruebas(ruta, visible, abierta, cargando) {
   return { porId, error, actualizar }
 }
 
-function BotonPrueba({ pieza, dato, abrir }) {
-  const titulos = esImpreso(pieza) ? TITULOS_IMPRESOS : pieza === 'memopet' ? TITULOS_MEMOPET : TITULOS
+function BotonPrueba({ pieza, dato, abrir, soloLectura }) {
   return (
     <button type="button" onClick={abrir} disabled={!dato || dato.estado === 'SIN_FOTO'}
       className="min-h-11 cursor-pointer rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:cursor-default disabled:bg-gray-100 disabled:text-gray-600">
       {dato?.estado === 'SIN_FOTO' && esImpreso(pieza)
-        ? `${dato.recibidas} de ${dato.esperadas} fotos` : titulos[dato?.estado] || 'Sin estado'}
+        ? `${dato.recibidas} de ${dato.esperadas} fotos` : tituloPrueba(pieza, dato?.estado, soloLectura)}
     </button>
   )
 }
 
 const disponibles = PIEZAS.filter(p => p.etapa === 'disponible').map(p => p.clave)
 
-export default function Cola({ cola, inicial, pedido = null, abrirImpreso = false, abrirHoja = false, pruebaId, cargando, error, recargar, onFiltrar }) {
+export default function Cola({ cola, inicial, pedido = null, abrirImpreso = false, abrirHoja = false, pruebaId: pruebaFijada, cargando, error, recargar, onFiltrar, soloLectura = false, puedeImprimir = !soloLectura }) {
+  const pruebaId = soloLectura ? null : pruebaFijada
+  const permisos = { soloLectura, puedeImprimir }
   const filtro = inicial === 'otra' || PIEZAS.some(p => p.clave === inicial) ? inicial : 'todas'
   // Clara enlaza una línea de la cola actual. Nunca buscar por nombre de mascota
   // ni usar el identificador del enlace para cargar un photobook terminado.
@@ -235,6 +239,7 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
   }, [hayVivos, leerTrabajos])
 
   const generar = async (fila, indices) => {
+    if (soloLectura) return
     const cantidad = fila.imagenes_cliente_urls?.length || 0
     if (!indices && cantidad > FOTOS_PHOTOBOOK) return setSeleccion(fila)
     if (cantidad < FOTOS_PHOTOBOOK) return setAviso('Completa las 29 fotos del pedido antes de volver a generar.')
@@ -274,11 +279,11 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
 
   function accion(fila) {
     const pieza = piezaDeFila(fila)
-    if (talleres[pieza]) return <BotonPrueba pieza={pieza} dato={talleres[pieza].porId[fila.id]}
+    if (talleres[pieza]) return <BotonPrueba soloLectura={soloLectura} pieza={pieza} dato={talleres[pieza].porId[fila.id]}
       abrir={() => setRevision({ pieza, id: fila.id })} />
     if (pieza !== 'photobook') return <Etiqueta>Próximamente</Etiqueta>
     return <Diseno fila={fila} trabajo={trabajos.porItem[fila.id]} disponible={trabajos.disponible}
-      pidiendo={pidiendo === fila.id} alGenerar={() => generar(fila)}
+      pidiendo={pidiendo === fila.id} alGenerar={soloLectura ? null : () => generar(fila)}
       alVer={() => setViendo({ trabajo: trabajos.porItem[fila.id], mascota: fila.servicios?.mascotas?.nombre || 'la mascota' })} />
   }
 
@@ -288,8 +293,9 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
         <div>
           <h2 className="font-serif text-[22px] leading-tight text-[#0B1D4F]">{directa ? 'Prueba de impresión' : individual ? 'Pedido del informe de Clara' : 'Por diseñar'}</h2>
           <p className="mt-1 max-w-xl text-[13px] text-gray-600">
-            {directa ? 'Revisa el encuadre y la luz antes de aprobar el PDF. La generación conserva las fotos originales.'
+            {directa && !soloLectura ? 'Revisa el encuadre y la luz antes de aprobar el PDF. La generación conserva las fotos originales.'
               : individual ? 'El estado actual puede haber cambiado desde el cierre del turno.'
+              : soloLectura ? 'Consulta el estado de los pedidos, las pruebas de diseño y los avisos de los agentes.'
               : filtro === 'memopet' ? 'El turno automático va de 10 p. m. a 6 a. m. de Bogotá. Para adelantar un pedido, ábrelo y elige «Generar ahora».'
               : filtro === 'photobook' ? 'Orbit genera los tres diseños de 29 fotos entre las 10 p. m. y las 6 a. m. de Bogotá. Elige uno para descargar el PDF de dos páginas con guías de corte.'
               : 'Revisa las pruebas y descarga los PDF aprobados. En Producción puedes actualizar el estado de cada pedido.'}
@@ -306,12 +312,12 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
       {altares.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Altares · {altares.error}</p>}
       {memopets.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Memopets · {memopets.error}</p>}
       {impresos.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Postales y afiches · {impresos.error}</p>}
-      {esImpreso(revision?.pieza) && impresos.porId[id]?.pieza===revision.pieza && impresos.porId[id].estado!=='SIN_FOTO' && <RevisarImpreso
+      {esImpreso(revision?.pieza) && impresos.porId[id]?.pieza===revision.pieza && impresos.porId[id].estado!=='SIN_FOTO' && <RevisarImpreso {...permisos}
         key={id+'-'+impresos.porId[id].version} pieza={impresos.porId[id]} fila={cola.find(f=>f.id===id)}
         actualizar={impresos.actualizar} cerrar={() => setRevision(null)} />}
-      {revision?.pieza === 'memopet' && memopets.porId[id] && <RevisarMemopet key={id+'-'+memopets.porId[id].version}
+      {revision?.pieza === 'memopet' && memopets.porId[id] && <RevisarMemopet {...permisos} key={id+'-'+memopets.porId[id].version}
         memopet={memopets.porId[id]} actualizar={memopets.actualizar} cerrar={() => setRevision(null)} />}
-      {revision?.pieza === 'altar' && altares.porId[id] && <RevisarAltar key={id+'-'+altares.porId[id].version} altar={altares.porId[id]} actualizar={altares.actualizar} cerrar={() => setRevision(null)}
+      {revision?.pieza === 'altar' && altares.porId[id] && <RevisarAltar {...permisos} key={id+'-'+altares.porId[id].version} altar={altares.porId[id]} actualizar={altares.actualizar} cerrar={() => setRevision(null)}
         nombre={cola.find(f => f.id === id)?.servicios?.mascotas?.nombre || 'la mascota'} />}
       {error && (
         <div role="alert" className="flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
@@ -355,13 +361,13 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
       )}
 
       {!individual && filtro === 'altar' && !altares.error && <IndicadoresAltar altares={altares.porId} />}
-      {(filtro==='postales' || filtro==='todas') && <HojaPostales puedeRevisar abrir={abrirHoja} />}
-      {!individual && filtro==='postales' && aprobadas.length>=2 && aprobadas.some(p=>p.cantidad>1) &&
+      {puedeImprimir && (filtro==='postales' || filtro==='todas') && <HojaPostales puedeRevisar={!soloLectura} abrir={abrirHoja} />}
+      {puedeImprimir && !individual && filtro==='postales' && aprobadas.length>=2 && aprobadas.some(p=>p.cantidad>1) &&
         <details className="rounded-xl border border-slate-200 bg-white">
           <summary className="cursor-pointer p-3 text-sm font-semibold text-slate-700">Imprimir todas las copias de varios pedidos aprobados</summary>
           <LotePostales pedidos={aprobadas} actualizar={impresos.actualizar}/>
         </details>}
-      {!individual && filtro === 'memopet' && !memopets.error && (
+      {puedeImprimir && !individual && filtro === 'memopet' && !memopets.error && (
         <section className="studio-card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
           <div>
             <h3 className="font-serif text-xl text-[#0B1D4F]">Memopets para imprimir</h3>
@@ -438,11 +444,11 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
         )}
       </section>}
 
-      {seleccion && (!individual || actual) && (
+      {!soloLectura && seleccion && (!individual || actual) && (
         <Seleccion fila={seleccion} onClose={() => setSeleccion(null)} alGenerar={indices => generar(seleccion, indices)} />
       )}
       {viendo && (!individual || actual) && (
-        <Comparador trabajo={viendo.trabajo} mascota={viendo.mascota}
+        <Comparador soloLectura={soloLectura} trabajo={viendo.trabajo} mascota={viendo.mascota}
           onClose={() => setViendo(null)} alCambiar={leerTrabajos} />
       )}
     </div>

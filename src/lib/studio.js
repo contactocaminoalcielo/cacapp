@@ -225,15 +225,13 @@ export async function cargarCatalogo() {
 
 /** Lo que está por diseñar: recordatorios con foto, pendientes o en proceso. */
 export async function cargarCola({ soloConsulta = false } = {}) {
-  // El resumen del equipo no necesita enlaces de fotos ni datos de mascotas.
+  // Mismas piezas, fechas y contadores. Solo quien edita necesita los enlaces
+  // originales para seleccionar fotos. Los demás abren la prueba por la API.
+  const fotos = soloConsulta ? 'cantidad_fotos:studio_cantidad_fotos' : 'imagen_cliente_url, imagenes_cliente_urls'
   const { data, error } = await db
     .from('servicio_recordatorios')
-    .select(soloConsulta ? `
-      id, estado,
-      recordatorios!inner ( nombre, nombre_cliente, solo_nombre ),
-      servicios!inner ( fecha_limite_entrega, estado )
-    ` : `
-      id, estado, created_at, imagen_cliente_url, imagenes_cliente_urls,
+    .select(`
+      id, estado, created_at, ${fotos},
       recordatorios!inner ( id, nombre, nombre_cliente, categoria, requiere_imagen, solo_nombre, max_fotos ),
       servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, estado,
                         mascotas ( nombre, especies ( nombre ) ) )
@@ -292,7 +290,7 @@ export const piezaDeFila = fila => {
   return PIEZAS.find(p => p.patron.test(r?.nombre || '') || p.patron.test(r?.nombre_cliente || ''))?.clave || 'otra'
 }
 
-export const tieneFotos = f => !!(f.imagen_cliente_url || f.imagenes_cliente_urls?.some(Boolean))
+export const tieneFotos = f => f.cantidad_fotos > 0 || !!(f.imagen_cliente_url || f.imagenes_cliente_urls?.some(Boolean))
 
 // ─── Photobook automático (migraciones 257 y 259 · orbit-backend/src/photobook) ──────
 // El backend baja las fotos del cliente, las mejora, las acomoda y entrega tres
@@ -326,11 +324,10 @@ export async function cargarPhotobookPrueba(id) {
  *   `disponible: false` = la tabla no existe todavía (falta la migración 257):
  *   la pantalla lo dice y no ofrece generar.
  */
-export async function cargarTrabajos({ soloConsulta = false } = {}) {
+export async function cargarTrabajos() {
   const { data, error } = await db
     .from('studio_trabajos')
-    .select(soloConsulta ? 'servicio_recordatorio_id, estado, elegida' :
-      'id, servicio_recordatorio_id, estado, progreso, error, resultado, elegida, created_at')
+    .select('id, servicio_recordatorio_id, estado, progreso, error, resultado, elegida, created_at')
     .order('created_at', { ascending: false })
     .limit(500)
   if (error) {

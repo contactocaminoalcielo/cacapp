@@ -2,17 +2,13 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { CheckCircle2, Download, Printer, RefreshCw, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { AGENTES } from '@/lib/studio'
+import { tituloPrueba } from './estadoPrueba.js'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { afiche, postales } from '../../../orbit-backend/pdf/impresos/plantillas.json'
 
 const base = '/studio/impresos/'
 export const esImpreso = clave => clave==='postales' || clave==='afiche'
-export const TITULOS_IMPRESOS = {
-  SIN_FOTO:'Esperando fotos', PAUSADO:'Generar PDF', PENDIENTE:'En cola', EN_COLA:'En cola',
-  GENERANDO:'Generando…', REVISION:'Revisar prueba', APROBADO:'PDF aprobado',
-  BLOQUEADO:'Revisar datos', ERROR:'Reintentar',
-}
 const posiciones = {
   afiche:['Centro','Arriba izquierda','Arriba derecha','Lado izquierdo','Lado derecho','Corazón'],
   postales:['Postal izquierda','Postal derecha'],
@@ -96,7 +92,7 @@ export function ImpresoProduccion({ id, fotos, puedeRevisar }) {
     {dato?.estado==='APROBADO' && dato.id===id
       ? <Descargar key={dato.version} pieza={dato} actualizar={actualizar}/>
       : <div className="flex flex-wrap items-center justify-between gap-2">
-        <span role="status">{dato?.motivo || (dato ? 'Orbit Studio · '+TITULOS_IMPRESOS[dato.estado] : 'Consultando el PDF…')}</span>
+        <span role="status">{dato?.motivo || (dato ? 'Orbit Studio · '+tituloPrueba(dato.pieza, dato.estado) : 'Consultando el PDF…')}</span>
         <div className="flex flex-wrap items-center gap-2">
           <AccesoPrueba id={id} dato={dato} puedeRevisar={puedeRevisar}/>
           <Button type="button" variant="secondary" className="min-h-11" onClick={actualizar}>Actualizar</Button>
@@ -348,11 +344,12 @@ function Informe({pieza}) {
   </details>
 }
 
-export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
+export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,puedeImprimir=!soloLectura}) {
   const {id,version,estado,nombre} = pieza
   const [error,setError] = useState('')
   const [ocupado,setOcupado] = useState(false)
-  const [editar,setEditar] = useState(false)
+  const [edicionActiva,setEditar] = useState(false)
+  const editar = !soloLectura && edicionActiva
   const [imagen,setImagen] = useState('')
   const [fallo,setFallo] = useState('')
   const [intento,setIntento] = useState(0)
@@ -378,6 +375,7 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
     return ()=>{ ctrl.abort(); if (url) URL.revokeObjectURL(url) }
   },[lista,id,version,intento])
   async function accion(tipo,ajustes) {
+    if (soloLectura) return
     setOcupado(true)
     setError('')
     try {
@@ -389,12 +387,12 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
     } finally { setOcupado(false) }
   }
   return <Modal open maxWidth="max-w-5xl" onClose={cerrar}
-    title={<span className="break-words">{titulo(pieza)} de {nombre || 'la mascota'} · {editar ? 'Ajustar fotos' : TITULOS_IMPRESOS[estado]}</span>}>
+    title={<span className="break-words">{titulo(pieza)} de {nombre || 'la mascota'} · {editar ? 'Ajustar fotos' : tituloPrueba(pieza.pieza, estado, soloLectura)}</span>}>
     <div className="space-y-4 text-sm text-slate-700">
       {pieza.motivo && <p role="alert" className="text-amber-900">{pieza.motivo}</p>}
       {['EN_COLA','PENDIENTE','GENERANDO'].includes(estado) &&
         <p role="status">Orbit está preparando las fotos y el PDF. Puedes cerrar esta ventana y volver a la cola.</p>}
-      {['ERROR','BLOQUEADO','PAUSADO'].includes(estado) && <Button type="button" className="min-h-11" disabled={ocupado} onClick={()=>accion('generar')}>
+      {!soloLectura && ['ERROR','BLOQUEADO','PAUSADO'].includes(estado) && <Button type="button" className="min-h-11" disabled={ocupado} onClick={()=>accion('generar')}>
         <RefreshCw size={16}/>{version ? 'Volver a generar' : 'Generar PDF'}
       </Button>}
       {lista && (editar ? <Editor pieza={pieza} urls={urls} guardar={a=>accion('generar',a)} cancelar={()=>setEditar(false)} ocupado={ocupado} actualizar={actualizar}/> :
@@ -421,7 +419,7 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
             </p>}
             {conReemplazos && estado==='REVISION' && <p role="status" className="rounded-lg bg-amber-50 p-3 text-amber-950">
               <strong>Revisa los reemplazos automáticos.</strong> Los agentes buscaron fotos de la misma mascota para evitar cortes en el rostro.
-              Puedes recuperar cada foto original en «Ajustar fotos».
+              {!soloLectura && 'Puedes recuperar cada foto original en «Ajustar fotos».'}
             </p>}
             <div className="divide-y divide-slate-200 rounded-xl border border-slate-200">
               {pieza.encuadres.map((e,i)=><details key={i} className="min-w-0 break-words px-3">
@@ -447,7 +445,8 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar}) {
                 </div>
               </details>)}
             </div>
-            {estado==='APROBADO' ? <Descargar pieza={pieza} actualizar={actualizar}/> : <>
+            {puedeImprimir && estado==='APROBADO' && <Descargar pieza={pieza} actualizar={actualizar}/>}
+            {!soloLectura && estado==='REVISION' && <>
               <p>Comprueba el nombre, el rostro y las orejas en cada foto antes de aprobar.</p>
               {puedeReencuadrar && <Button type="button" className="h-auto min-h-11 w-full whitespace-normal"
                 disabled={ocupado} variant="secondary" onClick={()=>accion('generar')}>

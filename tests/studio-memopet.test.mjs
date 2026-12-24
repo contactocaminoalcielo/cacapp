@@ -183,9 +183,10 @@ test('Inicio cuenta cada ítem una vez y distingue las fotos individuales y en l
   assert.equal(armarPiezas().find(p => p.clave === 'memopet').pendientes, 0)
 })
 
-test('La vista de consulta filtra los Memopets sin pedir fotos, contactos ni datos de la mascota', async () => {
+test('La consulta muestra los mismos indicadores sin pedir URL de fotos ni contactos', async () => {
   let campos
-  const fila = { id:'uno', estado:'PENDIENTE', recordatorios:{ nombre: 'Memopet' }, servicios:{estado:'EN_PRODUCCION'} }
+  const pieza = { id:'mem', nombre:'Memopet', requiere_imagen:true, max_fotos:1 }
+  const fila = { id:'uno', estado:'PENDIENTE', cantidad_fotos:1, recordatorios:pieza, servicios:{estado:'EN_PRODUCCION'} }
   db.from = tabla => {
     assert.equal(tabla, 'servicio_recordatorios')
     return {
@@ -196,5 +197,13 @@ test('La vista de consulta filtra los Memopets sin pedir fotos, contactos ni dat
   }
   const filas = await cargarCola({ soloConsulta:true })
   assert.deepEqual(filas.map(piezaDeFila), ['memopet'])
-  assert.doesNotMatch(campos, /imagen|foto|mascota|cliente_id|contacto|whatsapp|telefono|datos_cliente/i)
+  assert.match(campos, /cantidad_fotos:studio_cantidad_fotos/)
+  assert.match(campos, /mascotas/)
+  assert.doesNotMatch(campos, /imagenes?_cliente_urls?|imagen_cliente_url|cliente_id|contacto|whatsapp|telefono|datos_cliente/i)
+  const memopet = armarPiezas([pieza], filas).find(p => p.clave==='memopet')
+  assert.equal(memopet.pendientes, 1)
+  assert.equal(memopet.conFotos, 1)
+  await cargarCola()
+  assert.match(campos, /imagen_cliente_url, imagenes_cliente_urls/)
+  assert.doesNotMatch(campos, /studio_cantidad_fotos/)
 })

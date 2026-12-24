@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, useRef } from 'react'
 import { db } from '@/lib/supabase'
 import { conLimite } from '@/lib/esperas'
 
-const ROL_NOMBRES = { 1: 'COORDINADOR', 2: 'TECNICO', 3: 'MENSAJERO', 4: 'PRODUCTOR', 5: 'OPERARIO', 6: 'ADMIN' }
+const ROL_NOMBRES = { 1: 'COORDINADOR', 2: 'TECNICO', 3: 'MENSAJERO', 4: 'PRODUCTOR', 5: 'OPERARIO', 6: 'ADMIN', 7: 'COMERCIAL' }
 
 const AuthContext = createContext(null)
 
@@ -68,11 +68,9 @@ export function AuthProvider({ children }) {
       .select('id, nombre, apellido, email, rol_principal_id, auth_user_id, activo')
       .or(filtros.join(','))
     if (error) throw error
-    const data = (rows || []).find(p =>
-      p.auth_user_id === user.id ||
-      p.email?.toLowerCase().trim() === email
-    ) ?? null
-    if (!data) return null
+    const data = rows?.find(p => p.auth_user_id === user.id) ??
+      rows?.find(p => email && p.email?.toLowerCase().trim() === email)
+    if (!data?.activo) return null
     return { ...data, rol: ROL_NOMBRES[data.rol_principal_id] ?? null }
   }
 

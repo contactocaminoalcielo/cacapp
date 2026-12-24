@@ -58,8 +58,8 @@ function DisenoMemopet({ abrirCola, sucio }) {
       </figure>
       <div className="max-w-xl space-y-3 text-sm leading-6 text-slate-700">
         <h2 className="font-serif text-2xl text-[#0B1D4F]">Memopet</h2>
-        <p>Revisa la foto dentro del corazón de la huella. Si el borde tapa las orejas o el hocico, ajusta el encuadre en la prueba de esa mascota.</p>
-        <p>El PDF incluye la guía de corte, el nombre y el teléfono de contacto. Puedes reunir hasta ocho fotos en una hoja A4. Imprime al 100 % y desactiva el ajuste a la página.</p>
+        <p>En la prueba de cada mascota se comprueba que las orejas y el hocico queden dentro del corazón de la huella.</p>
+        <p>El PDF incluye la guía de corte, el nombre y el teléfono de contacto. Cada hoja A4 admite hasta ocho fotos. Se imprime al 100 % con el ajuste a la página desactivado.</p>
         <Button className="min-h-11" disabled={sucio} onClick={abrirCola}>Ver Memopets en la cola</Button>
       </div>
     </section>
@@ -101,7 +101,7 @@ function MuestraPostales() {
         ))}
       </div>
       <figcaption aria-live="polite" className="text-center text-xs text-slate-600">
-        {marco ? 'Vista de ejemplo. Elige el fondo de cada pedido en la cola.' : 'Las dos postales comparten el mismo reverso.'}
+        {marco ? 'Vista de ejemplo. El fondo de cada pedido se elige en la cola.' : 'Las dos postales comparten el mismo reverso.'}
       </figcaption>
     </figure>
   )
@@ -126,7 +126,7 @@ function DisenoImpreso({ pieza, abrirCola, sucio }) {
         </div>
         <div>
           <h3 className="flex items-center gap-2 font-bold text-[#0B1D4F]"><SlidersHorizontal size={16} /> En la prueba</h3>
-          <p className="mt-1">El informe explica la selección. Puedes intercambiar o repetir fotos, corregir el encuadre y ajustar la luz, la nitidez y el color. Orbit conserva tu selección manual.{postal && ' Elige entre fondo dorado y mármol para la pareja.'}</p>
+          <p className="mt-1">El informe explica la selección. El equipo puede intercambiar o repetir fotos, corregir el encuadre y ajustar la luz, la nitidez y el color. Orbit conserva la selección manual.{postal && ' La pareja puede llevar fondo dorado o de mármol.'}</p>
         </div>
         <div>
           <h3 className="flex items-center gap-2 font-bold text-[#0B1D4F]"><Printer size={16} /> Al imprimir</h3>
@@ -142,27 +142,28 @@ function DisenoImpreso({ pieza, abrirCola, sucio }) {
   )
 }
 
-export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
+export default function Disenos({ valor, piezas, onGuardar, pieza, irA, soloLectura = false }) {
   const [borrador, setBorrador] = useState(valor)
-  useEffect(() => setBorrador(valor), [valor])
+  useEffect(() => setBorrador(valor), [valor, soloLectura])
   const [vista, setVista] = useState('portada')
   const [guias, setGuias] = useState(false)
   const [mascota, setMascota] = useState('Luna')
 
   const d = borrador.photobook
   const set = (k, v) => setBorrador(b => ({ ...b, photobook: { ...b.photobook, [k]: v } }))
-  const sucio = JSON.stringify(borrador) !== JSON.stringify(valor)
+  const cambios = JSON.stringify(borrador) !== JSON.stringify(valor)
+  const sucio = !soloLectura && cambios
   const fmt = FORMATOS.find(f => f.clave === d.formato) || FORMATOS[0]
   const fotos = piezas.find(p => p.clave === 'photobook')?.fotos
   const interiores = Math.max(1, d.paginas - 2)
   const seleccion = piezas.find(p => p.clave === pieza && p.etapa === 'disponible')?.clave || 'photobook'
 
   return (
-    <div className="space-y-5 pb-16 xl:pb-0">
+    <div className={soloLectura ? 'space-y-5' : 'space-y-5 pb-16 xl:pb-0'}>
       {seleccion === 'photobook' && <aside className="studio-card p-5">
         <h2 className="font-serif text-xl text-[#0B1D4F]">Photobooks oficiales</h2>
         <p className="mt-1 text-sm text-gray-700">En Cola, Orbit genera Mi fotoaventura, Pasaporte de aventuras y Luz de bosque con las mismas 29 fotos.</p>
-        <p className="mt-1 text-xs text-gray-500">Los controles de boceto de esta pantalla solo modifican la vista de prueba. Las tres plantillas de impresión mantienen sus colores, medidas y guías.</p>
+        {!soloLectura && <p className="mt-1 text-xs text-gray-500">Los controles de boceto de esta pantalla solo modifican la vista de prueba. Las tres plantillas de impresión mantienen sus colores, medidas y guías.</p>}
         <button type="button" onClick={() => irA('cola', 'photobook')} className="mt-3 cursor-pointer text-sm font-bold text-[#1A5CD8]">Ver photobooks en la cola →</button>
       </aside>}
       {/* Qué pieza se está diseñando */}
@@ -181,9 +182,16 @@ export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
         })}
       </div>
 
+      {soloLectura && (seleccion === 'photobook' || seleccion === 'altar') && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-blue-50 px-4 py-3 text-[13px] text-blue-950">
+          <p>Explora los estilos en la vista previa. Los cambios son temporales y no se aplican a los pedidos.</p>
+          {cambios && <button type="button" onClick={() => setBorrador(valor)}
+            className="min-h-10 cursor-pointer rounded-lg px-2 font-bold text-[#174daa] hover:bg-blue-100">Restablecer vista previa</button>}
+        </div>
+      )}
       {['postales','afiche'].includes(seleccion) ? <DisenoImpreso pieza={seleccion} abrirCola={() => irA('cola', seleccion)} sucio={sucio} /> :
       seleccion === 'memopet' ? <DisenoMemopet abrirCola={() => irA('cola', 'memopet')} sucio={sucio} /> :
-      seleccion === 'altar' ? <DisenoAltar estilo={borrador.altar.estilo}
+      seleccion === 'altar' ? <DisenoAltar estilo={borrador.altar.estilo} soloLectura={soloLectura}
         cambiar={estilo => setBorrador(b => ({...b,altar:{...b.altar,estilo}}))}
         abrirCola={() => irA('cola','altar')} sucio={sucio} /> :
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,460px)_minmax(0,1fr)]">
@@ -346,7 +354,7 @@ export default function Disenos({ valor, piezas, onGuardar, pieza, irA }) {
       </div>
 
       }
-      <BarraGuardar sucio={sucio} onDescartar={() => setBorrador(valor)} onGuardar={() => onGuardar(borrador)} />
+      {!soloLectura && <BarraGuardar sucio={sucio} onDescartar={() => setBorrador(valor)} onGuardar={() => onGuardar(borrador)} />}
     </div>
   )
 }

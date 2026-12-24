@@ -6,13 +6,12 @@
 //
 // Los diseños se revisan en la cola sin cambiar el estado de Producción.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { AlertTriangle, Bot, HardDrive, ListChecks, Palette, Sparkles } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Bot, HardDrive, ListChecks, Palette, Sparkles } from 'lucide-react'
 import Topbar from '@/components/layout/Topbar'
 import { useAuth } from '@/contexts/AuthContext'
 import { getRoleConfig } from '@/lib/roles'
-import Consulta from './studio/Consulta'
 import { armarPiezas, cargarCatalogo, cargarCola, configInicial, guardarConfig, leerConfig } from '@/lib/studio'
 import Inicio from './studio/Inicio'
 import Agentes from './studio/Agentes'
@@ -31,16 +30,12 @@ export default function Studio() {
   const { personalData } = useAuth()
   const rol = getRoleConfig(personalData?.rol)
   if (!rol.routes.has('/studio')) return null
-  if (!rol.gestionaStudio) return (
-    <>
-      {!rol.isTecnico && <Topbar />}
-      <Consulta campo={rol.isTecnico} produccion={rol.routes.has('/produccion')} />
-    </>
-  )
-  return <Taller personalData={personalData} />
+  return <Taller key={personalData.id + '/' + personalData.rol} personalData={personalData} rol={rol} />
 }
 
-function Taller({ personalData }) {
+function Taller({ personalData, rol }) {
+  const soloLectura = !rol.gestionaStudio
+  const puedeImprimir = rol.routes.has('/produccion')
   const [params, setParams] = useSearchParams()
   const vista = VISTAS.some(([k]) => k === params.get('v')) ? params.get('v') : 'inicio'
   const pedido = vista === 'cola' ? params.get('pedido') : null
@@ -66,14 +61,14 @@ function Taller({ personalData }) {
     const turno = ++ultimaCarga.current
     setCargando(true); setErrorCola('')
     // El catálogo y la cola son independientes: si uno falla, el otro se muestra.
-    const [cat, col] = await Promise.allSettled([cargarCatalogo(), cargarCola()])
+    const [cat, col] = await Promise.allSettled([cargarCatalogo(), cargarCola({ soloConsulta: soloLectura })])
     // La lectura de Inicio puede terminar después de abrir el pedido del informe.
     if (turno !== ultimaCarga.current) return
     if (cat.status === 'fulfilled') setCatalogo(cat.value)
     if (col.status === 'fulfilled') setCola(col.value)
     else setErrorCola(col.reason?.message || 'Error de conexión')
     setCargando(false)
-  }, [])
+  }, [soloLectura])
 
   useEffect(() => {
     leerConfig()
@@ -101,6 +96,7 @@ function Taller({ personalData }) {
   const piezas = useMemo(() => armarPiezas(catalogo, cola), [catalogo, cola])
 
   async function guardar(clave, valor) {
+    if (soloLectura) throw new Error('Se necesita permiso de gestión para guardar cambios.')
     const r = await guardarConfig(clave, valor, personalData?.id ?? null)
     setConfig(c => ({ ...c, [clave]: valor }))
     setOrigen(r.origen)
@@ -109,7 +105,14 @@ function Taller({ personalData }) {
 
   return (
     <>
-      <Topbar />
+      {rol.isTecnico ? (
+        <header className="pt-safe flex items-center justify-between gap-2 border-b border-gray-200 bg-white px-4">
+          <Link to={rol.redirectTo} className="inline-flex min-h-12 items-center gap-2 text-sm font-semibold text-[#1A5CD8]">
+            <ArrowLeft size={16} aria-hidden /> Volver a campo
+          </Link>
+          <span className="font-semibold text-[#0B1D4F]">Orbit Studio</span>
+        </header>
+      ) : <Topbar />}
       <div className="mx-auto w-full max-w-[1320px] space-y-5 p-4 md:p-6">
 
         <nav aria-label="Secciones del Studio" className="flex flex-wrap items-center gap-3">
@@ -150,14 +153,15 @@ function Taller({ personalData }) {
         )}
 
         {vista === 'inicio' && (
-          <Inicio nombre={personalData?.nombre || ''} config={config} piezas={piezas} cola={cola} cargando={cargando} errorCola={errorCola} irA={irA} />
+          <Inicio soloLectura={soloLectura} nombre={personalData?.nombre || ''} config={config} piezas={piezas} cola={cola} cargando={cargando} errorCola={errorCola} irA={irA} />
         )}
-        {vista === 'agentes' && <Agentes valor={config.agentes} onGuardar={v => guardar('agentes', v)} />}
-        {vista === 'disenos' && <Disenos valor={config.disenos} piezas={piezas} pieza={params.get('pieza')} irA={irA} onGuardar={v => guardar('disenos', v)} />}
+        {vista === 'agentes' && <Agentes soloLectura={soloLectura} valor={config.agentes} onGuardar={soloLectura ? undefined : v => guardar('agentes', v)} />}
+        {vista === 'disenos' && <Disenos soloLectura={soloLectura} valor={config.disenos} piezas={piezas} pieza={params.get('pieza')} irA={irA} onGuardar={soloLectura ? undefined : v => guardar('disenos', v)} />}
         {vista === 'cola' && <Cola key={pedido === null && !params.has('hoja') ? 'cola' : params.toString()}
-          abrirHoja={pedido === null && params.get('hoja')==='1'}
+          soloLectura={soloLectura} puedeImprimir={puedeImprimir}
+          abrirHoja={puedeImprimir && pedido === null && params.get('hoja')==='1'}
           abrirImpreso={params.get('revisar')==='1'}
-          cola={cola} inicial={params.get('pieza')} pedido={pedido} pruebaId={pruebaId} cargando={cargando}
+          cola={cola} inicial={params.get('pieza')} pedido={pedido} pruebaId={soloLectura ? null : pruebaId} cargando={cargando}
           error={errorCola} recargar={cargarDatos}
           onFiltrar={pieza => setParams(pieza === 'todas' ? { v: 'cola' } : { v: 'cola', pieza }, { replace: true })} />}
       </div>

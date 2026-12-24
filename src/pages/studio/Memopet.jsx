@@ -9,11 +9,7 @@ import {
   limitarEncuadre, limitesEncuadre, ZOOM_MIN, ZOOM_MAX,
 } from '../../../orbit-backend/src/memopet-geometria.js'
 import HojaMemopets from './HojaMemopets'
-
-export const TITULOS_MEMOPET = {
-  SIN_FOTO:'Esperando foto', PENDIENTE:'Turno nocturno', EN_COLA:'En cola', PAUSADO:'Generar', GENERANDO:'Generando…',
-  REVISION:'Revisar prueba', APROBADO:'PDF aprobado', ERROR:'Reintentar', BLOQUEADO:'Revisar datos',
-}
+import { tituloPrueba } from './estadoPrueba.js'
 
 const base = '/studio/memopets/'
 const copias = n => n === 1 ? '1 copia' : n + ' copias'
@@ -85,7 +81,7 @@ export function MemopetProduccion({ id, foto }) {
     {dato?.estado === 'APROBADO' && dato.id === id
       ? <Descargar key={dato.version} memopet={dato} actualizar={actualizar}/>
       : <div className="flex items-center justify-between gap-2">
-        <span role="status">{error || dato?.motivo || (dato ? 'Orbit Studio · '+TITULOS_MEMOPET[dato.estado] : 'Consultando el Memopet…')}</span>
+        <span role="status">{error || dato?.motivo || (dato ? 'Orbit Studio · '+tituloPrueba('memopet', dato.estado) : 'Consultando el Memopet…')}</span>
         <Button type="button" variant="secondary" className="min-h-11" onClick={actualizar}>Actualizar</Button>
       </div>}
   </div>
@@ -279,7 +275,7 @@ function ControlCalidad({ informe = [] }) {
   </section>
 }
 
-function Prueba({ memopet, original, corregida, accion, ocupado, actualizar }) {
+function Prueba({ memopet, original, corregida, accion, ocupado, actualizar, soloLectura = false, puedeImprimir = !soloLectura }) {
   const { nombre, contacto, estado, encuadre, cantidad } = memopet
   // Si hay ajustes, la aprobación debe esperar al mismo JPEG que usa el PDF.
   const conAjustes = fotoCorregida(encuadre)
@@ -294,7 +290,7 @@ function Prueba({ memopet, original, corregida, accion, ocupado, actualizar }) {
   const [guia, setGuia] = useState(false)
   const [editar, setEditar] = useState(false)
   const [borrador, setBorrador] = useState(null)
-  const editando = editar && estado === 'REVISION' && !!impresion
+  const editando = !soloLectura && editar && estado === 'REVISION' && !!impresion
   const actual = (editando && borrador) || limitarEncuadre(encuadre)
   const rangos = limitesEncuadre(actual)
   const horizontal = desplazable(rangos.x), vertical = desplazable(rangos.y)
@@ -354,9 +350,11 @@ function Prueba({ memopet, original, corregida, accion, ocupado, actualizar }) {
             <p className="mt-2 text-xs leading-5 text-slate-600">En la prueba añadimos espacio en los bordes para proteger la cara.</p>
           </> : <img src={original} alt={'Foto original de '+nombre} className="h-44 w-full rounded-xl bg-slate-100 object-contain md:h-52"/>}
         </figure>
-        <p className="break-words text-base text-[#0B1D4F]"><strong>{nombre}</strong> · {contacto}</p>
+        <p className="break-words text-base text-[#0B1D4F]"><strong>{nombre}</strong>{contacto && ' · '+contacto}</p>
         <ControlCalidad informe={memopet.informe}/>
-        {estado === 'APROBADO' ? <Descargar memopet={memopet} actualizar={actualizar}/> : impresion && <>
+        {soloLectura && <p className="text-slate-700">{copias(cantidad)}</p>}
+        {puedeImprimir && estado === 'APROBADO' && <Descargar memopet={memopet} actualizar={actualizar}/>}
+        {!soloLectura && estado === 'REVISION' && impresion && <>
           <p className="leading-5 text-slate-700">{copias(cantidad)} · Verifica el nombre, el contacto y el encuadre de las orejas y el hocico.</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="secondary" disabled={ocupado} className="min-h-11 grow" onClick={() => setEditar(true)}>
@@ -371,7 +369,7 @@ function Prueba({ memopet, original, corregida, accion, ocupado, actualizar }) {
   </div>
 }
 
-export function RevisarMemopet({ memopet, actualizar, cerrar }) {
+export function RevisarMemopet({ memopet, actualizar, cerrar, soloLectura = false, puedeImprimir = !soloLectura }) {
   const { id, version, estado, informe = [], motivo, nombre } = memopet
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
@@ -379,6 +377,7 @@ export function RevisarMemopet({ memopet, actualizar, cerrar }) {
   const original = useOriginal(rutas.original)
   const corregida = useOriginal(rutas.corregida)
   async function accion(tipo, ajustes) {
+    if (soloLectura) return
     setError('')
     setOcupado(true)
     try {
@@ -389,12 +388,12 @@ export function RevisarMemopet({ memopet, actualizar, cerrar }) {
       if (e.status === 409) await actualizar()
     } finally { setOcupado(false) }
   }
-  return <Modal open title={<span className="[overflow-wrap:anywhere]">Memopet de {nombre || 'la mascota'} · {TITULOS_MEMOPET[estado]}</span>} onClose={cerrar} maxWidth="max-w-5xl">
+  return <Modal open title={<span className="[overflow-wrap:anywhere]">Memopet de {nombre || 'la mascota'} · {tituloPrueba('memopet', estado, soloLectura)}</span>} onClose={cerrar} maxWidth="max-w-5xl">
     <div className="space-y-4 text-sm">
       {motivo && <p className="font-semibold text-amber-900">{motivo}</p>}
       {estado === 'PENDIENTE' && <>
-        <p>Orbit preparará la prueba en el turno de 10 p. m. a 6 a. m. de Bogotá. También puedes adelantar este pedido.</p>
-        <Button type="button" className="min-h-11" disabled={ocupado} onClick={() => accion('generar')}>Generar ahora</Button>
+        <p>Orbit preparará la prueba en el turno de 10 p. m. a 6 a. m. de Bogotá.{!soloLectura && ' También puedes adelantar este pedido.'}</p>
+        {!soloLectura && <Button type="button" className="min-h-11" disabled={ocupado} onClick={() => accion('generar')}>Generar ahora</Button>}
       </>}
       {estado === 'EN_COLA' && <p role="status">Orbit generará la prueba en cuanto termine el trabajo en curso.</p>}
       {estado === 'GENERANDO' && <p role="status">Preparando el encuadre y el PDF…</p>}
@@ -403,14 +402,14 @@ export function RevisarMemopet({ memopet, actualizar, cerrar }) {
         <p role="alert" className="text-red-700">{original.error}</p>
         <ControlCalidad informe={informe}/>
       </>}
-      {original?.url && <Prueba memopet={memopet} original={original.url} corregida={corregida} accion={accion} ocupado={ocupado} actualizar={actualizar}/>}
+      {original?.url && <Prueba soloLectura={soloLectura} puedeImprimir={puedeImprimir} memopet={memopet} original={original.url} corregida={corregida} accion={accion} ocupado={ocupado} actualizar={actualizar}/>}
       {ocupado && <p role="status">Guardando…</p>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
-      {(['ERROR','BLOQUEADO','PAUSADO'].includes(estado) || (estado === 'REVISION' && original?.error)) &&
+      {!soloLectura && (['ERROR','BLOQUEADO','PAUSADO'].includes(estado) || (estado === 'REVISION' && original?.error)) &&
         <Button type="button" className="min-h-11" disabled={ocupado} onClick={() => accion('generar')}>
           <RefreshCw size={14}/>{version ? 'Volver a generar' : 'Generar PDF'}
         </Button>}
-      {estado === 'APROBADO' && original?.error && <Descargar memopet={memopet} actualizar={actualizar}/>}
+      {puedeImprimir && estado === 'APROBADO' && original?.error && <Descargar memopet={memopet} actualizar={actualizar}/>}
     </div>
   </Modal>
 }

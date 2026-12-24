@@ -49,6 +49,7 @@ import { despertarAltares, rutasAltares } from './studio-altares.js'
 import { rutasMemopets } from './studio-memopets.js'
 import { rutasImpresos } from './studio-impresos.js'
 import { informeNoche } from './studio-informe.js'
+import { GESTION_STUDIO, LECTURA_STUDIO, permisoArchivoPhotobook } from './studio-permisos.js'
 import { certificadoEntregaPdf } from './pdf-plantillas/certificado-entrega.js'
 import { cedulaMascotaPdf } from './pdf-plantillas/cedula-mascota.js'
 import { datosPortalPlanta, guardarEleccionPlanta, enviarAvisoPlanta, responderRestosVisita,
@@ -284,16 +285,16 @@ app.post('/cedulas/:compraId/items/:itemId/ajustes',  requireAuth, rolComprasL, 
 // Varias cédulas en un PDF (hojas llenas); las Pendiente pasan a En proceso.
 app.post('/cedulas/tanda', requireAuth, requireRol('COORDINADOR', 'ADMIN', 'PRODUCTOR'), imprimirTandaCedulas)
 
-// Orbit Studio — photobook automático (migración 257). Mismos roles que ven la
-// pestaña /studio en el frontend (src/lib/roles.js).
-const rolStudio = requireRol('COORDINADOR', 'ADMIN')
-app.get('/studio/informe-noche', requireAuth, rolStudio, async (_req, res) => {
+// Orbit Studio comparte el informe y las vistas previas con el equipo.
+const leerStudio = requireRol(...LECTURA_STUDIO)
+const rolStudio = requireRol(...GESTION_STUDIO)
+app.get('/studio/informe-noche', requireAuth, leerStudio, async (_req, res) => {
   res.set('Cache-Control', 'private, no-store')
   try { res.json(await informeNoche(pool)) }
   catch (e) { errorInterno(res, 'studio/informe-noche', e) }
 })
 app.post('/studio/photobook/generar',              requireAuth, rolStudio, generarPhotobook)
-app.get('/studio/photobook/:id/archivo/:nombre',   requireAuth, rolStudio, archivoPhotobook)
+app.get('/studio/photobook/:id/archivo/:nombre',   requireAuth, permisoArchivoPhotobook(leerStudio, rolStudio), archivoPhotobook)
 app.post('/studio/photobook/:id/elegir',           requireAuth, rolStudio, elegirPhotobook)
 // Fotos de la cédula desde Ajustar (migr. 230): cambiar una ranura y «recortar de
 // nuevo». El recorte recibe la foto en crudo y devuelve el PNG; lo sube el navegador.
