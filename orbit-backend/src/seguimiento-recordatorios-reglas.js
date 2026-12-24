@@ -32,17 +32,17 @@ export const ETAPAS = [
   {
     n: 3, columna: 'casi_listos_en', titulo: 'Pronto a finalizar',
     detalle: 'La mayor parte está terminada; estamos en los últimos detalles.',
-    plantilla: 'seguimiento_3_pronto_a_finalizar_v2',
+    plantilla: 'seguimiento_3_pronto_a_finalizar_v3',
     cuerpo: 'Actualización de los recordatorios de {{1}} 🤍\n\n'
-      + 'La mayor parte ya está terminada y solo faltan los últimos detalles. Te avisaremos cuando estén listos.\n\n'
+      + 'Ya pasaron a la etapa de acabados, la última antes de quedar listos. Te avisaremos cuando terminen.\n\n'
       + 'En el botón de abajo puedes consultar el estado del pedido. — Camino al Cielo',
   },
   {
     n: 4, columna: 'listos_en', titulo: 'Recordatorios listos',
     detalle: 'Están terminados. Sigue la entrega.',
-    plantilla: 'seguimiento_4_listos_v2',
-    cuerpo: 'Los recordatorios de {{1}} ya están listos 🤍\n\n'
-      + 'El siguiente paso es asignar su entrega. Te avisaremos cuando nuestro mensajero los tenga.\n\n'
+    plantilla: 'seguimiento_4_listos_v3',
+    cuerpo: 'Actualización de los recordatorios de {{1}} 🤍\n\n'
+      + 'Ya pasaron a la etapa de entrega. Te avisaremos cuando nuestro mensajero los tenga asignados.\n\n'
       + 'En el botón de abajo puedes consultar el estado del pedido. — Camino al Cielo',
   },
   {
