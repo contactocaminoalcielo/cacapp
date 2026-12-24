@@ -5,7 +5,23 @@ import { proponer, textoValido } from './valeria.js'
 
 export const pendientes = "('REVISION','FALLIDO','VERIFICAR')"
 
+// La anulación puede llegar antes del original o repetirse. Conservar la clave
+// única evita que un reintento vuelva a crear el mensaje o provoque una respuesta.
+async function anularInstagram(db,m) {
+  if (m.canal!=='INSTAGRAM' || m.tipo!=='DM' || !m.autor) return false
+  const r=await db.query(`INSERT INTO public.redes_mensajes AS previo
+    (cuenta,canal,tipo,externo,autor,texto,fecha,estado,motivo)
+    VALUES ($1,'INSTAGRAM','DM',$2,'','',$3,'DESCARTADO','Mensaje anulado en Instagram')
+    ON CONFLICT (cuenta,tipo,externo) DO UPDATE SET
+      estado='DESCARTADO',motivo=EXCLUDED.motivo,autor='',texto='',adjunto=false,
+      categoria=NULL,borrador=NULL,respuesta=NULL,error=NULL,actualizado=now()
+    WHERE previo.canal='INSTAGRAM' AND previo.autor=$4 RETURNING id`,
+    [m.cuenta,m.externo,m.fecha,m.autor])
+  return !!r.rowCount
+}
+
 export async function guardar(db,m) {
+  if (m.anulado) return anularInstagram(db,m)
   const r = await db.query(`INSERT INTO public.redes_mensajes
     (cuenta,canal,tipo,externo,autor,texto,fecha,estrellas,adjunto,hilo_youtube)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
@@ -86,12 +102,17 @@ async function publicar(db,m,c,publicador) {
         throw new FalloCanal('Se necesita revisión antes de responder.', 'REVISION')
       }
     }
-    externo = await publicador(c,m)
+    const sigueVigente=async()=> {
+      const r=await db.query(`SELECT 1 FROM public.redes_mensajes
+        WHERE id=$1 AND estado='ENVIANDO' AND autor=$2`,[m.id,m.autor])
+      return r.rowCount===1
+    }
+    externo = await publicador(c,m,sigueVigente)
   } catch (e) {
     const fallo = e instanceof FalloCanal ? e : new FalloCanal('Confirme la entrega en el canal.', 'VERIFICAR')
-    await db.query(`UPDATE public.redes_mensajes SET estado=$2,error=$3,actualizado=now()
+    const resultado=await db.query(`UPDATE public.redes_mensajes SET estado=$2,error=$3,actualizado=now()
       WHERE id=$1 AND estado='ENVIANDO'`,[m.id,fallo.estado,fallo.message])
-    await avisar(db,{...m,error:fallo.message})
+    if (resultado.rowCount) await avisar(db,{...m,error:fallo.message})
     return
   }
   // Si la BD falla después de una entrega, queda ENVIANDO. Nunca reintentar a ciegas.
