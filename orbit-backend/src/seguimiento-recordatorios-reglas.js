@@ -24,25 +24,26 @@ export const ETAPAS = [
   {
     n: 2, columna: 'diseno_en', titulo: 'Iniciamos el diseño',
     detalle: 'Nuestro equipo está elaborando los recordatorios, uno a uno.',
-    plantilla: 'seguimiento_2_inicio_diseno',
-    cuerpo: 'Queremos contarte que iniciamos el diseño de los recordatorios de {{1}} 🌿\n\n'
-      + 'Cada pieza se elabora con dedicación y con el respeto que merece su historia. '
-      + 'Te avisaremos cuando estemos cerca de terminar. — Camino al Cielo',
+    plantilla: 'seguimiento_2_inicio_diseno_v2',
+    cuerpo: 'Actualización de los recordatorios de {{1}} 🤍\n\n'
+      + 'Hoy pasaron a la etapa de diseño. Te avisaremos cuando estén cerca de terminar.\n\n'
+      + 'En el botón de abajo puedes consultar el estado del pedido. — Camino al Cielo',
   },
   {
     n: 3, columna: 'casi_listos_en', titulo: 'Pronto a finalizar',
     detalle: 'La mayor parte está terminada; estamos en los últimos detalles.',
-    plantilla: 'seguimiento_3_pronto_a_finalizar',
-    cuerpo: 'Los recordatorios de {{1}} están muy cerca de quedar terminados 🤍\n\n'
-      + 'La mayor parte ya está lista y estamos cuidando los últimos detalles. — Camino al Cielo',
+    plantilla: 'seguimiento_3_pronto_a_finalizar_v2',
+    cuerpo: 'Actualización de los recordatorios de {{1}} 🤍\n\n'
+      + 'La mayor parte ya está terminada y solo faltan los últimos detalles. Te avisaremos cuando estén listos.\n\n'
+      + 'En el botón de abajo puedes consultar el estado del pedido. — Camino al Cielo',
   },
   {
     n: 4, columna: 'listos_en', titulo: 'Recordatorios listos',
     detalle: 'Están terminados. Sigue la entrega.',
-    plantilla: 'seguimiento_4_listos',
+    plantilla: 'seguimiento_4_listos_v2',
     cuerpo: 'Los recordatorios de {{1}} ya están listos 🤍\n\n'
-      + 'Los terminamos con todo el cariño y ahora prepararemos su entrega. '
-      + 'Podrás ver cada avance en el botón de abajo. — Camino al Cielo',
+      + 'El siguiente paso es asignar su entrega. Te avisaremos cuando nuestro mensajero los tenga.\n\n'
+      + 'En el botón de abajo puedes consultar el estado del pedido. — Camino al Cielo',
   },
   {
     n: 5, columna: 'con_mensajero_en', titulo: 'Con nuestro mensajero',
@@ -62,10 +63,10 @@ export const ETAPAS = [
   {
     n: 7, columna: 'entregados_en', titulo: 'Entregados',
     detalle: 'Esperamos que sean un abrazo para tu familia.',
-    plantilla: 'seguimiento_7_entregados',
-    cuerpo: 'Los recordatorios de {{1}} ya fueron entregados 🤍\n\n'
-      + 'Esperamos que sean un abrazo para tu familia y una forma bonita de mantener viva su memoria. '
-      + 'Gracias por permitirnos acompañarlos. — Camino al Cielo',
+    plantilla: 'seguimiento_7_entregados_v2',
+    cuerpo: 'Los recordatorios de {{1}} fueron entregados 🤍\n\n'
+      + 'Con esto finaliza tu pedido. Si algo no llegó como esperabas, responde a este mensaje y te ayudamos.\n\n'
+      + 'Gracias por confiar en nosotros. — Camino al Cielo',
   },
 ]
 

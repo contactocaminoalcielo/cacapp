@@ -64,7 +64,7 @@ mediana, y el aviso «en camino» no habría servido. Sirve aunque el flujo est�
 2. Desplegar el backend (y la línea nueva de `deploy/crontab.txt` en el cron del VPS).
 3. Desplegar el frontend: **antes** de encender, o el botón abre una página que no existe.
 4. `docker exec -w /app orbit-backend node scripts/crear-plantillas-seguimiento.mjs crear` (envía las 7 a Meta);
-   con `estado` se guardan las aprobadas. `ver` imprime los textos.
+   con `estado` se guardan cuando las siete están aprobadas (antes no se toca nada). `ver` imprime los textos.
 5. Ensayo: `POST /jobs/seguimiento-recordatorios?dry=1` (no escribe ni envía).
 6. Encender en `/automatizaciones`.
 
