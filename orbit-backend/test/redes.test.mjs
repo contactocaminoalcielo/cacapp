@@ -73,6 +73,10 @@ test('Meta exige firma válida, cuenta autorizada y emisor externo',()=>{
 test('Facebook e Instagram responden en la página y el comentario correctos',async t=>{
   const calls=[]
   t.mock.method(globalThis,'fetch',async (url,opts)=>{
+    if(opts.method==='GET' && url.includes('/90909/replies?'))return Response.json({data:[]})
+    if(opts.method==='GET' && url.includes('/90909?'))return Response.json({
+      id:'90909',text:base.texto,from:{id:base.autor},hidden:false,timestamp:base.fecha.toISOString(),
+      media:{id:'121212',owner:{id:ig.id}}})
     if (opts.method==='GET' && url.includes('/101_100?')) return Response.json({
       id:base.externo,from:{id:base.autor},message:base.texto,created_time:base.fecha.toISOString(),
       is_hidden:false,can_comment:true,comment_count:0})

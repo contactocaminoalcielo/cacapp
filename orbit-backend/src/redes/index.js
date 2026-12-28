@@ -2,7 +2,7 @@ import { pool, log } from '../db.js'
 import { requireAuth, requireRol, tokenIgual } from '../auth.js'
 import { cuentas, eventosMeta, firmaValida, vencido } from './canales.js'
 import { anteriores, guardar, pendientes, revisar } from './cola.js'
-import { proponer, resenaAutorizada } from './valeria.js'
+import { decisionRedes, verificada } from './social.js'
 
 const ruta = '/webhook/meta-redes'
 const roles = requireRol('ADMIN','COORDINADOR','PRODUCTOR')
@@ -83,16 +83,16 @@ export function rutasRedes(app,db=pool) {
     if (!r.rowCount) return res.sendStatus(404)
     res.json({ok:true})
   }))
-  // El simulador responde como lo haría Valeria hoy, con la IA y lo que se le ha
-  // enseñado. No guarda el mensaje ni contacta un canal.
+  // Mismo catálogo y verificación que la cola. Sin guardar ni publicar.
   app.post('/redes/simular',manejar(async(req,res)=>{
     const {tipo,estrellas,texto}=req.body || {}
     if (!['DM','COMENTARIO','RESENA'].includes(tipo) || typeof texto!=='string' || texto.length>2000 ||
         (tipo==='RESENA' ? ![1,2,3,4,5].includes(estrellas) : !texto.trim())) return res.sendStatus(400)
     const m={tipo,texto,canal:tipo==='RESENA'?'GOOGLE':'INSTAGRAM',estrellas:tipo==='RESENA'?estrellas:null}
-    const d=await proponer(m)
-    if (tipo==='RESENA') return res.json({...d,automatica:resenaAutorizada(m,d.categoria,d.texto)})
+    const d=decisionRedes(m)
+    const segura=verificada(m,d.categoria,d.texto)
+    if (tipo==='RESENA' || ['QUEJA','OTRO'].includes(d.categoria)) return res.json({...d,automatica:segura})
     const {rows:[r]}=await db.query('SELECT automatica FROM public.redes_categorias WHERE clave=$1',[d.categoria])
-    res.json({...d,automatica:d.automatica && !!r?.automatica})
+    res.json({...d,automatica:segura && !!r?.automatica})
   }))
 }

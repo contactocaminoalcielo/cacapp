@@ -1,7 +1,8 @@
 import { consultarYoutube } from './youtube.js'
 import { log } from '../db.js'
 import { cuentas, enviar, consultarGoogle, vencido, FalloCanal, comprobarMeta, leerComentarioFacebook } from './canales.js'
-import { proponer, textoValido, resenaAutorizada } from './valeria.js'
+import { textoValido } from './valeria.js'
+import { decisionRedes, verificada } from './social.js'
 
 export const pendientes = "('REVISION','FALLIDO','VERIFICAR')"
 
@@ -47,7 +48,7 @@ async function avisar(db,m) {
 
 export async function anteriores(db,m) {
   if (m.tipo!=='DM') return []
-  const {rows} = await db.query(`SELECT texto,respuesta,estado,fecha FROM public.redes_mensajes
+  const {rows} = await db.query(`SELECT texto,respuesta,estado,fecha,revisado_por IS NOT NULL AS manual FROM public.redes_mensajes
     WHERE cuenta=$1 AND tipo='DM' AND autor=$2 AND (fecha,id)<($3,$4)
       AND fecha > $3::timestamptz - interval '24 hours'
     ORDER BY fecha DESC,id DESC LIMIT 5`,[m.cuenta,m.autor,m.fecha,m.id])
@@ -86,17 +87,17 @@ async function preparar(db,m,c,agente) {
   const historia = previos.filter(x=>x.estado==='ENVIADO').map(x=>x.respuesta?.slice(0,500))
   const d = await agente(m,historia)
   const contexto = previos.some(x=>x.estado!=='DESCARTADO' &&
-    (x.estado!=='ENVIADO' || x.respuesta===d.texto || ['SALUDO','GRACIAS'].includes(d.categoria)))
+    (x.estado!=='ENVIADO' || x.manual || x.respuesta===d.texto || d.categoria==='SALUDO'))
   const permite = !!(c?.enviar && d.automatica && textoValido(m.tipo,d.texto) &&
     !vencido(m) && !contexto && +m.fecha>=c.desde)
   const motivo = vencido(m) ? 'Venció la ventana de 24 horas' :
     contexto ? 'Revise la conversación antes de responder' : d.motivo
   const {rows:[nuevo]} = await db.query(`UPDATE public.redes_mensajes m
-    SET estado=CASE WHEN $2 AND (CASE WHEN m.canal='GOOGLE' THEN $6 ELSE c.automatica END)
+    SET estado=CASE WHEN $2 AND $6 AND (m.canal='GOOGLE' OR c.automatica OR c.clave IN ('QUEJA','OTRO'))
       THEN 'LISTO' ELSE 'REVISION' END,
       categoria=c.clave,motivo=$3,borrador=$4,respuesta=$4,actualizado=now()
     FROM public.redes_categorias c WHERE m.id=$1 AND m.estado='PROCESANDO' AND c.clave=$5
-    RETURNING m.*`,[m.id,permite,motivo,d.texto,d.categoria,resenaAutorizada(m,d.categoria,d.texto)])
+    RETURNING m.*`,[m.id,permite,motivo,d.texto,d.categoria,verificada(m,d.categoria,d.texto)])
   if (nuevo && (nuevo.estado==='REVISION' || d.categoria==='URGENCIA')) await avisar(db,nuevo)
 }
 
@@ -116,7 +117,8 @@ async function publicar(db,m,c,publicador) {
           AND (fecha>$4 OR (fecha=$4 AND id>$3) OR
             (fecha>$4::timestamptz-interval '24 hours' AND estado IN ('REVISION','VERIFICAR','FALLIDO')))
         LIMIT 1`,[m.cuenta,m.autor,m.id,m.fecha]) : {rowCount:0}
-      const permitida=m.canal==='GOOGLE' ? resenaAutorizada(m,m.categoria,m.respuesta) : regla?.automatica
+      const permitida=verificada(m,m.categoria,m.respuesta) &&
+        (m.canal==='GOOGLE' || regla?.automatica || ['QUEJA','OTRO'].includes(m.categoria))
       if (!permitida || rowCount || !c?.enviar) {
         throw new FalloCanal('Se necesita revisión antes de responder.', 'REVISION')
       }
@@ -139,7 +141,7 @@ async function publicar(db,m,c,publicador) {
     publicado=now(),actualizado=now(),error=NULL WHERE id=$1 AND estado='ENVIANDO'`,[m.id,externo])
 }
 
-export async function paso(db, config=cuentas(), agente=proponer, publicador=enviar) {
+export async function paso(db, config=cuentas(), agente=decisionRedes, publicador=enviar) {
   const listo = await tomar(db,'LISTO','ENVIANDO')
   if (listo) {
     await publicar(db,listo,config.find(c=>c.clave===listo.cuenta),publicador)

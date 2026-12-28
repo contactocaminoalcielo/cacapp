@@ -159,6 +159,24 @@ export async function leerComentarioFacebook(c,m) {
   return texto
 }
 
+// El aviso de Instagram usa la hora del evento, no la del comentario.
+// Antes de escribir comprobamos propietario, autor, texto y el hilo actual.
+export async function comprobarComentarioInstagram(c,m) {
+  const revisar=()=>new FalloCanal('Compruebe el comentario y sus respuestas en Instagram.', 'REVISION')
+  if (!c?.activa || c.canal!=='INSTAGRAM' || m.canal!==c.canal || m.cuenta!==c.clave ||
+      m.tipo!=='COMENTARIO' || !numero(m.externo) || !numero(m.autor) || m.adjunto ||
+      paginas.some(p=>p.ig===m.autor || p.pagina===m.autor)) throw revisar()
+  const campos='id,text,from{id},timestamp,hidden,parent_id,media{id,owner},replies.limit(5){id,from{id}}'
+  const url=graph+m.externo
+  const j=await api(url+'?fields='+campos,c.token).catch(()=>null)
+  if (j?.id!==m.externo || j.hidden!==false || j.from?.id!==m.autor || j.parent_id ||
+      !j.media?.id || j.media?.owner?.id!==c.id || typeof j.text!=='string' || j.text.trim()!==m.texto ||
+      !Number.isFinite(Date.parse(j.timestamp)) || Date.parse(j.timestamp)<c.desde ||
+      j.replies?.data?.length || j.replies?.paging?.next) throw revisar()
+  const hilo=await api(url+'/replies?fields=id,from{id}&limit=2',c.token).catch(()=>null)
+  if (!Array.isArray(hilo?.data) || hilo.data.length || hilo.paging?.next) throw revisar()
+}
+
 export function vencido(m) {
   return m.tipo==='DM' && !(Date.now() < new Date(m.fecha).getTime()+86400000)
 }
@@ -185,13 +203,14 @@ export async function enviar(c, m, sigueVigente) {
   if (m.tipo==='DM') {
     if (vencido(m) || !numero(m.autor)) throw new FalloCanal('Mensaje privado sin ventana de respuesta.')
     // La consulta de la página puede tardar. Comprobar de nuevo antes del POST.
-    if (c.canal==='INSTAGRAM' && sigueVigente && !await sigueVigente()) {
+    if (sigueVigente && !await sigueVigente()) {
       throw new FalloCanal('El mensaje ya no está disponible.', 'REVISION')
     }
     ruta = c.pagina+'/messages'
     datos = {recipient:{id:m.autor},message:{text:m.respuesta},messaging_type:'RESPONSE'}
   } else {
     if (!externo(m.externo)) throw new FalloCanal('Comentario inválido.')
+    if (c.canal==='INSTAGRAM' && !m.revisado_por) await comprobarComentarioInstagram(c,m)
     // Verificar de nuevo antes del POST. Un error de lectura no justifica enviar.
     if (c.canal==='FACEBOOK' && !m.revisado_por) {
       const texto=await leerComentarioFacebook(c,m).catch(()=>null)

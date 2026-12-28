@@ -105,6 +105,14 @@ export function originalResena(texto) {
   return original.length===2 && original[1].trim() || raw
 }
 
+export function analizarTono(t,original) {
+  const contexto=[...contextoDeDuelo,...sinReproche].reduce((s,re)=>s.replace(re,' '),t).replace(/\s+/g,' ').trim()
+  const positiva=gratitud.test(t) || recomienda.test(t) || elogio.test(t) || trato.test(t)
+  const objecion=critica.some(re=>re.test(contexto))
+  const dudosa=advertencias.some(re=>re.test(contexto)) || /[😡😠🤬👎🤮🙄💔😭😢😞😔🤡😒]/u.test(original)
+  return {contexto,positiva,objecion,dudosa}
+}
+
 export function responderResena(m,t) {
   const n=m.estrellas
   const neutral=motivo=>respuesta(m,'OTRO','neutral',motivo)
@@ -119,10 +127,7 @@ export function responderResena(m,t) {
   if (!t && n>=4 && /^[🐾❤️💙🤍💚💜🫶🙏👏🌹🕊️🥰😍✨😊⭐🌟\s]+$/u.test(original))
     return respuesta(m,'POSITIVA','valoracion','Expresión de aprecio')
 
-  const contexto=[...contextoDeDuelo,...sinReproche].reduce((s,re)=>s.replace(re,' '),t).replace(/\s+/g,' ').trim()
-  const positiva=gratitud.test(t) || recomienda.test(t) || elogio.test(t) || trato.test(t)
-  const objecion=critica.some(re=>re.test(contexto))
-  const dudosa=advertencias.some(re=>re.test(contexto)) || /[😡😠🤬👎🤮🙄💔😭😢😞😔🤡😒]/u.test(original)
+  const {contexto,positiva,objecion,dudosa}=analizarTono(t,original)
   if (consulta.test(t) && !positiva && !objecion) return respuesta(m,'OTRO','consulta','Consulta pública')
   if (/[¿?]/u.test(original)) return neutral('Pregunta sin contexto suficiente')
   if (objecion && !contraste.test(t) && (!positiva || desaconseja.test(contexto) || /gracias por (?:nada|no )/.test(t)))

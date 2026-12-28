@@ -10,7 +10,8 @@ const entrenable = m=>['FACEBOOK','INSTAGRAM'].includes(m.canal) && ['QUEJA','UR
 const categorias = { SALUDO:'Saludos', GRACIAS:'Agradecimientos', POSITIVA:'Reseñas positivas',
   INFORMACION:'Servicios y cobertura', PRECIO:'Cotizaciones', URGENCIA:'Fallecimiento reciente',
   SEGUIMIENTO:'Seguimiento', QUEJA:'Inconformidad', OTRO:'Otras consultas' }
-const categoriaVisible=m=>m.tipo==='RESENA' && m.categoria==='OTRO' ? 'Respuesta neutral' : categorias[m.categoria]
+const categoriaVisible=m=>m.categoria==='GRACIAS' && /despedida|duelo|recuerdo|reencuentro|acompañamiento/i.test(m.motivo||'') ? 'Homenaje' :
+  m.categoria==='OTRO' && (m.tipo==='RESENA' || m.automatica || m.estado==='ENVIADO') ? 'Respuesta neutral' : categorias[m.categoria]
 const tipos = { DM:'Mensaje privado', COMENTARIO:'Comentario público', RESENA:'Reseña de Google' }
 const canales = {INSTAGRAM:['Instagram',Instagram], FACEBOOK:['Facebook',Facebook], GOOGLE:['Google',MapPin], YOUTUBE:['YouTube',Youtube]}
 const estados = {REVISION:'Por revisar', ENVIADO:'Enviado', FALLIDO:'Falló el envío', VERIFICAR:'Comprobar entrega',
@@ -117,8 +118,7 @@ function Simulador({resena=false}) {
     <div aria-live="polite">{resultado && (resultado.error ? <p className="text-red-800">{resultado.error}</p> :
       <div className="rounded-lg bg-blue-50 p-4 space-y-2"><p className="text-sm font-semibold text-blue-900">{categoriaVisible({...resultado,tipo})} · {resultado.automatica?'Automática con envío habilitado':'Revisión humana'}</p>
         <p className="break-words whitespace-pre-wrap">{resultado.texto}</p>
-        {tipo==='RESENA' ? <p className="text-sm text-slate-700">{resultado.motivo} · Ejemplo sin publicar</p> : <p className="text-sm text-slate-700">{resultado.ia?'Redactada por la IA con lo que se le ha enseñado.':
-          resultado.motivo.replace(/\.$/,'')+'. Es un texto fijo. Las reglas solo cambian lo que redacta la IA.'}</p>}
+        <p className="text-sm text-slate-700">{resultado.motivo} · Ejemplo sin publicar</p>
         {resena && <div className="flex flex-wrap items-center gap-3 text-sm">
           <Button type="button" variant="secondary" onClick={copiarRespuesta}>Copiar respuesta</Button>
           <a className="text-blue-800 underline" href={enlace('GOOGLE')} target="_blank" rel="noreferrer">Abrir reseñas de Google</a>
@@ -221,12 +221,12 @@ export default function Redes(){
       </div>}
       {datos && vista==='reglas' && <section className={tarjeta}>
         <h2 className="font-semibold">Quién responde</h2>
-        <p className="mt-2 mb-4 text-sm text-slate-600">Estas reglas aplican a los mensajes y comentarios de Facebook, Instagram y YouTube. Google usa respuestas automáticas de una a cinco estrellas en las sedes habilitadas. Consulte su estado en Reseñas de Google.</p>
+        <p className="mt-2 mb-4 text-sm text-slate-600">Valeria usa textos verificados para responder mensajes y comentarios. Los homenajes reciben palabras de acompañamiento. Los adjuntos, los casos sensibles y las conversaciones que requieren contexto quedan por revisar. Consulte las sedes en Reseñas de Google.</p>
         {datos.categorias.filter(c=>c.clave!=='POSITIVA').map(c=>{
           const bloqueada=['QUEJA','OTRO'].includes(c.clave)
           return <div key={c.clave} className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-3 text-sm">
             <p className="flex-1 min-w-36 font-medium">{categorias[c.clave]}</p>
-            <span className={c.automatica?'text-teal-800':'text-slate-700'}>{c.automatica?'Automática':bloqueada?'Siempre humana':'Revisión humana'}</span>
+            <span className={c.automatica||bloqueada?'text-teal-800':'text-slate-700'}>{bloqueada?'Automática con texto verificado':c.automatica?'Automática':'Revisión humana'}</span>
             {!bloqueada && personalData?.rol==='ADMIN' && <Button variant="secondary" disabled={ocupado} onClick={()=>revisar(c)}>{c.automatica?'Pausar':'Activar'}</Button>}
           </div>
         })}
