@@ -18,6 +18,7 @@ const FotosCliente     = lazy(() => import('@/pages/FotosCliente'))
 const PlantaCliente    = lazy(() => import('@/pages/PlantaCliente'))
 const VisitaCliente    = lazy(() => import('@/pages/VisitaCliente'))
 const OpinionCliente   = lazy(() => import('@/pages/OpinionCliente'))
+const SeguimientoCliente = lazy(() => import('@/pages/SeguimientoCliente'))
 const CatalogoRecordatorios = lazy(() => import('@/pages/CatalogoRecordatorios'))
 const SolicitudCedula  = lazy(() => import('@/pages/SolicitudCedula'))
 const OfertaCliente    = lazy(() => import('@/pages/OfertaCliente'))
@@ -156,7 +157,7 @@ function AppRoutes({ rol }) {
 // versión nueva de Orbit" se le estaba mostrando a familias en duelo dentro del
 // portal de la planta y del de fotos, con un botón que no significa nada para
 // ellas.
-const RUTAS_PUBLICAS = ['/solicitud', '/aliado', '/fotos', '/planta', '/visita', '/opinion', '/privacidad', '/catalogo', '/oferta', '/cedula']
+const RUTAS_PUBLICAS = ['/solicitud', '/aliado', '/fotos', '/planta', '/visita', '/opinion', '/privacidad', '/catalogo', '/oferta', '/cedula', '/recordatorios']
 const esRutaPublica = p => RUTAS_PUBLICAS.some(r => p === r || p.startsWith(r + '/'))
 
 /**
@@ -303,6 +304,17 @@ function InnerApp() {
     )
   }
 
+  // /recordatorios/CODIGO → línea de tiempo de los recordatorios (migr. 268), desde
+  //                         el botón «Ver el avance» de los avisos de WhatsApp.
+  if (location.pathname.startsWith('/recordatorios/')) {
+    const codigo = location.pathname.replace('/recordatorios/', '')
+    return (
+      <Suspense fallback={<FullScreenLoader />}>
+        <SeguimientoCliente key={codigo} codigo={codigo} />
+      </Suspense>
+    )
+  }
+
   if (location.pathname === '/visita' || location.pathname.startsWith('/visita/')) {
     const codigo = location.pathname.startsWith('/visita/')
       ? location.pathname.replace('/visita/', '')
@@ -366,13 +378,15 @@ function InnerApp() {
 
   // Técnico / Mensajero → TecnicoApp (vista móvil de campo)
   if (config.isTecnico) {
+    const enStudio = /^\/studio\/?$/.test(location.pathname)
+    if (enStudio && !config.routes.has('/studio')) return <Navigate to={config.redirectTo} replace />
     return (
       <Suspense fallback={
         <div style={{ minHeight: '100vh', background: '#0B1D4F', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div className="spinner" style={{ borderColor: '#C4A87A', borderTopColor: 'transparent' }} />
         </div>
       }>
-        {config.routes.has('/studio') && location.pathname === '/studio' ? <Studio /> : <TecnicoApp />}
+        {enStudio ? <Studio /> : <TecnicoApp />}
       </Suspense>
     )
   }

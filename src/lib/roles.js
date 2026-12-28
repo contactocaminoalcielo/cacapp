@@ -1,6 +1,7 @@
 // Configuración de rutas y permisos por rol
 // isTecnico: true → ve TecnicoApp (vista móvil de campo)
-// routes: rutas permitidas. En la aplicación de campo Studio se abre desde el encabezado.
+// routes: rutas permitidas. El mensajero abre el mismo Studio desde la aplicación de campo.
+// gestionaStudio: permite guardar, generar y aprobar. La impresión requiere /produccion.
 
 // ADMIN y COORDINADOR comparten exactamente la misma configuración:
 // el coordinador tiene los mismos permisos que el admin (sigue llamándose
@@ -81,12 +82,12 @@ export const ROLE_CONFIG = {
 const SIN_ACCESO = { isTecnico: false, redirectTo: '/', routes: new Set() }
 
 export function getRoleConfig(rol) {
-  return ROLE_CONFIG[rol] ?? SIN_ACCESO
+  return esRolValido(rol) ? ROLE_CONFIG[rol] : SIN_ACCESO
 }
 
 // True solo si el rol está explícitamente configurado
 export function esRolValido(rol) {
-  return rol != null && Object.prototype.hasOwnProperty.call(ROLE_CONFIG, rol)
+  return typeof rol === 'string' && Object.prototype.hasOwnProperty.call(ROLE_CONFIG, rol)
 }
 
 // Filtra los grupos del sidebar según el rol del usuario

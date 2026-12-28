@@ -1,0 +1,120 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  ETAPAS, reglas, plantillaDe, llevaSeguimiento, casiListos, etapasCumplidas, etapaActual,
+  decidirAviso, mensajeDe, variablesDe, vistaPublica,
+} from '../orbit-backend/src/seguimiento-recordatorios-reglas.js'
+
+const f = (estado, x = {}) => ({ categoria: 'fisico', estado, origen: 'PLAN', recolecta_tecnico: false, ...x })
+const g = (estado, x = {}) => f(estado, { categoria: 'digital', ...x })
+const veces = (n, x) => Array.from({ length: n }, () => x)
+const van = (d) => etapaActual(etapasCumplidas({ estado: 'EN_PRODUCCION', tipo_proceso: 'CREMACION_GRUPAL', items: [], ...d }))
+
+test('70 %: con un solo físico, se cumple al terminarlo aunque falten los digitales', () => {
+  assert.equal(casiListos([f('EN_PROCESO'), ...veces(6, g('PENDIENTE'))]), false)
+  assert.equal(casiListos([f('LISTO'), ...veces(6, g('PENDIENTE'))]), true)
+})
+test('70 %: con dos físicos hacen falta los dos (o el 70 % de todo)', () => {
+  assert.equal(casiListos([f('LISTO'), f('EN_PROCESO'), ...veces(4, g('PENDIENTE'))]), false)
+  assert.equal(casiListos([f('LISTO'), f('LISTO'), ...veces(4, g('PENDIENTE'))]), true)
+})
+test('70 %: borde exacto con diez piezas', () => {
+  const con = n => [...veces(n, f('LISTO')), ...veces(10 - n, f('EN_PROCESO'))]
+  assert.equal(casiListos(con(6)), false)
+  assert.equal(casiListos(con(7)), true)
+})
+test('70 %: no cuentan lo removido, lo que no aplica, lo del técnico ni las ceremonias', () => {
+  assert.equal(casiListos([
+    f('EN_PROCESO'), f('LISTO', { origen: 'REMOVIDO' }), f('NA'),
+    ...veces(8, f('LISTO', { recolecta_tecnico: true })), f('LISTO', { categoria: 'ceremonia' }),
+  ]), false)
+})
+test('compostaje que recibe al final: no dice «pronto a finalizar» por piezas', () => {
+  const items = [f('PENDIENTE'), ...veces(9, f('LISTO'))]
+  const d = { tipo_proceso: 'COMPOSTAJE_INDIVIDUAL', items }
+  assert.equal(van(d), 2)
+  assert.equal(van({ ...d, recordatorios_anticipados: true }), 3)
+})
+test('solo digitales, o solo lo que recoge el técnico: sin seguimiento', () => {
+  assert.equal(llevaSeguimiento([g('PENDIENTE')]), false)
+  assert.equal(llevaSeguimiento([f('EN_PROCESO', { recolecta_tecnico: true })]), false)
+  assert.equal(llevaSeguimiento([f('PENDIENTE')]), true)
+  assert.equal(llevaSeguimiento(null), false)
+})
+
+test('las etapas siguen el estado real', () => {
+  const p = [f('PENDIENTE'), g('PENDIENTE')]
+  assert.equal(van({ items: p }), 1)
+  // El servicio puede estar EN_PRODUCCION por el certificado: eso no es diseño.
+  assert.equal(van({ items: [...p, f('EN_PROCESO', { recolecta_tecnico: true }), g('ENTREGADO')] }), 1)
+  assert.equal(van({ items: [f('EN_PROCESO'), g('PENDIENTE')] }), 2)
+  assert.equal(van({ items: [f('LISTO'), g('PENDIENTE')] }), 3)
+  assert.equal(van({ estado: 'LISTO' }), 4)
+  assert.equal(van({ estado: 'LISTO', entrega_estado: 'DISPONIBLE' }), 4)
+  assert.equal(van({ estado: 'LISTO', entrega_estado: 'ASIGNADA' }), 5)
+  assert.equal(van({ estado: 'EN_ENTREGA', entrega_estado: 'EN_CAMINO' }), 6)
+  assert.equal(van({ estado: 'EN_ENTREGA', entrega_estado: 'PENDIENTE' }), 4)
+  assert.equal(van({ estado: 'ENTREGADO', entrega_estado: 'ENTREGADA' }), 7)
+})
+
+const ok = (...n) => n.map(etapa => ({ etapa, estado: 'ENVIADO' }))
+test('avisos: uno por etapa, aunque el estado vaya y vuelva', () => {
+  assert.deepEqual(decidirAviso({ actual: 4, avisos: ok(1, 2, 3) }), { enviar: 4, omitir: [] })
+  assert.equal(decidirAviso({ actual: 4, avisos: ok(1, 2, 3, 4) }).enviar, null)
+  assert.equal(decidirAviso({ actual: 3, avisos: ok(1, 2, 4) }).enviar, null)   // se devolvió
+})
+test('avisos: varias juntas → solo la más reciente', () => {
+  assert.deepEqual(decidirAviso({ actual: 7, avisos: ok(1, 2) }), { enviar: 7, omitir: [3, 4, 5, 6] })
+})
+test('avisos: el primero (lleva el plazo) no se salta por el segundo', () => {
+  assert.deepEqual(decidirAviso({ actual: 2 }), { enviar: 1, omitir: [] })
+  assert.equal(decidirAviso({ actual: 2, avisos: ok(1), minutos: 10 }).enviar, null)
+  assert.equal(decidirAviso({ actual: 2, avisos: ok(1), minutos: 61 }).enviar, 2)
+  assert.deepEqual(decidirAviso({ actual: 4 }), { enviar: 4, omitir: [1, 2, 3] })
+})
+test('avisos: «en camino» y «entregados» no esperan el respiro', () => {
+  assert.equal(decidirAviso({ actual: 5, avisos: ok(1, 2, 3, 4), minutos: 5 }).enviar, null)
+  assert.equal(decidirAviso({ actual: 6, avisos: ok(1, 2, 3, 4, 5), minutos: 5 }).enviar, 6)
+  assert.equal(decidirAviso({ actual: 7, avisos: ok(1, 2, 3, 4, 5, 6), minutos: 1 }).enviar, 7)
+})
+test('avisos: a medias bloquea; un error solo se repite si es reintentable; lo vencido se omite', () => {
+  assert.equal(decidirAviso({ actual: 4, avisos: [{ etapa: 3, estado: 'ENVIANDO' }] }).enviar, null)
+  const err = reintentable => decidirAviso({ actual: 2, avisos: [...ok(1), { etapa: 2, estado: 'ERROR', reintentable }] }).enviar
+  assert.equal(err(false), null)
+  assert.equal(err(true), 2)
+  assert.deepEqual(decidirAviso({ actual: 6, avisos: ok(1, 2, 3, 4), vencida: true }), { enviar: null, omitir: [5, 6] })
+})
+
+test('textos: válidos para Meta y sin huecos', () => {
+  for (const e of ETAPAS) {
+    const vars = (e.cuerpo.match(/\{\{\d\}\}/g) || []).length
+    for (const plazo of ['8 a 10', '8 a 10 (el Memopet, 15)', null]) {
+      const v = variablesDe(e.n, { mascota: 'Luna', plazo })
+      assert.equal(v.length, vars)
+      v.forEach(x => assert.ok(!/[\n\t]| {5,}/.test(x)))
+      const m = mensajeDe(e.n, { mascota: 'Luna', plazo })
+      assert.ok(m.length < 1024 && !/\{\{|undefined|null/.test(m) && m.includes('Luna'))
+    }
+    assert.ok(!/^\{\{|\}\}$/.test(e.cuerpo), 'Meta no admite empezar ni terminar con variable')
+    assert.match(e.plantilla, /^[a-z0-9_]+$/)
+  }
+  assert.match(mensajeDe(1, { mascota: 'Luna', plazo: null }), /junto con su planta/)
+})
+
+test('la página solo entrega lo permitido', () => {
+  const d = { estado: 'ENTREGADO', items: [], tomada_en: null, aceptada_en: null }
+  const v = vistaPublica({ mascota: 'LUNA', estado: 'ENTREGADO', plazo: '8 a 10', cumplidas: etapasCumplidas(d), fechas: { 1: 'x', 7: 'y' } })
+  assert.deepEqual(Object.keys(v).sort(), ['activo', 'actual', 'etapas', 'mascota', 'plazo'])
+  assert.deepEqual(Object.keys(v.etapas[0]).sort(), ['detalle', 'estado', 'fecha', 'n', 'titulo'])
+  assert.equal(v.mascota, 'Luna')
+  assert.deepEqual(v.etapas.map(e => e.n), [1, 2, 3, 4, 7])   // sin mensajero no se inventan 5 y 6
+  assert.equal(v.plazo, null)
+  assert.deepEqual(vistaPublica({ mascota: 'Luna', estado: 'CANCELADO' }).etapas, [])
+})
+
+test('config: apagada por defecto y acotada', () => {
+  assert.equal(reglas().activo, false)
+  assert.equal(reglas({ max_envios_por_corrida: 9999 }).tope, 100)
+  assert.equal(plantillaDe({}, 1), null)
+  assert.equal(plantillaDe({ plantilla: { etapas: { 1: { nombre: 'a' } } } }, 1).categoria, 'UTILITY')
+})

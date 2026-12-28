@@ -31,6 +31,7 @@ import { listarCondolencias, excluirCondolencia, reincluirCondolencia } from './
 import { jobOfertaPosterior } from './jobs/oferta-posterior.js'
 import { jobAvisoTiempos } from './aviso-tiempos.js'
 import { jobAvisoCapsula } from './aviso-capsula.js'
+import { jobSeguimientoRecordatorios, datosSeguimiento, destinoSeguimiento } from './seguimiento-recordatorios.js'
 import {
   listarOfertas, excluirOferta, reincluirOferta,
   listarExclusiones, crearExclusion, retirarExclusion, destinoDeEnlace,
@@ -48,6 +49,7 @@ import { despertarAltares, rutasAltares } from './studio-altares.js'
 import { rutasMemopets } from './studio-memopets.js'
 import { rutasImpresos } from './studio-impresos.js'
 import { informeNoche } from './studio-informe.js'
+import { GESTION_STUDIO, LECTURA_STUDIO, permisoArchivoPhotobook } from './studio-permisos.js'
 import { certificadoEntregaPdf } from './pdf-plantillas/certificado-entrega.js'
 import { cedulaMascotaPdf } from './pdf-plantillas/cedula-mascota.js'
 import { datosPortalPlanta, guardarEleccionPlanta, enviarAvisoPlanta, responderRestosVisita,
@@ -283,16 +285,16 @@ app.post('/cedulas/:compraId/items/:itemId/ajustes',  requireAuth, rolComprasL, 
 // Varias cédulas en un PDF (hojas llenas); las Pendiente pasan a En proceso.
 app.post('/cedulas/tanda', requireAuth, requireRol('COORDINADOR', 'ADMIN', 'PRODUCTOR'), imprimirTandaCedulas)
 
-// Orbit Studio — photobook automático (migración 257). Mismos roles que ven la
-// pestaña /studio en el frontend (src/lib/roles.js).
-const rolStudio = requireRol('COORDINADOR', 'ADMIN')
-app.get('/studio/informe-noche', requireAuth, rolStudio, async (_req, res) => {
+// Orbit Studio comparte el informe y las vistas previas con el equipo.
+const leerStudio = requireRol(...LECTURA_STUDIO)
+const rolStudio = requireRol(...GESTION_STUDIO)
+app.get('/studio/informe-noche', requireAuth, leerStudio, async (_req, res) => {
   res.set('Cache-Control', 'private, no-store')
   try { res.json(await informeNoche(pool)) }
   catch (e) { errorInterno(res, 'studio/informe-noche', e) }
 })
 app.post('/studio/photobook/generar',              requireAuth, rolStudio, generarPhotobook)
-app.get('/studio/photobook/:id/archivo/:nombre',   requireAuth, rolStudio, archivoPhotobook)
+app.get('/studio/photobook/:id/archivo/:nombre',   requireAuth, permisoArchivoPhotobook(leerStudio, rolStudio), archivoPhotobook)
 app.post('/studio/photobook/:id/elegir',           requireAuth, rolStudio, elegirPhotobook)
 // Fotos de la cédula desde Ajustar (migr. 230): cambiar una ranura y «recortar de
 // nuevo». El recorte recibe la foto en crudo y devuelve el PNG; lo sube el navegador.
@@ -1621,6 +1623,19 @@ app.post('/jobs/aviso-tiempos', requireJob, async (req, res) => {
   }
 })
 
+// ── Línea de tiempo de los recordatorios (migración 268) ────────────────
+// Job cada 5 min, 8:00 a 19:00: sella las etapas y avisa; solo encendido.
+// ?dry=1 → no escribe ni envía; dice en qué etapa va cada servicio reciente y
+// qué mensaje le correspondería (corre aunque esté apagado).
+app.post('/jobs/seguimiento-recordatorios', requireJob, async (req, res) => {
+  try {
+    res.json(await jobSeguimientoRecordatorios({ dryRun: req.query.dry === '1' }))
+  } catch (e) {
+    log('[seguimiento/job] ERROR', e.message)
+    res.status(500).json({ error: e.message })
+  }
+})
+
 // ── Cápsula de los Recuerdos entregada (migración 245) ──────────────────
 // Job cada 10 min, 7:00 a 20:00: envía solo encendido, con plantilla y con foto.
 // ?dry=1 → no escribe ni envía; devuelve el mensaje y el destino de cada familia
@@ -1730,6 +1745,22 @@ app.get('/portal/oferta-ir/:seccion/:codigo', async (req, res) => {
   }
   res.set('Cache-Control', 'no-store')
   res.redirect(302, url || `${(process.env.APP_URL || 'https://orbit.orbitacac.com').replace(/\/+$/, '')}/`)
+})
+
+// ── Portal público /#/recordatorios/CODIGO: la línea de tiempo ──
+// El código es propio del seguimiento (no el del portal de fotos) y solo lee.
+app.get('/portal/seguimiento-ir/:codigo', (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  res.redirect(302, destinoSeguimiento(req.params.codigo))
+})
+app.get('/portal/seguimiento/:codigo', async (req, res) => {
+  try {
+    const r = await datosSeguimiento({ codigo: req.params.codigo })
+    res.set('Cache-Control', 'no-store')
+    res.status(r.status).json(r.body)
+  } catch (e) {
+    errorInterno(res, 'portal/seguimiento GET', e)
+  }
 })
 
 // ── Portal público /#/opinion/CODIGO: el comentario de Regular / Malo ──

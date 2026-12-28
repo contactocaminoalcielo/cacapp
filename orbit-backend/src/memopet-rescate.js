@@ -39,7 +39,7 @@ function conRasgos(c,aspecto,d,modo) {
   if (!c.tocaBorde && c.fin<1) {
     for(let paso=0;paso<=30;paso++){
       const w = ideal*(1.1-paso*.01), h = w/aspecto
-      if (w<ANCHO || h<ALTO || w>base*ZOOM_MAX) continue
+      if (w<ANCHO*.94 || h<ALTO || w>base*ZOOM_MAX) continue
       for(let mirada=23;mirada<=35;mirada+=.5) {
         const top = mirada-c.y*h
         const limites = limitesLaterales(c.bordes,c.fin,top,w,h)
@@ -103,7 +103,7 @@ function perfil(s,aspecto,centro=.5) {
 
 // Incorporar únicamente el espacio faltante para el rectángulo de papel.
 // Las medidas guardadas se expresan en píxeles de la foto de impresión.
-function prepararRectangulo({x,y,ancho,alto},width,height) {
+export function prepararRectangulo({x,y,ancho,alto},width,height) {
   const px = width/ancho
   const falta = mm=>Math.max(0, Math.ceil(mm*px-1e-6))
   const left=falta(x-izq), right=falta(izq+FOTO_ANCHO-x-ancho)

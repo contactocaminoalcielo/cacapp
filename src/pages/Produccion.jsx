@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo, createContext, useContext } from 
 import { useNavigate } from 'react-router-dom'
 import { useConfirm } from '@/contexts/ConfirmContext'
 import { useAuth } from '@/contexts/AuthContext'
+import { getRoleConfig } from '@/lib/roles'
 import Topbar from '@/components/layout/Topbar'
 import { StatCard } from '@/components/ui/card'
 import { Modal } from '@/components/ui/dialog'
@@ -23,6 +24,7 @@ import FotosDelCliente from '@/components/imagenes/FotosDelCliente'
 import { AltarProduccion } from './studio/Altar'
 import { HojasMemopetsProduccion, MemopetProduccion } from './studio/Memopet'
 import { ImpresoProduccion, esImpreso } from './studio/Impresos'
+import { HojaPostales } from './studio/HojaPostales'
 import { piezaDeFila } from '@/lib/studio'
 import FotoCofreRestos from '@/components/imagenes/FotoCofreRestos'
 import { mapaFotosCofre } from '@/lib/fotoCofreRestos'
@@ -274,7 +276,8 @@ function ModalItem({ item, personal, maquinas, fotos_ok, fotoCofre = null, onClo
         {reqImg && piezaDeFila(item) === 'memopet' && ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
           <MemopetProduccion id={item.id} foto={fotos.imagen_cliente_url || fotos.imagenes_cliente_urls?.[0]} />}
         {reqImg && esImpreso(piezaDeFila(item)) && ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
-          <ImpresoProduccion id={item.id} fotos={JSON.stringify([fotos.imagen_cliente_url,fotos.imagenes_cliente_urls])} />}
+          <ImpresoProduccion id={item.id} fotos={JSON.stringify([fotos.imagen_cliente_url,fotos.imagenes_cliente_urls])}
+            puedeRevisar={getRoleConfig(personalData?.rol).gestionaStudio} />}
 
         {/* Foto para el cofre cenizario de los restos cálcicos (Compets, migr.
             205). Va SIEMPRE que exista, sin depender de que este ítem lleve
@@ -1167,7 +1170,7 @@ export default function Produccion() {
   const { alert: showAlert } = useConfirm()
   const { personalData } = useAuth()
   const esAdmin = personalData?.rol === 'ADMIN' || personalData?.rol === 'COORDINADOR'
-  const puedeImprimirMemopets = esAdmin || personalData?.rol === 'PRODUCTOR'
+  const puedeImprimir = esAdmin || personalData?.rol === 'PRODUCTOR'
   const navigate = useNavigate()
   const [recordatorios, setRecordatorios] = useState([])
   // Líneas de compras SIN servicio (migr. 168). Estado aparte A PROPÓSITO:
@@ -1480,6 +1483,8 @@ export default function Produccion() {
             ))}
           </div>
 
+          {puedeImprimir && <HojaPostales compacta puedeRevisar={esAdmin} />}
+
           {/* Filtros en vistas por servicio y tabla */}
           {vistaConFiltros && (
             <>
@@ -1491,7 +1496,7 @@ export default function Produccion() {
                 <option value="">Todos los recordatorios</option>
                 {recOpciones.map(([id, nombre]) => <option key={id} value={id}>{nombre}</option>)}
               </Select>
-              {puedeImprimirMemopets && <HojasMemopetsProduccion />}
+              {puedeImprimir && <HojasMemopetsProduccion />}
               <div className="flex gap-1 bg-surface2 rounded-[10px] p-1 border" style={{ borderColor: 'rgba(30,80,40,0.1)' }}>
                 {[
                   { key: 'pendientes', label: 'Pendientes' },

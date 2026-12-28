@@ -19,13 +19,19 @@ export function cuidarResolucion(encuadre, cabeza, pixeles, minimo) {
 // Evaluar la única fotografía de impresión a escala física.
 // Si hay ojos y barbilla, limitar la muestra a la zona central de la cara.
 // Sin rasgos fiables solo podemos informar sobre la foto visible.
-export async function medirRetrato(imagen, rect, cabeza) {
-  const {data,info:{width,height}} = await sharp(imagen)
+export async function medirRetrato(imagen, rect, cabeza, extension) {
+  const foto=sharp(imagen)
+  if (extension) {
+    const {left,top,width,height}=extension
+    foto.extract({left,top,width,height})
+  }
+  const {data,info:{width,height}} = await foto
     .resize({width:Math.round(rect.ancho*4),withoutEnlargement:true})
     .greyscale().raw().toBuffer({resolveWithObject:true})
   const dentro = new Uint8Array(width*height)
   const radio = cabeza && cabeza.fin-cabeza.y
   let n=0, suma=0, sombras=0, luces=0, banda=0
+  let cuadrados=0, negrosRecortados=0, blancosRecortados=0
   for (let y=0; y<height; y++) {
     const v = (y+.5)/height
     let desde=0, hasta=width
@@ -45,6 +51,9 @@ export async function medirRetrato(imagen, rect, cabeza) {
       dentro[i] = 1
       const valor = data[i]
       suma += valor
+      cuadrados += valor*valor
+      if (valor<=4) negrosRecortados++
+      if (valor>=251) blancosRecortados++
       n++
       if (valor<=12) sombras++
       if (valor>=245) luces++
@@ -62,7 +71,9 @@ export async function medirRetrato(imagen, rect, cabeza) {
     }
   }
   if (total<200) return null
-  return {brillo:suma/n, sombras:sombras/n, luces:luces/n, detalle:lap2/total-(lap/total)**2}
+  return {brillo:suma/n, sombras:sombras/n, luces:luces/n, detalle:lap2/total-(lap/total)**2,
+    desviacion:Math.sqrt(Math.max(0,cuadrados/n-(suma/n)**2)),
+    negrosRecortados:negrosRecortados/n, blancosRecortados:blancosRecortados/n}
 }
 
 export function revisarBrillo(medida, cabeza) {

@@ -14,6 +14,7 @@ contacto por contacto de cada uno con el acuse real de Meta y el botón de relan
 | `aviso_cliente` | hora a la familia por wa.me (lo manda una persona) | `recogidas.aviso_cliente_*` | — |
 | `plantas` | enlace para elegir planta al cumplirse el compostaje | `planta_elecciones` | `PLANTAS.activo` |
 | `aviso_tiempos` | tiempos del proceso (certificado, fotos, recordatorios) al ingresar al cuarto frío (migr. 214) | `avisos_tiempos_ingreso` | `AVISO_TIEMPOS.activo` |
+| `seguimiento_recordatorios` | línea de tiempo del pedido: un aviso por etapa, siete en total (migr. 268). Ver [SEGUIMIENTO_RECORDATORIOS.md](SEGUIMIENTO_RECORDATORIOS.md) | `seguimiento_avisos` | `SEGUIMIENTO_RECORDATORIOS.activo` |
 | `aviso_capsula` | qué contiene la Cápsula de los Recuerdos (con foto) y dónde quedó, al guardar el técnico el recibo con la entrega (migr. 245) | `avisos_capsula` | `AVISO_CAPSULA.activo` |
 | `mitad_compostaje` | «va con normalidad» + invitación a visitar | `avisos_mitad_compostaje` | `MITAD_COMPOSTAJE.activo` |
 | `digitales` | enlaces de las piezas digitales | `digitales_envios` | `DIGITALES.envio_automatico_activo` |

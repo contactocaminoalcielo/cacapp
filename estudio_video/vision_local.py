@@ -2,6 +2,7 @@
 from functools import lru_cache
 from pelicula import RUNTIME, np, cv
 from motor import photo, sha
+from montaje_youtube import seleccion_youtube
 
 MODEL='c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063'
 SPECIES={'perro':16,'canino':16,'gato':15,'felino':15}
@@ -98,11 +99,21 @@ def detect(im,expected):
 def profile(folder,p):
     species=SPECIES.get((p.get('species') or '').strip().lower())
     evidence=[inspect(folder/f'{i}.img',species) for i in range(len(p['photos']))]
-    samples=[f['rgb'] for f in evidence if 'rgb' in f]
-    matched=sum(f['match'] for f in evidence)
-    if any(f['people'] for f in evidence):p['warnings'].append('Posibles personas en las fotos. Mantener en privado.')
-    if any(f['portrait'] for f in evidence):p['warnings'].append('Formato de pantalla. Revisar si hay textos o datos personales.')
-    if matched<len(evidence):p['warnings'].append('Hay fotos sin una única mascota reconocible de la especie registrada.')
+    p.pop('albumSeguro',None)
+    activado=p.get('seleccionarYoutube') and p.get('automatic') and not p.get('privateOnly') and not p.get('rescateAnterior')
+    plan=seleccion_youtube('VIDEO',evidence) if activado else None
+    visibles=evidence
+    if plan:
+        p['albumSeguro']=plan
+        # Mantener índices originales. Las omitidas no aportan color, rostro ni geometría.
+        evidence=[dict(people=True,portrait=r['portrait'],match=False,animals=-1) if r['people'] else r for r in evidence]
+        visibles=[e for e in evidence if not e['people']]
+        p['team'].append(dict(role='Montaje',decision='Páginas sin posibles personas · '+' / '.join(str(i) for i, in plan)))
+    samples=[f['rgb'] for f in visibles if 'rgb' in f]
+    matched=sum(f['match'] for f in visibles)
+    if any(f['people'] for f in visibles):p['warnings'].append('Posibles personas en las fotos. Mantener en privado.')
+    if any(f['portrait'] for f in visibles):p['warnings'].append('Formato de pantalla. Revisar si hay textos o datos personales.')
+    if matched<len(visibles):p['warnings'].append('Hay fotos sin una única mascota reconocible de la especie registrada.')
     if len(samples)>=2:
         coat=np.median(samples,axis=0)
         character='felino' if species==15 else 'canino'
@@ -112,5 +123,5 @@ def profile(folder,p):
         character='paisaje'
         rgb=None
         p['warnings'].append('Sin referencias claras para el personaje. Se usará el paisaje animado.')
-    p.update(character=character,privateOnly=any(f['people'] or f['portrait'] or not f['match'] for f in evidence)
+    p.update(character=character,privateOnly=any(f['people'] or f['portrait'] or not f['match'] for f in visibles)
              or character=='paisaje',direction=dict(evidence=evidence,coat=rgb,matches=matched))

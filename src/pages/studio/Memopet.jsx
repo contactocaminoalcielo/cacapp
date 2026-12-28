@@ -9,16 +9,18 @@ import {
   limitarEncuadre, limitesEncuadre, ZOOM_MIN, ZOOM_MAX,
 } from '../../../orbit-backend/src/memopet-geometria.js'
 import HojaMemopets from './HojaMemopets'
-
-export const TITULOS_MEMOPET = {
-  SIN_FOTO:'Esperando foto', PENDIENTE:'Turno nocturno', EN_COLA:'En cola', PAUSADO:'Generar', GENERANDO:'Generando…',
-  REVISION:'Revisar prueba', APROBADO:'PDF aprobado', ERROR:'Reintentar', BLOQUEADO:'Revisar datos',
-}
+import { tituloPrueba } from './estadoPrueba.js'
 
 const base = '/studio/memopets/'
 const copias = n => n === 1 ? '1 copia' : n + ' copias'
 const paraImprimir = 'Imprime en A4 al 100 %, sin ajustar a la página. Recorta por la línea del corazón.'
 const archivo = (m, tipo) => base + m.id + '/' + tipo + '?version=' + encodeURIComponent(m.version)
+const fotoCorregida = encuadre => !!(encuadre?.iluminacion || encuadre?.nitidez)
+
+function rutasPrueba(m) {
+  if (!['APROBADO','REVISION'].includes(m.estado)) return {}
+  return { original:archivo(m,'original'), corregida:fotoCorregida(m.encuadre) ? archivo(m,'prueba') : null }
+}
 
 function useDescarga(actualizar) {
   const [error, setError] = useState('')
@@ -79,7 +81,7 @@ export function MemopetProduccion({ id, foto }) {
     {dato?.estado === 'APROBADO' && dato.id === id
       ? <Descargar key={dato.version} memopet={dato} actualizar={actualizar}/>
       : <div className="flex items-center justify-between gap-2">
-        <span role="status">{error || dato?.motivo || (dato ? 'Orbit Studio · '+TITULOS_MEMOPET[dato.estado] : 'Consultando el Memopet…')}</span>
+        <span role="status">{error || dato?.motivo || (dato ? 'Orbit Studio · '+tituloPrueba('memopet', dato.estado) : 'Consultando el Memopet…')}</span>
         <Button type="button" variant="secondary" className="min-h-11" onClick={actualizar}>Actualizar</Button>
       </div>}
   </div>
@@ -125,6 +127,7 @@ export function HojasMemopetsProduccion() {
 
 export function useOriginal(ruta) {
   const [foto, setFoto] = useState(null)
+  const [intento, setIntento] = useState(0)
   useEffect(() => {
     if (!ruta) return
     const ctrl = new AbortController()
@@ -137,11 +140,12 @@ export function useOriginal(ruta) {
       await img.decode()
       if (!ctrl.signal.aborted) setFoto({ruta,url})
     }).catch(e => {
-      if (!ctrl.signal.aborted) setFoto({ruta,error:e.message})
+      if (!ctrl.signal.aborted) setFoto({ruta,error:e?.message || 'No se pudo cargar la foto.'})
     })
     return () => { ctrl.abort(); if (url) URL.revokeObjectURL(url) }
-  }, [ruta])
-  return foto?.ruta === ruta ? foto : null
+  }, [ruta, intento])
+  if (!ruta || foto?.ruta !== ruta) return null
+  return foto.error ? { ...foto, reintentar:() => { setFoto(null); setIntento(i => i+1) } } : foto
 }
 
 // Las dos vistas usan la misma foto y las coordenadas del PDF en milímetros.
@@ -271,14 +275,22 @@ function ControlCalidad({ informe = [] }) {
   </section>
 }
 
-function Prueba({ memopet, original, accion, ocupado, actualizar }) {
+function Prueba({ memopet, original, corregida, accion, ocupado, actualizar, soloLectura = false, puedeImprimir = !soloLectura }) {
   const { nombre, contacto, estado, encuadre, cantidad } = memopet
+  // Si hay ajustes, la aprobación debe esperar al mismo JPEG que usa el PDF.
+  const conAjustes = fotoCorregida(encuadre)
+  const impresion = conAjustes ? corregida?.url : original
+  const ajuste = encuadre.iluminacion && encuadre.nitidez ? 'Luz y nitidez ajustadas'
+    : encuadre.nitidez ? 'Nitidez ajustada' : 'Luz ajustada'
+  const { antes, despues } = encuadre.iluminacion || {}
+  const detalleLuz = [antes, despues].every(v => Number.isFinite(v) && v >= 0 && v <= 100)
+    && Math.round(antes) !== Math.round(despues)
   const { left, right, top, bottom, width, height } = encuadre.extension || {}
   const recorteOriginal = 'foto-familia-'+useId().replaceAll(':','')
   const [guia, setGuia] = useState(false)
   const [editar, setEditar] = useState(false)
   const [borrador, setBorrador] = useState(null)
-  const editando = editar && estado === 'REVISION'
+  const editando = !soloLectura && editar && estado === 'REVISION' && !!impresion
   const actual = (editando && borrador) || limitarEncuadre(encuadre)
   const rangos = limitesEncuadre(actual)
   const horizontal = desplazable(rangos.x), vertical = desplazable(rangos.y)
@@ -297,20 +309,30 @@ function Prueba({ memopet, original, accion, ocupado, actualizar }) {
 
   return <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.45fr)_minmax(282px,1fr)]">
     <section className="min-w-0 space-y-3">
-      <div className="toggle-tabs" role="group" aria-label="Vista del Memopet">
+      {!impresion && !corregida?.error && <p role="status" className="p-4 text-sm text-slate-700">Cargando la prueba de impresión…</p>}
+      {corregida?.error && (
+        <div className="space-y-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
+          <p role="alert">No se pudo cargar la prueba de impresión.</p>
+          <Button type="button" variant="secondary" className="min-h-11" onClick={corregida.reintentar}>Reintentar carga</Button>
+        </div>
+      )}
+      {impresion && <div className="toggle-tabs" role="group" aria-label="Vista del Memopet">
         {['En el marco','Guía de corte'].map((t,i) => <button type="button" key={t} aria-pressed={guia === !!i}
           onClick={() => setGuia(!!i)} className={`toggle-tab min-h-11 text-slate-700 ${guia === !!i ? 'active' : ''}`}>{t}</button>)}
-      </div>
-      <div className="rounded-2xl bg-[#f1f4f9] p-3 text-center sm:p-5">
+      </div>}
+      {impresion && <div className="rounded-2xl bg-[#f1f4f9] p-3 text-center sm:p-5">
         {guia && <p className="mx-auto max-w-[490px] break-words bg-white px-1 py-1.5 text-[13px] font-medium text-slate-950">{nombre} {contacto}</p>}
-        <Marco original={original} nombre={nombre} guia={guia} encuadre={actual}
+        <Marco original={impresion} nombre={nombre} guia={guia} encuadre={actual}
           mover={editando && !ocupado && (horizontal || vertical) ? manual : null}/>
         <p className="mt-3 flex items-center justify-center gap-2 text-xs leading-5 text-[#17365c]">
           {editando ? <><Move size={15} aria-hidden className="shrink-0"/>{instruccion}</>
             : guia ? 'El nombre y el teléfono quedan fuera del corte.'
             : 'Abertura del corazón · '+[ANCHO,ALTO].map(n => n.toFixed(2).replace('.',',')).join(' × ')+' mm'}
         </p>
-      </div>
+        {conAjustes && <p className="mt-1 text-xs leading-5 text-slate-700">
+          {ajuste} automáticamente para impresión.{detalleLuz && !editando && ` Brillo del ${Math.round(antes)} % al ${Math.round(despues)} %.`}
+        </p>}
+      </div>}
     </section>
     {editando ? <Controles encuadre={actual} rangos={rangos} manual={manual} cambiar={setBorrador} guardar={generar} ocupado={ocupado} cambios={!!borrador}
       cancelar={() => { setBorrador(null); setEditar(false) }}/> :
@@ -328,9 +350,11 @@ function Prueba({ memopet, original, accion, ocupado, actualizar }) {
             <p className="mt-2 text-xs leading-5 text-slate-600">En la prueba añadimos espacio en los bordes para proteger la cara.</p>
           </> : <img src={original} alt={'Foto original de '+nombre} className="h-44 w-full rounded-xl bg-slate-100 object-contain md:h-52"/>}
         </figure>
-        <p className="break-words text-base text-[#0B1D4F]"><strong>{nombre}</strong> · {contacto}</p>
+        <p className="break-words text-base text-[#0B1D4F]"><strong>{nombre}</strong>{contacto && ' · '+contacto}</p>
         <ControlCalidad informe={memopet.informe}/>
-        {estado === 'APROBADO' ? <Descargar memopet={memopet} actualizar={actualizar}/> : <>
+        {soloLectura && <p className="text-slate-700">{copias(cantidad)}</p>}
+        {puedeImprimir && estado === 'APROBADO' && <Descargar memopet={memopet} actualizar={actualizar}/>}
+        {!soloLectura && estado === 'REVISION' && impresion && <>
           <p className="leading-5 text-slate-700">{copias(cantidad)} · Verifica el nombre, el contacto y el encuadre de las orejas y el hocico.</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="secondary" disabled={ocupado} className="min-h-11 grow" onClick={() => setEditar(true)}>
@@ -345,13 +369,15 @@ function Prueba({ memopet, original, accion, ocupado, actualizar }) {
   </div>
 }
 
-export function RevisarMemopet({ memopet, actualizar, cerrar }) {
+export function RevisarMemopet({ memopet, actualizar, cerrar, soloLectura = false, puedeImprimir = !soloLectura }) {
   const { id, version, estado, informe = [], motivo, nombre } = memopet
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
-  const hayPrueba = ['APROBADO','REVISION'].includes(estado)
-  const original = useOriginal(hayPrueba ? archivo(memopet,'original') : null)
+  const rutas = rutasPrueba(memopet)
+  const original = useOriginal(rutas.original)
+  const corregida = useOriginal(rutas.corregida)
   async function accion(tipo, ajustes) {
+    if (soloLectura) return
     setError('')
     setOcupado(true)
     try {
@@ -362,28 +388,28 @@ export function RevisarMemopet({ memopet, actualizar, cerrar }) {
       if (e.status === 409) await actualizar()
     } finally { setOcupado(false) }
   }
-  return <Modal open title={<span className="[overflow-wrap:anywhere]">Memopet de {nombre || 'la mascota'} · {TITULOS_MEMOPET[estado]}</span>} onClose={cerrar} maxWidth="max-w-5xl">
+  return <Modal open title={<span className="[overflow-wrap:anywhere]">Memopet de {nombre || 'la mascota'} · {tituloPrueba('memopet', estado, soloLectura)}</span>} onClose={cerrar} maxWidth="max-w-5xl">
     <div className="space-y-4 text-sm">
       {motivo && <p className="font-semibold text-amber-900">{motivo}</p>}
       {estado === 'PENDIENTE' && <>
-        <p>Orbit preparará la prueba en el turno de 10 p. m. a 6 a. m. de Bogotá. También puedes adelantar este pedido.</p>
-        <Button type="button" className="min-h-11" disabled={ocupado} onClick={() => accion('generar')}>Generar ahora</Button>
+        <p>Orbit preparará la prueba en el turno de 10 p. m. a 6 a. m. de Bogotá.{!soloLectura && ' También puedes adelantar este pedido.'}</p>
+        {!soloLectura && <Button type="button" className="min-h-11" disabled={ocupado} onClick={() => accion('generar')}>Generar ahora</Button>}
       </>}
       {estado === 'EN_COLA' && <p role="status">Orbit generará la prueba en cuanto termine el trabajo en curso.</p>}
       {estado === 'GENERANDO' && <p role="status">Preparando el encuadre y el PDF…</p>}
-      {hayPrueba && !original && <p role="status">Cargando la foto…</p>}
+      {rutas.original && !original && <p role="status">Cargando la foto…</p>}
       {original?.error && <>
         <p role="alert" className="text-red-700">{original.error}</p>
         <ControlCalidad informe={informe}/>
       </>}
-      {hayPrueba && original?.url && <Prueba memopet={memopet} original={original.url} accion={accion} ocupado={ocupado} actualizar={actualizar}/>}
+      {original?.url && <Prueba soloLectura={soloLectura} puedeImprimir={puedeImprimir} memopet={memopet} original={original.url} corregida={corregida} accion={accion} ocupado={ocupado} actualizar={actualizar}/>}
       {ocupado && <p role="status">Guardando…</p>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
-      {(['ERROR','BLOQUEADO','PAUSADO'].includes(estado) || (estado === 'REVISION' && original?.error)) &&
+      {!soloLectura && (['ERROR','BLOQUEADO','PAUSADO'].includes(estado) || (estado === 'REVISION' && original?.error)) &&
         <Button type="button" className="min-h-11" disabled={ocupado} onClick={() => accion('generar')}>
           <RefreshCw size={14}/>{version ? 'Volver a generar' : 'Generar PDF'}
         </Button>}
-      {estado === 'APROBADO' && original?.error && <Descargar memopet={memopet} actualizar={actualizar}/>}
+      {puedeImprimir && estado === 'APROBADO' && original?.error && <Descargar memopet={memopet} actualizar={actualizar}/>}
     </div>
   </Modal>
 }

@@ -11,6 +11,7 @@ import { PDFDocument } from 'pdf-lib'
 import { requireRol } from '../src/auth.js'
 import { procesarMemopets, rutasMemopets } from '../src/studio-memopets.js'
 import { elaborarMemopet } from '../src/memopet.js'
+import { imprimirMemopet } from '../src/pdf-plantillas/memopet.js'
 import { FOTO_ANCHO, FOTO_ALTO, limitesEncuadre } from '../src/memopet-geometria.js'
 
 const port = Number(process.env.ORBIT_MEMOPET_TEST_PORT)
@@ -82,13 +83,21 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   }
   const miniatura = (id,version,rol='PRODUCTOR') => api('/'+id+'/miniatura?version='+version,rol)
   const original = v => '/'+i+'/original?version='+v
+  const vista = v => '/'+i+'/prueba?version='+v
   const archivo = v => '/'+i+'/pdf?version='+v
   const generar = (version,ajustes,rol='ADMIN') => api('/'+i+'/generar',rol,{version,ajustes})
   const aprobar = (version,rol='ADMIN') => api('/'+i+'/aprobar',rol,{version})
 
   assert.equal((await detalle()).estado,'SIN_FOTO')
   assert.equal((await detalle()).contacto,'3000000001')
-  assert.equal((await api('','PRODUCTOR')).status,403)
+  for (const rol of ['PRODUCTOR','OPERARIO','MENSAJERO','COMERCIAL']) {
+    const [registro] = await (await api('',rol)).json()
+    assert.equal(registro.id,i)
+    assert.deepEqual(await (await api('/'+i,rol)).json(),registro)
+    if (rol==='PRODUCTOR') assert.equal(registro.contacto,'3000000001')
+    else assert.equal('contacto' in registro,false)
+  }
+  assert.equal((await api('','TECNICO')).status,403)
   assert.equal((await api('/'+i,'TECNICO')).status,403)
   assert.deepEqual(await imprimibles(),[])
   assert.equal((await miniatura('invalido',randomUUID())).status,400)
@@ -114,7 +123,8 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal((await api(archivo(prueba.version),'PRODUCTOR')).status,409)
   assert.equal((await miniatura(i,prueba.version)).status,409)
   assert.deepEqual(await imprimibles(),[])
-  assert.equal((await api(original(prueba.version),'PRODUCTOR')).status,403)
+  assert.equal((await api(original(prueba.version),'PRODUCTOR')).status,200)
+  assert.equal((await api(original(prueba.version),'TECNICO')).status,403)
   assert.equal((await api(original(prueba.version))).headers.get('content-type'),'image/jpeg')
   assert.equal((await aprobar(prueba.version,'PRODUCTOR')).status,403)
   const ajustes = {modo:'manual',x:48,y:52,zoom:1.2}
@@ -165,7 +175,7 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   for (const rol of ['ADMIN','COORDINADOR','PRODUCTOR']) assert.deepEqual(await imprimibles(rol),[luna])
   assert.equal((await api('/'+i+'/miniatura','PRODUCTOR')).status,409)
   assert.equal((await miniatura(i,prueba.version)).status,409)
-  assert.equal((await api(original(version),'PRODUCTOR')).status,403)
+  assert.equal((await api(original(version),'PRODUCTOR')).status,200)
   const recorte = await miniatura(i,version)
   assert.equal(recorte.status,200)
   assert.equal(recorte.headers.get('cache-control'),'private, no-store')
@@ -296,6 +306,63 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
       assert.deepEqual((await detalle()).ajustes,cambio)
     }
   })
+
+  const probarCorreccion = async cambios => {
+    // Dos grises distinguen los archivos de referencia e impresión sin
+    // depender de la decisión del detector ni de la magnitud de cada ajuste.
+    await cambiarFoto(foto(s,i).replace('original.jpg',Object.keys(cambios).join('-')+'.jpg'))
+    const gris = background => sharp({create:{width:1800,height:1200,channels:3,background}}).jpeg().toBuffer()
+    const oscura = await gris('#303030'), clara = await gris('#cccccc')
+    const referencia = await sharp(oscura).resize(1152).jpeg({quality:91}).toBuffer()
+    const simular = async corregida => {
+      const solicitud = corregida ? await generar((await detalle()).version,automatico) : await generar(null)
+      assert.equal(solicitud.status,202)
+      const {version} = await solicitud.json()
+      assert.equal((await api(vista(version))).status,409)
+      assert.equal(await procesarMemopets(db,async row => {
+        const encuadre = {aspecto:1.5,x:50,y:50,zoom:1,...(corregida ? cambios : {})}
+        const {pdf} = await imprimirMemopet(row,corregida ? clara : oscura,encuadre)
+        return {estado:'REVISION',pdf,original:referencia,encuadre}
+      },()=>dia),1)
+      return version
+    }
+    const jpeg = async (ruta,rol) => {
+      const respuesta = await api(ruta,rol)
+      assert.equal(respuesta.status,200)
+      assert.equal(respuesta.headers.get('content-type'),'image/jpeg')
+      assert.equal(respuesta.headers.get('cache-control'),'private, no-store')
+      return Buffer.from(await respuesta.arrayBuffer())
+    }
+    const primera = await simular(false)
+    assert.deepEqual(await jpeg(vista(primera),'ADMIN'),referencia)
+    const vigente = await simular(true)
+    assert.equal((await api('/'+i+'/prueba')).status,409)
+    assert.equal((await api(vista(primera))).status,409)
+    assert.equal((await api(vista(vigente),'TECNICO')).status,403)
+    assert.equal((await api(archivo(vigente),'PRODUCTOR')).status,409)
+    assert.equal((await miniatura(i,vigente)).status,409)
+    assert.deepEqual(await jpeg(original(vigente),'ADMIN'),referencia)
+    const corregida = await jpeg(vista(vigente),'COORDINADOR')
+    assert.deepEqual(corregida,await sharp(clara).resize(1152).jpeg({quality:91}).toBuffer())
+    for (const rol of ['PRODUCTOR','OPERARIO','MENSAJERO','COMERCIAL']) {
+      assert.deepEqual(await jpeg(vista(vigente),rol),corregida)
+      assert.deepEqual(await jpeg(original(vigente),rol),referencia)
+    }
+    assert.equal((await aprobar(vigente)).status,200)
+    assert.equal((await api(vista(vigente),'PRODUCTOR')).status,200)
+    assert.equal((await api(original(vigente),'PRODUCTOR')).status,200)
+    assert.deepEqual(await jpeg(vista(vigente),'ADMIN'),corregida)
+    const recorte = await miniatura(i,vigente)
+    assert.equal(recorte.status,200)
+    const imagen = sharp(Buffer.from(await recorte.arrayBuffer()))
+    assert.equal((await imagen.metadata()).width,480)
+    assert.ok((await imagen.stats()).channels.every(c=>Math.abs(c.mean-204)<2))
+  }
+  const iluminacion = {aplicada:true}, nitidez = {aplicada:true}
+  for (const cambios of [{iluminacion},{nitidez},{iluminacion,nitidez}]) {
+    const nombre = Object.keys(cambios).join(' y ')
+    await t.test('Prueba del PDF y miniatura aprobada con '+nombre,()=>probarCorreccion(cambios))
+  }
 
   await cambiarFoto(foto(s,i))
   await db.query('UPDATE servicio_recordatorios SET imagenes_cliente_urls=array_append(imagenes_cliente_urls,$1) WHERE id=$2',

@@ -26,7 +26,7 @@ const TAREAS = {
   preprensa: 'Prepara el PDF con las medidas de la pieza y la cantidad de copias del pedido.',
 }
 
-function Equipo({ agentes, irA }) {
+function Equipo({ agentes, irA, soloLectura }) {
   const { equipo, general } = agentes
   const activos = AGENTES.filter(a => equipo[a.clave]?.activo).length
   const [seleccion, setSeleccion] = useState(null)
@@ -38,7 +38,7 @@ function Equipo({ agentes, irA }) {
       </div>
       <button type="button" onClick={() => irA('agentes')}
         className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[13px] font-bold text-[#174daa] hover:bg-blue-50">
-        Configurar agentes <ArrowRight aria-hidden size={15}/>
+        {soloLectura ? 'Ver agentes' : 'Configurar agentes'} <ArrowRight aria-hidden size={15}/>
       </button>
     </div>
     <ol className="studio-equipo-lista my-2 grid gap-2">
@@ -64,24 +64,24 @@ function Equipo({ agentes, irA }) {
         <Clock3 size={16} aria-hidden className="mt-0.5 shrink-0 text-blue-700"/>
         <span>{general.autopiloto
           ? <><strong>Piloto activo.</strong> Postales, afiches y altares al recibir las fotos. Memopets y photobooks de 10 p. m. a 6 a. m. de Bogotá.</>
-          : <><strong>Piloto en pausa.</strong> Puedes solicitar los diseños desde la cola.</>}</span>
+          : <><strong>Piloto en pausa.</strong> {soloLectura ? 'Quienes gestionan Studio pueden solicitar diseños desde la cola.' : 'Puedes solicitar los diseños desde la cola.'}</>}</span>
       </p>
       <p className="flex items-start gap-2">
         <ShieldCheck size={17} aria-hidden className="mt-0.5 shrink-0 text-blue-700"/>
         <span>{general.aprobacion_humana
-          ? <><strong>Aprobación humana.</strong> Revisa la prueba antes de descargar el PDF de imprenta.</>
+          ? <><strong>Aprobación humana.</strong> El equipo revisa la prueba antes de descargar el PDF de imprenta.</>
           : <><strong>Aprobación automática</strong> de altares, Memopets, postales y afiches sin alertas ni ajustes manuales. El equipo elige el photobook.</>}</span>
       </p>
     </div>
   </section>
 }
 
-export default function Inicio({ nombre, config, piezas, cola, cargando, errorCola, irA }) {
+export default function Inicio({ nombre, config, piezas, cola, cargando, errorCola, irA, soloLectura = false }) {
   const conFotos = cola.filter(tieneFotos).length
   return (
     <div className="studio-portada space-y-5">
       <InformeNoche nombre={nombre} irA={irA}/>
-      <Equipo agentes={config.agentes} irA={irA}/>
+      <Equipo agentes={config.agentes} irA={irA} soloLectura={soloLectura}/>
       <div className="studio-inicio-produccion grid items-start gap-5">
         {/* ── Piezas ── */}
         <section className="min-w-0">

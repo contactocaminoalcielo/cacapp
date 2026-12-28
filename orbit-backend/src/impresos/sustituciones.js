@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { setTimeout as esperar } from 'node:timers/promises'
 import sharp from 'sharp'
 import { leerRetrato, detectar, fotoPropia } from '../studio-retrato.js'
 import { focoVisual } from './foco.js'
@@ -23,7 +24,14 @@ export const firmaCatalogo = lista => clave(lista.map(f=>f.huella))
 export async function analizarOriginal(bytes,activo=true,vision=detectar) {
   if (!activo) return {bytes}
   let sujeto
-  try { sujeto=await vision(bytes) } catch { /* El revisor debe comprobar la prueba. */ }
+  try { sujeto=await vision(bytes) } catch (error) {
+    // Una desconexión del servicio puede interrumpir la lectura. Solo
+    // reintentar una vez ese caso, sin repetir rechazos ni tiempos agotados.
+    if (['ECONNRESET','ECONNREFUSED','UND_ERR_SOCKET','EAI_AGAIN'].includes(error?.cause?.code)) {
+      await esperar(1200)
+      try { sujeto=await vision(bytes) } catch { /* Conservar la original para revisión. */ }
+    }
+  }
   if (!sujeto) return {bytes}
   const meta=await foto(bytes).metadata()
   const [w,h]=meta.orientation>=5 ? [meta.height,meta.width] : [meta.width,meta.height]

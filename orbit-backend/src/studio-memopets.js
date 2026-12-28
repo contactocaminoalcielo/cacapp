@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib'
 import sharp from 'sharp'
 import { restantes } from '../memorial/noche.mjs'
 import { pool, log } from './db.js'
 import { despertarAltares } from './studio-altares.js'
+import { GESTION_STUDIO, IMPRESION_STUDIO, LECTURA_STUDIO } from './studio-permisos.js'
 import { VERSION_MOLDE, colocarFoto, ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO } from './memopet-geometria.js'
 import { MAX_COPIAS } from './memopet-hoja.js'
 import {
@@ -38,10 +40,17 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManua
   if (archivo === 'lote') {
     // Limitar el peso antes de transferir a Node y componer en memoria.
     binario = `, CASE WHEN sum(octet_length(t.pdf)) OVER () <= ${MAX_BYTES_LOTE} THEN t.pdf END AS binario`
-  } else if (archivo === 'miniatura') {
-    binario = ", CASE WHEN t.estado='APROBADO' THEN t.original END AS binario"
-  } else if (archivo === 'original' || archivo === 'pdf') {
-    binario = ', t.' + archivo + ' AS binario'
+  } else if (ids?.length===1 && (archivo === 'miniatura' || archivo === 'prueba')) {
+    // Elegir una sola fuente para la pieza consultada e indicar al lector
+    // si debe extraer el JPEG del PDF o usar directamente la referencia.
+    const corregida = "t.encuadre ?| ARRAY['iluminacion','nitidez']"
+    const foto = `CASE WHEN ${corregida} THEN t.pdf ELSE t.original END`
+    const disponible = archivo === 'miniatura' ? `CASE WHEN t.estado='APROBADO' THEN ${foto} END` : foto
+    binario = `, ${corregida} AS corregida, ${disponible} AS binario`
+  } else if (archivo === 'original') {
+    binario = ', t.original AS binario'
+  } else if (archivo === 'pdf') {
+    binario = ", CASE WHEN t.estado='APROBADO' THEN t.pdf END AS binario"
   }
   const {rows} = await db.query(`
     SELECT sr.id, s.id AS servicio, m.id_mascota AS mascota, m.nombre, c.whatsapp, c.telefono,
@@ -95,11 +104,12 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManua
   })
 }
 
-function resumen({r, vigente, estado}) {
+function resumen({r, vigente, estado}, rol) {
   const {modo,x,y,zoom} = r.ajustes || {}
   return {
     id:r.id, version:vigente ? r.version : null, estado,
-    nombre:r.nombre, contacto:r.contacto, cantidad:r.cantidad, ajustes:r.ajustes ? {modo,x,y,zoom} : null,
+    nombre:r.nombre, ...(IMPRESION_STUDIO.includes(rol) ? {contacto:r.contacto} : {}),
+    cantidad:r.cantidad, ajustes:r.ajustes ? {modo,x,y,zoom} : null,
     encuadre:vigente ? r.encuadre : null, motivo:vigente ? r.motivo : null, informe:vigente ? r.informe : [],
   }
 }
@@ -153,11 +163,23 @@ export async function procesarMemopets(db = pool, elaborar = elaborarMemopet, ah
   return 0
 }
 
-// El taller solo recibe el recorte que ya puede imprimir. El original y
-// los controles de revisión siguen reservados a Studio.
-async function miniatura({binario, encuadre}) {
-  const {x,y,ancho,alto} = colocarFoto(encuadre)
-  const imagen = sharp(binario)
+// Todas las copias reutilizan el mismo JPEG. Extraerlo conserva el ajuste
+// exacto de la impresión sin aplicar de nuevo la corrección a la referencia.
+async function fotoPrueba({binario,corregida}) {
+  if (!corregida) return binario
+  const doc = await PDFDocument.load(binario,{updateMetadata:false})
+  const imagenes = doc.context.enumerateIndirectObjects().map(([,o])=>o)
+    .filter(o=>o instanceof PDFRawStream && o.dict.get(PDFName.of('Subtype'))===PDFName.of('Image'))
+  if (imagenes.length!==1 || imagenes[0].dict.get(PDFName.of('Filter'))!==PDFName.of('DCTDecode'))
+    throw Error('FORMATO_MEMOPET')
+  return sharp(imagenes[0].getContents()).resize(1152,1152,{fit:'inside',withoutEnlargement:true})
+    .jpeg({quality:91}).toBuffer()
+}
+
+// La miniatura del armado de hojas solo incluye el recorte aprobado.
+async function miniatura(r) {
+  const {x,y,ancho,alto} = colocarFoto(r.encuadre)
+  const imagen = sharp(await fotoPrueba(r))
   const {width,height} = await imagen.metadata()
   const izquierda = Math.max(0, Math.round(((ANCHO-FOTO_ANCHO)/2-x)*width/ancho))
   const arriba = Math.max(0, Math.round(((ALTO-FOTO_ALTO)/2-y)*height/alto))
@@ -170,8 +192,9 @@ async function miniatura({binario, encuadre}) {
 
 export function rutasMemopets(app, auth, rol, db = pool) {
   const base = '/studio/memopets'
-  const coord = rol('ADMIN','COORDINADOR')
-  const produccion = rol('ADMIN','COORDINADOR','PRODUCTOR')
+  const coord = rol(...GESTION_STUDIO)
+  const produccion = rol(...IMPRESION_STUDIO)
+  const lectura = rol(...LECTURA_STUDIO)
   const ruta = (accion, fn) => async (req,res) => {
     res.set('Cache-Control','private, no-store')
     try {
@@ -191,7 +214,8 @@ export function rutasMemopets(app, auth, rol, db = pool) {
     }
   }
 
-  app.get(base, auth, coord, ruta('lista',async (_p,_req,res) => res.json((await pedidos(db)).map(resumen))))
+  app.get(base, auth, lectura, ruta('lista',async (_p,req,res) =>
+    res.json((await pedidos(db)).map(p=>resumen(p,req.personal?.rol)))))
   app.get(base+'/imprimibles', auth, produccion, ruta('imprimibles',async (_p,_req,res) => {
     const aprobados = (await pedidos(db,{soloConFoto:true})).filter(p => p.vigente && p.estado==='APROBADO')
     return res.json(aprobados.map(({r:{id,version,nombre,contacto,cantidad}}) =>
@@ -202,7 +226,7 @@ export function rutasMemopets(app, auth, rol, db = pool) {
       return res.status(409).json({error:'El Memopet no está disponible para imprimir.'})
     return res.type('image/jpeg').send(await miniatura(p.r))
   }))
-  app.get(base+'/:id', auth, produccion, ruta('detalle',(p,_req,res) => res.json(resumen(p))))
+  app.get(base+'/:id', auth, lectura, ruta('detalle',(p,req,res) => res.json(resumen(p,req.personal?.rol))))
   app.post(base+'/:id/generar', auth, coord, ruta('generar',async (p,req,res) => {
     if (!p.r.fotos.length || ['APROBADO','GENERANDO','EN_COLA'].includes(p.estado))
       return res.status(409).json({error:'Actualiza la pieza antes de volver a generar.'})
@@ -235,9 +259,13 @@ export function rutasMemopets(app, auth, rol, db = pool) {
     if (!rowCount) return res.status(409).json({error:'Esta prueba ya no está en revisión.'})
     return res.json({estado:'APROBADO'})
   }))
-  app.get(base+'/:id/original', auth, coord, ruta('original',(p,_req,res) => {
+  app.get(base+'/:id/original', auth, lectura, ruta('original',(p,_req,res) => {
     if (!p.r.binario) return res.status(409).json({error:'La foto de referencia aún no está lista.'})
     return res.type('image/jpeg').send(p.r.binario)
+  }))
+  app.get(base+'/:id/prueba', auth, lectura, ruta('prueba',async (p,_req,res) => {
+    if (!p.r.binario) return res.status(409).json({error:'La prueba aún no está lista.'})
+    return res.type('image/jpeg').send(await fotoPrueba(p.r))
   }))
   app.get(base+'/:id/pdf', auth, produccion, ruta('pdf',(p,_req,res) => {
     if (p.estado !== 'APROBADO' || !p.r.binario)

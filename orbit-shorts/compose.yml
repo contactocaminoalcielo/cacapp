@@ -20,6 +20,7 @@ services:
       CAMINO_EGL: 1
     volumes:
       - /opt/orbit-shorts/cola:/cola
+      - /opt/orbit-cine/model:/model:ro
       - /opt/orbit-noche/turnos:/turnos:ro
   bandeja:
     image: orbit-shorts-api:galeria1

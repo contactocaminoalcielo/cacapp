@@ -2,7 +2,9 @@
 
 ## Operación
 
-Todos los roles menos TECNICO pueden entrar a Orbit Studio (David lo quitó de los técnicos el 23-dic-2026). El acceso está en Producción en el menú general, en el menú del CRM y en la cabecera de la aplicación de campo (solo MENSAJERO). Administración y Coordinación gestionan los diseños y la impresión. Los demás roles consultan la cola y el avance de los photobooks sin cargar las fotos ni los datos de las familias.
+Administración, Coordinación, Producción, Operación, Comercial y Mensajería comparten Inicio, Agentes, Diseños y Cola. Pueden ver el informe de Clara y abrir las pruebas de cada pedido. El acceso está en el menú general, en el CRM y en la cabecera de campo para Mensajería. El rol TECNICO no tiene menú, ruta ni acceso a los datos de Studio.
+
+Administración y Coordinación pueden guardar ajustes, generar y aprobar diseños. Producción conserva la impresión de las piezas aprobadas que le corresponden. Los demás roles consultan las pruebas sin modificar los pedidos. Para los photobooks se muestran las láminas de comparación y el conteo de fotos sin descargar los enlaces de la familia. La migración 269 aplica estos permisos de lectura a la configuración y los trabajos.
 
 En **Studio → Agentes**, el piloto automático es compartido con el altar. Respeta el valor guardado y viene activo si no hay una preferencia. Cuando la familia confirma el formulario con 29 fotos de un photobook, el pedido queda en la cola una sola vez. El disparador actúa al pasar la fecha de recepción de vacía a informada. Activarlo no procesa pedidos antiguos.
 
@@ -14,6 +16,14 @@ En **Studio → Cola → Photobook** puedes programar los pedidos anteriores y r
 4. En una prueba física, confirma el tamaño original de 319,88 × 450,06 mm, escala del 100 %, dúplex por el borde largo y registro entre las caras. Las tres guías horizontales de la primera cara dividen la hoja en cuatro tiras iguales. Dobla y encarta con la portada por fuera. Comprueba la secuencia de las 16 páginas antes del tiraje.
 
 Orbit no imprime ni envía archivos. Las plantillas de producción conservan medidas, ilustraciones, logo y guías. Los controles de boceto de Diseños solo modifican la vista de prueba.
+
+## Color de impresión de los photobooks
+
+El motor aplica una compensación de brillo del 20 % en sombras y tonos medios de todas las fotos. A partir de 150 sobre 255 en el canal más luminoso la ganancia disminuye hasta el blanco para conservar texturas. Se aplica una sola vez, antes de convertir a CMYK. La lámina se obtiene del pliego corregido. Se conservan los colores de marca, los textos, las guías y los archivos originales de la familia.
+
+Los tres PDF usan el perfil ICC GRACoL 2013 CRPC6 incrustado en la plantilla. Fotos, logos y vectores imprimen en CMYK. Las máscaras de transparencia tienen un canal de opacidad. El informe guarda los datos en `versiones[clave].color`.
+
+Para probar en la Ricoh MP C3004ex, selecciona impresión a color, el papel y gramaje reales y tamaño al 100 %. Empieza con brillo neutro en el controlador. Si se usa gestión de color en la aplicación, evita añadir una segunda corrección automática en el controlador. El perfil de referencia del PDF no sustituye la calibración de la máquina y del papel. Revisa una primera copia antes de imprimir el lote.
 
 ## Instalación
 

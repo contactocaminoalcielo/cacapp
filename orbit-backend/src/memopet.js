@@ -4,7 +4,10 @@ import { prepararFoto } from './altar-foto.js'
 import { fotoPropia, detectar, leerRetrato } from './studio-retrato.js'
 import { VERSION_MOLDE, ZOOM_MIN, ZOOM_MAX, cabezaValida, cabezaEnMarco, dentroDeAbertura, encuadrarMemopet } from './memopet-geometria.js'
 import { centroPanel, rescatarEncuadre, rectanguloOriginal, extenderBordes, extensionValida } from './memopet-rescate.js'
-import { cuidarResolucion, medirRetrato, revisarBrillo, revisarEncuadre } from './memopet-calidad.js'
+import { cuidarResolucion, medirRetrato, revisarEncuadre } from './memopet-calidad.js'
+import { medirCabeza, ajustarCabeza } from './memopet-contorno.js'
+import { corregirNitidez } from './memopet-nitidez.js'
+import { corregirIluminacion, informeIluminacion } from './memopet-iluminacion.js'
 import { imprimirMemopet } from './pdf-plantillas/memopet.js'
 
 export { reglasRetrato as reglasMemopet } from './studio-retrato.js'
@@ -12,9 +15,9 @@ export { imprimirLoteMemopets } from './pdf-plantillas/memopet.js'
 
 export function fuenteMemopet(r, {equipo, humana}) {
   return createHash('sha256').update(JSON.stringify([
-    'memopet-v'+VERSION_MOLDE,'calidad-v2',r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
+    'memopet-v'+VERSION_MOLDE,'calidad-v4',r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
     r.fotos,r.oferta,r.reutilizada,equipo,humana,
-    ...(['manual','completa'].includes(r.ajustes?.modo) ? [] : ['encuadre-auto-v2']),
+    ...(['manual','completa'].includes(r.ajustes?.modo) ? [] : ['encuadre-auto-v3']),
   ])).digest('hex')
 }
 
@@ -53,7 +56,7 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
 
   let sujeto
   if (equipo.curador.activo) {
-    try { sujeto = await (deps.detectar || detectar)(imagen) }
+    try { sujeto = await (deps.detectar || detectar)(imagen,'memopet') }
     catch { /* Se centra la foto y se exige revisión. */ }
   }
   const minimo = 150 + Math.round(equipo.revisor.dial*1.5)
@@ -68,11 +71,38 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const centro=modo==='silueta' ? await centroPanel(preparada.imagen,objetivo) : undefined
   const rescate=rescatarEncuadre(objetivo,width,height,modo,propuesta,centro)
   const optimizar=!rescate && modo==='rostro' && equipo.revisor.activo
-  const encuadre = rescate ?? (optimizar ? cuidarResolucion(propuesta,sujeto.cabeza,width,minimo) : propuesta)
+  let encuadre = rescate ?? (optimizar ? cuidarResolucion(propuesta,sujeto.cabeza,width,minimo) : propuesta)
   if (margen) encuadre.extension=margen
+  const inicial = cabezaValida(sujeto?.cabeza) ? sujeto.cabeza : null
+  let verificada
+  if (objetivo?.vision && !['manual','completa'].includes(modo) &&
+      (!inicial || inicial.tocaBorde || modo==='aproximado' || !cabezaEnMarco(rectanguloOriginal(encuadre),inicial))) {
+    const contorno=await medirCabeza(preparada.imagen,objetivo.vision,aspecto)
+    const nuevo=contorno && ajustarCabeza(contorno,encuadre,width,height,equipo.revisor.activo?minimo:150)
+    if (nuevo) {
+      encuadre=nuevo
+      verificada=contorno
+    }
+  }
   const rect = rectanguloOriginal(encuadre)
-  const impresion=await extenderBordes(preparada.imagen,encuadre.extension)
-  const resultado = await imprimirMemopet(r,impresion,encuadre)
+  const cabeza = inicial || verificada || null
+  const medida = await medirRetrato(preparada.imagen,rect,cabeza)
+  const referencia=await extenderBordes(preparada.imagen,encuadre.extension)
+  const correccion=equipo.director.activo
+    ? await corregirIluminacion(referencia,medida,rect,cabeza,encuadre.extension) : null
+  const exigencia=10+equipo.curador.dial*.5
+  const iluminada=correccion?.imagen ?? referencia
+  const enfoque=equipo.curador.activo ? await corregirNitidez(iluminada,correccion?.medida??medida,
+    sujeto,rect,cabeza,encuadre.extension,exigencia) : null
+  if (correccion) {
+    if (enfoque) {
+      correccion.medida=enfoque.medida
+      correccion.iluminacion.despues=Math.round(enfoque.medida.brillo*100/255)
+    }
+    encuadre.iluminacion=correccion.iluminacion
+  }
+  if (enfoque) encuadre.nitidez=enfoque.nitidez
+  const resultado = await imprimirMemopet(r,enfoque?.imagen ?? iluminada,encuadre)
   if (resultado.motivo) return {estado:'BLOQUEADO',motivo:resultado.motivo}
   const {pdf,ppp,size} = resultado
   const informe = []
@@ -81,20 +111,23 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
     informe.push({clave,activo,texto,indicacion:activo ? instrucciones : '',
       revisar:!activo || !!instrucciones || alerta})
   }
-  const cabeza = cabezaValida(sujeto?.cabeza) ? sujeto.cabeza : null
-  const medida = await medirRetrato(preparada.imagen,rect,cabeza)
-  const exigencia = 10 + equipo.curador.dial*.5
-  const nitidez = !medida ? 'No hay suficiente área visible para comprobar la nitidez.'
+  const nitidez = enfoque ? (enfoque.revisar ? 'El detalle sigue por debajo del mínimo. Comprueba el original.' : null)
+    : !medida ? 'No hay suficiente área visible para comprobar la nitidez.'
     : medida.detalle<exigencia ? (cabeza ? 'Poco detalle en el rostro. Revisa el enfoque.' : 'La foto visible tiene poco detalle.')
     : !sujeto ? 'No se localizó la mascota. Comprueba la nitidez del rostro.'
     : sujeto.detalle<exigencia ? 'Poco detalle en la mascota. Comprueba la nitidez.' : null
-  evaluar('curador',nitidez || (cabeza ? 'Buen detalle en el rostro y la silueta.' : 'Buen detalle en la silueta.'),!!nitidez)
-  const luz = revisarBrillo(medida,cabeza)
+  const detalle = nitidez || (cabeza ? 'Buen detalle en el rostro y la silueta.' : 'Buen detalle en la silueta.')
+  evaluar('curador',(enfoque?'Mejoré la nitidez de la copia de impresión. ':'')+detalle,!!nitidez)
+  const luz = informeIluminacion(medida,cabeza,correccion)
   evaluar('director',luz.texto,luz.revisar)
   const recuperada=rescate && modo==='recorte' && cabeza && !cabeza.tocaBorde && cabezaEnMarco(rect,cabeza)
   let aviso = revisarEncuadre(recuperada?'rostro':modo,rect,cabeza)
   let accion = ''
-  if (rescate && cabeza) {
+  if (verificada) {
+    accion = verificada.perfil ? 'Ajusté el perfil a partir del ojo visible y el hocico. ' :
+      'Separé la cabeza del resto de la silueta y ajusté el encuadre. '
+    aviso = revisarEncuadre('rostro',rect,verificada)
+  } else if (rescate && cabeza) {
     // No confundir el contorno de todo el animal o del collage con la
     // posición de los ojos. Revisar siempre un margen que no se pudo validar.
     const visibles = cabeza.rasgos.every(([x,y])=>[-1.5,1.5].every(dx=>[-1.5,1.5].every(dy=>
@@ -119,7 +152,7 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const copias = r.cantidad === 1 ? '1 copia' : r.cantidad+' copias'
   evaluar('preprensa',copias+' en '+(hojas === 1 ? '1 hoja' : hojas+' hojas')+' A4. Guía de 70,49 × 57,31 mm. Imprime al 100 %.')
   const revision = humana || informe.some(a => a.revisar)
-  const original=encuadre.extension ? await sharp(impresion).resize(1152,1152,{fit:'inside',withoutEnlargement:true})
+  const original=encuadre.extension ? await sharp(referencia).resize(1152,1152,{fit:'inside',withoutEnlargement:true})
     .jpeg({quality:91}).toBuffer() : preparada.original
   return {estado:revision ? 'REVISION' : 'APROBADO',informe,pdf,original,encuadre}
 }

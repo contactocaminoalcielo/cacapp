@@ -40,6 +40,7 @@ function Version({ trabajo, variante, mascota, elegida, ocupado, alElegir, ampli
   const titulo = v.titulo || `Versión ${variante}`
 
   const bajarPliego = async () => {
+    if (!alElegir) return
     if (!esElegida || bajando || ocupado) return
     setBajando(true); setError('')
     try {
@@ -95,7 +96,7 @@ function Version({ trabajo, variante, mascota, elegida, ocupado, alElegir, ampli
 
         {error && <p role="alert" className="text-[12.5px] text-red-700">{error}</p>}
 
-        <div className="mt-auto flex flex-wrap gap-2">
+        {alElegir && <div className="mt-auto flex flex-wrap gap-2">
           {esElegida ? (
             <Button onClick={bajarPliego} disabled={bajando || !!ocupado}>
               {bajando ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />} Descargar PDF de imprenta
@@ -105,13 +106,13 @@ function Version({ trabajo, variante, mascota, elegida, ocupado, alElegir, ampli
               {ocupado === variante ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Elegir esta versión
             </Button>
           )}
-        </div>
+        </div>}
       </div>
     </section>
   )
 }
 
-export default function Comparador({ trabajo, mascota, onClose, alCambiar }) {
+export default function Comparador({ trabajo, mascota, onClose, alCambiar, soloLectura = false }) {
   const [elegida, setElegida] = useState(trabajo.elegida || '')
   const [ocupado, setOcupado] = useState('')
   const [error, setError] = useState('')
@@ -120,6 +121,7 @@ export default function Comparador({ trabajo, mascota, onClose, alCambiar }) {
   const versiones = Object.keys(r.versiones || {}).filter(v => ['A', 'B', 'C', 'H3'].includes(v))
 
   const elegir = async v => {
+    if (soloLectura) return
     setOcupado(v); setError('')
     try { await elegirVersion(trabajo.id, v); setElegida(v); alCambiar?.() }
     catch (e) { setError(e.message) }
@@ -127,11 +129,11 @@ export default function Comparador({ trabajo, mascota, onClose, alCambiar }) {
   }
 
   return (
-    <Modal open onClose={onClose} maxWidth="max-w-[1500px]" title={`Photobook de ${mascota} — escoge la versión`}>
+    <Modal open onClose={onClose} maxWidth="max-w-[1500px]" title={`Photobook de ${mascota}${soloLectura ? '' : ' — escoge la versión'}`}>
       <div className="space-y-4">
         <p className="text-[13px] text-gray-600">
-          {plural(r.fotos || 0, 'foto', 'fotos')} en {versiones.length} diseños. Amplía las vistas y elige un diseño para descargar el PDF de imprenta.
-          {r.guias_corte === 3 && ' El PDF tiene 2 páginas, una por cada cara del pliego. Imprime al 100 % a doble cara, con giro por el borde largo. Sigue las tres guías de la primera cara.'}
+          {plural(r.fotos || 0, 'foto', 'fotos')} en {versiones.length} diseños. {soloLectura ? 'Amplía las vistas para comparar los detalles.' : 'Amplía las vistas y elige un diseño para descargar el PDF de imprenta.'}
+          {!soloLectura && r.guias_corte === 3 && ' El PDF tiene 2 páginas, una por cada cara del pliego. Imprime al 100 % a doble cara, con giro por el borde largo. Sigue las tres guías de la primera cara.'}
         </p>
 
         {r.metricas && (
@@ -152,7 +154,7 @@ export default function Comparador({ trabajo, mascota, onClose, alCambiar }) {
         <div className={`grid gap-4 ${ampliada ? '' : versiones.length === 3 ? 'md:grid-cols-2 xl:grid-cols-3' : 'lg:grid-cols-2'}`}>
           {versiones.filter(v => !ampliada || ampliada === v).map(v => (
             <Version key={v} trabajo={trabajo} variante={v} mascota={mascota} elegida={elegida}
-              ocupado={ocupado} alElegir={() => elegir(v)}
+              ocupado={ocupado} alElegir={soloLectura ? null : () => elegir(v)}
               ampliada={ampliada === v} alAmpliar={() => setAmpliada(ampliada === v ? '' : v)} />
           ))}
         </div>

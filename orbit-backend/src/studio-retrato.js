@@ -51,8 +51,8 @@ async function vision(ruta, imagen) {
   return res
 }
 
-export async function detectar(imagen) {
-  const res = await vision('/encuadre', imagen)
+export async function detectar(imagen, modo) {
+  const res = await vision(modo==='memopet' ? '/encuadre?modo=memopet' : '/encuadre', imagen)
   const { sujeto:s } = await res.json()
   if (!s || ![s.x0,s.y0,s.x1,s.y1,s.detalle].every(Number.isFinite) ||
       s.x0<0 || s.y0<0 || s.x1>1 || s.y1>1 || s.x0>=s.x1 || s.y0>=s.y1) return null

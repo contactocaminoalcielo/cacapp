@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Download, Printer, RefreshCw } from 'lucide-react'
 import { AGENTES } from '@/lib/studio'
+import { tituloPrueba } from './estadoPrueba.js'
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -17,7 +18,7 @@ const estilos = [
   ['horizonte', 'Horizonte', 'Foto panorámica y nombre en cursiva sobre marfil. Ideal para imágenes horizontales.', horizonte],
 ]
 
-export function DisenoAltar({ estilo, cambiar, abrirCola, sucio }) {
+export function DisenoAltar({ estilo, cambiar, abrirCola, sucio, soloLectura = false }) {
   const [dorso, setDorso] = useState(false)
   const actual = estilos.find(e => e[0] === estilo) || estilos[0]
   return (
@@ -39,7 +40,7 @@ export function DisenoAltar({ estilo, cambiar, abrirCola, sucio }) {
             </button>
           ))}
         </div>
-        <p className="text-xs leading-5 text-gray-600">Al guardar, el nuevo frente se aplica a todos los altares pendientes y en proceso. Las aprobaciones anteriores dejan de ser válidas.</p>
+        {!soloLectura && <p className="text-xs leading-5 text-gray-600">Al guardar, el nuevo frente se aplica a todos los altares pendientes y en proceso. Las aprobaciones anteriores dejan de ser válidas.</p>}
         <Button variant="secondary" disabled={sucio} onClick={abrirCola}>Ver altares en cola</Button>
       </section>
       <section className="studio-card order-first overflow-hidden lg:order-last">
@@ -58,11 +59,6 @@ export function DisenoAltar({ estilo, cambiar, abrirCola, sucio }) {
       </section>
     </div>
   )
-}
-
-export const TITULOS = {
-  SIN_FOTO:'Esperando foto', PENDIENTE:'En cola', EN_COLA:'En cola', PAUSADO:'Generar', GENERANDO:'Generando…',
-  REVISION:'Revisar prueba', APROBADO:'PDF aprobado', ERROR:'Reintentar', BLOQUEADO:'Revisar datos',
 }
 
 const base = '/studio/altares/'
@@ -173,7 +169,7 @@ export function AltarProduccion({ id, foto }) {
   return <div className="space-y-2 rounded-xl bg-blue-50 p-3 text-sm text-blue-950">
     {dato?.estado === 'APROBADO' ? <Descargar key={dato.id+'-'+dato.version} {...dato}/> :
       <div className="flex items-center justify-between gap-2">
-        <span>{error || dato?.motivo || (dato ? 'Orbit Studio · ' + TITULOS[dato.estado] : 'Consultando el altar…')}</span>
+        <span>{error || dato?.motivo || (dato ? 'Orbit Studio · ' + tituloPrueba('altar', dato.estado) : 'Consultando el altar…')}</span>
         <button type="button" onClick={() => setContador(c => c+1)} className="min-h-11 cursor-pointer font-bold">Actualizar</button>
       </div>}
   </div>
@@ -265,7 +261,7 @@ function useFotoAltar(id,version,tipo,activa) {
   return activa && foto?.version===version ? foto : null
 }
 
-export function RevisarAltar({ altar, nombre, cerrar, actualizar }) {
+export function RevisarAltar({ altar, nombre, cerrar, actualizar, soloLectura = false, puedeImprimir = !soloLectura }) {
   const [error,setError] = useState('')
   const [ocupado,setOcupado] = useState(false)
   const [editar,setEditar] = useState(false)
@@ -275,6 +271,7 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar }) {
   const prueba = useFotoAltar(id,version,'prueba',hayPrueba)
   const alertas = informe.filter(i=>i.revisar).length
   async function accion(tipo, ajustes) {
+    if (soloLectura) return
     setError(''); setOcupado(true)
     try {
       await orbitApi(base+id+'/'+tipo,{method:'POST',body:{version,ajustes}})
@@ -282,12 +279,12 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar }) {
       await actualizar()
     } catch (e) { setError(e.message) } finally { setOcupado(false) }
   }
-  return <Modal open title={`Altar de ${nombre} · ${TITULOS[estado]}`} onClose={cerrar} maxWidth="max-w-5xl">
+  return <Modal open title={`Altar de ${nombre} · ${tituloPrueba('altar', estado, soloLectura)}`} onClose={cerrar} maxWidth="max-w-5xl">
     <div className="space-y-4">
       {motivo && <p className="text-sm font-semibold text-amber-900">{motivo}</p>}
       {['PENDIENTE','EN_COLA'].includes(estado) && <p role="status">Orbit generará la prueba en cuanto llegue su turno.</p>}
       {estado==='GENERANDO' && <p role="status">Preparando la prueba y el PDF…</p>}
-      {editar && original?.url ? <EditorFoto altar={altar} original={original.url} ocupado={ocupado}
+      {!soloLectura && editar && original?.url ? <EditorFoto altar={altar} original={original.url} ocupado={ocupado}
         cancelar={()=>setEditar(false)} guardar={a=>accion('generar',a)}/> :
       hayPrueba && <>
         <div className="grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
@@ -301,12 +298,12 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar }) {
             </figure>)}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="max-w-md text-sm text-slate-600">Comprueba el nombre, el mes, el año, el rostro y las orejas. Imprime en A4 al 100 % con los ajustes de cédulas.</p>
-          {estado==='REVISION' && <div className="flex flex-wrap gap-2">
+          <p className="max-w-md text-sm text-slate-600">Comprueba el nombre, el mes, el año, el rostro y las orejas.{puedeImprimir && ' Imprime en A4 al 100 % con los ajustes de cédulas.'}</p>
+          {!soloLectura && estado==='REVISION' && <div className="flex flex-wrap gap-2">
             <Button variant="secondary" disabled={ocupado || !original?.url} onClick={()=>setEditar(true)}>Ajustar foto</Button>
             <Button disabled={!prueba?.url || ocupado} onClick={() => accion('aprobar')}><CheckCircle2 size={16}/> Aprobar para imprimir</Button>
           </div>}
-          {estado==='APROBADO' && <Descargar key={id+'-'+version} {...altar}/>}
+          {puedeImprimir && estado==='APROBADO' && <Descargar key={id+'-'+version} {...altar}/>}
         </div>
         <h3 className="text-sm font-bold text-[#0B1D4F]">Control de calidad · {alertas ? alertas===1?'1 aviso':alertas+' avisos':'Sin avisos'}</h3>
         <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -318,7 +315,7 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar }) {
         </ul>
       </>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {(['ERROR','BLOQUEADO','PAUSADO'].includes(estado) || (estado==='REVISION' && !editar && (!altar.referencia || prueba?.error || original?.error))) &&
+      {!soloLectura && (['ERROR','BLOQUEADO','PAUSADO'].includes(estado) || (estado==='REVISION' && !editar && (!altar.referencia || prueba?.error || original?.error))) &&
         <Button variant="secondary" disabled={ocupado} onClick={()=>accion('generar')}><RefreshCw size={14}/>{version ? 'Volver a generar' : 'Generar PDF'}</Button>}
     </div>
   </Modal>

@@ -1,14 +1,28 @@
 """Pruebas locales del análisis de altar. No descargan pesos ni usan red."""
+import base64
 import io
 import unittest
 
 import numpy as np
 from PIL import Image
 
-from server import foto_heic, medir_sujeto, contorno_cabeza
+from server import foto_heic, medir_sujeto, contorno_cabeza, vision_memopet
 
 
 class Altar(unittest.TestCase):
+    def test_geometria_para_memopet(self):
+        plano = np.zeros((160, 200, 4), dtype=np.uint8)
+        plano[20:150, 15:160, 3] = 255
+        puntos = np.array([[[70, 74], [130, 74], [100, 105]]]*2, dtype=float)
+        conf = np.array([[.8, .9, .95], [.5, .7, .92]])
+        v = vision_memopet(Image.fromarray(plano), puntos, conf)
+        self.assertEqual(v['p'][0][0], [.35, .4625])
+        self.assertEqual(v['c'][1], [.7, .5, .92])
+        self.assertEqual(conf[1, 0], .5)
+        mask = np.unpackbits(np.frombuffer(base64.b64decode(v['mask']), dtype='uint8')).reshape(320, 320)
+        self.assertEqual((mask[45, 27], mask[10, 27], mask[50, 310]), (1, 0, 0))
+        self.assertIsNone(vision_memopet(Image.fromarray(plano), puntos*np.nan, conf))
+
     def test_orejas_y_doble_lectura(self):
         silueta = np.zeros((160, 200), dtype=bool)
         silueta[44:140, 45:155] = True

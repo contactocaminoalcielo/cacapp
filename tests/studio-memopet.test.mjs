@@ -26,14 +26,85 @@ const modulos = registerHooks({
     return siguiente(id, contexto)
   },
   load(url, contexto, siguiente) {
-    if (url === editor.href) return { shortCircuit: true, format:'module', source:code+'\nexport { Prueba }' }
+    if (url === editor.href) return { shortCircuit: true, format:'module', source:code+'\nexport { Prueba, rutasPrueba }' }
     return siguiente(url, contexto)
   },
 })
 const { db } = await import('@/lib/supabase')
 const { PIEZAS, armarPiezas, piezaDeFila, cargarCola } = await import('../src/lib/studio.js')
-const { Marco, Prueba } = await import(editor.href)
+const { Marco, Prueba, rutasPrueba } = await import(editor.href)
 modulos.deregister()
+
+test('La prueba requiere una segunda descarga autenticada solo si cambia la luz o la nitidez', () => {
+  const m = { id:'pedido', version:'v1', estado:'REVISION', encuadre:{} }
+  const original = '/studio/memopets/pedido/original?version=v1'
+  assert.deepEqual(rutasPrueba(m), {original, corregida:null})
+  const iluminacion = {antes:18, despues:34}, nitidez = {antes:121, despues:234}
+  for (const encuadre of [{iluminacion}, {nitidez}, {iluminacion, nitidez}]) {
+    for (const estado of ['REVISION','APROBADO']) {
+      assert.deepEqual(rutasPrueba({...m, estado, encuadre}), {
+        original, corregida:'/studio/memopets/pedido/prueba?version=v1',
+      })
+    }
+    assert.deepEqual(rutasPrueba({...m, estado:'GENERANDO', encuadre}), {})
+  }
+})
+
+test('La luz corregida se ve en el marco y se conserva el original sin bordes en la comparación', () => {
+  const encuadre = { x:50, y:50, zoom:1, aspecto:1.5,
+    extension:{left:100,right:100,top:50,bottom:50,width:1000,height:700} }
+  const memopet = { nombre:'Luna', estado:'REVISION', cantidad:1, encuadre }
+  const ver = corregida => renderToStaticMarkup(createElement(Prueba, {memopet, original:'blob:familia', corregida}))
+  const normal = ver(null)
+  assert.match(normal, /<image href="blob:familia"/)
+  assert.match(normal, /Aprobar para imprimir/)
+  assert.doesNotMatch(normal, /Luz ajustada/)
+  encuadre.iluminacion = {antes:18, despues:34}
+  const conLuz = ver({url:'blob:impresion'})
+  const [marco, familia] = conLuz.split('<figure>')
+  assert.match(marco, /<image href="blob:impresion"/)
+  assert.doesNotMatch(marco, /blob:familia/)
+  assert.match(marco, /Brillo del 18 % al 34 %/)
+  assert.match(familia, /<image href="blob:familia" x="-100" y="-50"/)
+  assert.doesNotMatch(familia, /blob:impresion/)
+  assert.match(familia, /Aprobar para imprimir/)
+  encuadre.iluminacion = {antes:33.6, despues:34.1}
+  const sinCambioVisible = ver({url:'blob:impresion'})
+  assert.match(sinCambioVisible, /Luz ajustada automáticamente/)
+  assert.doesNotMatch(sinCambioVisible, /Brillo del/)
+  const cargando = ver(null), fallo = ver({error:'Error al descargar'})
+  assert.match(cargando, /Cargando la prueba/)
+  assert.match(fallo, /Reintentar carga/)
+  for (const pendiente of [cargando, fallo]) {
+    assert.doesNotMatch(pendiente, /Aprobar para imprimir|Ajustar foto|Luz ajustada automáticamente/)
+    assert.doesNotMatch(pendiente.split('<figure>')[0], /blob:familia/)
+    assert.match(pendiente, /Foto de la familia/)
+  }
+})
+
+test('El ajuste de nitidez, solo o con luz, exige ver la prueba antes de aprobar y no muestra la varianza', () => {
+  for (const iluminacion of [null, {antes:18, despues:34}]) {
+    const encuadre = { x:50, y:50, zoom:1, aspecto:1.5, iluminacion, nitidez:{antes:123.456, despues:234.567} }
+    const memopet = { nombre:'Luna', estado:'REVISION', cantidad:1, encuadre }
+    const ver = corregida => renderToStaticMarkup(createElement(Prueba, {memopet, original:'blob:familia', corregida}))
+    for (const pendiente of [ver(null), ver({error:'Error al descargar'})]) {
+      assert.doesNotMatch(pendiente, /Aprobar para imprimir|Ajustar foto|ajustadas? automáticamente|<image /)
+      assert.match(pendiente, /<img src="blob:familia"/)
+    }
+    const prueba = ver({url:'blob:impresion'})
+    assert.match(prueba, /<image href="blob:impresion"/)
+    assert.match(prueba, /<img src="blob:familia"/)
+    assert.match(prueba, /Aprobar para imprimir/)
+    assert.doesNotMatch(prueba, /123[.,]456|234[.,]567|123 %|235 %|varianza/i)
+    if (iluminacion) {
+      assert.match(prueba, /Luz y nitidez ajustadas automáticamente/)
+      assert.match(prueba, /Brillo del 18 % al 34 %/)
+    } else {
+      assert.match(prueba, /Nitidez ajustada automáticamente/)
+      assert.doesNotMatch(prueba, /luz|brillo/i)
+    }
+  }
+})
 
 test('La comparación recorta solo el borde añadido y conserva la imagen preparada en el corazón', () => {
   const original = 'blob:familia'
@@ -112,9 +183,10 @@ test('Inicio cuenta cada ítem una vez y distingue las fotos individuales y en l
   assert.equal(armarPiezas().find(p => p.clave === 'memopet').pendientes, 0)
 })
 
-test('La vista de consulta filtra los Memopets sin pedir fotos, contactos ni datos de la mascota', async () => {
+test('La consulta muestra los mismos indicadores sin pedir URL de fotos ni contactos', async () => {
   let campos
-  const fila = { id:'uno', estado:'PENDIENTE', recordatorios:{ nombre: 'Memopet' }, servicios:{estado:'EN_PRODUCCION'} }
+  const pieza = { id:'mem', nombre:'Memopet', requiere_imagen:true, max_fotos:1 }
+  const fila = { id:'uno', estado:'PENDIENTE', cantidad_fotos:1, recordatorios:pieza, servicios:{estado:'EN_PRODUCCION'} }
   db.from = tabla => {
     assert.equal(tabla, 'servicio_recordatorios')
     return {
@@ -125,5 +197,13 @@ test('La vista de consulta filtra los Memopets sin pedir fotos, contactos ni dat
   }
   const filas = await cargarCola({ soloConsulta:true })
   assert.deepEqual(filas.map(piezaDeFila), ['memopet'])
-  assert.doesNotMatch(campos, /imagen|foto|mascota|cliente_id|contacto|whatsapp|telefono|datos_cliente/i)
+  assert.match(campos, /cantidad_fotos:studio_cantidad_fotos/)
+  assert.match(campos, /mascotas/)
+  assert.doesNotMatch(campos, /imagenes?_cliente_urls?|imagen_cliente_url|cliente_id|contacto|whatsapp|telefono|datos_cliente/i)
+  const memopet = armarPiezas([pieza], filas).find(p => p.clave==='memopet')
+  assert.equal(memopet.pendientes, 1)
+  assert.equal(memopet.conFotos, 1)
+  await cargarCola()
+  assert.match(campos, /imagen_cliente_url, imagenes_cliente_urls/)
+  assert.doesNotMatch(campos, /studio_cantidad_fotos/)
 })

@@ -37,7 +37,7 @@ export function revision(datos,seleccion,resultado,job) {
 export const fuentes=(d)=>fotoUnica([{...d,id:d.item}],d.servicio_id)
 export function huella(d,seleccion,r,job){
   return hash(JSON.stringify([d.mascota,d.especie,d.item,d.fecha,d.permiso,d.tipo,d.servicio_id,d.generado_en,
-    d.control_auto?.fuente,seleccion,job?.cut,r.digest]))
+    d.control_auto?.fuente,seleccion,job?.cut,r.digest,...(r.montaje==null?[]:[r.montaje])]))
 }
 export function originalesValidos(bytes,hashes){
   return Array.isArray(hashes)&&bytes.length===hashes.length&&bytes.length>0&&new Set(hashes).size===hashes.length&&

@@ -20,8 +20,9 @@ test('Todos los roles menos TECNICO tienen Studio y solo Coordinación y Adminis
   }
   assert.equal(getRoleConfig('COMERCIAL').redirectTo, '/crm')
   assert.equal(getRoleConfig('OPERARIO').redirectTo, '/tenjo')
-  for (const rol of [null, '', 'EXTERNO']) {
+  for (const rol of [null, '', 'EXTERNO', 'toString', '__proto__', ['ADMIN']]) {
     assert.equal(esRolValido(rol), false)
+    assert.equal(getRoleConfig(rol).routes.has('/studio'), false)
     assert.deepEqual(filterNavGroups(grupos, rol), [])
   }
 })

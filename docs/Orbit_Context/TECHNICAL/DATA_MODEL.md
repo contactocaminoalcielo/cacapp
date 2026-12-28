@@ -200,6 +200,16 @@ Ver [MODULES/VENTAS_POSTERIORES.md](../MODULES/VENTAS_POSTERIORES.md).
 - RLS: las cuatro tablas están **cerradas a `anon` y `authenticated`** (sin políticas). Solo las lee y escribe `orbit_backend`
 - Config: `config_operativa` módulo `OFERTA_POSTERIOR` (20 claves)
 
+### Línea de tiempo de los recordatorios — `seguimiento_recordatorios` y `seguimiento_avisos` (migración 268)
+
+Ver [MODULES/SEGUIMIENTO_RECORDATORIOS.md](../MODULES/SEGUIMIENTO_RECORDATORIOS.md).
+
+- `seguimiento_recordatorios`: PK `servicio_id` · `codigo` (32 hex, secreto del enlace) · `plazo` · una hora por etapa
+  (`recibidas_en`, `diseno_en`, `casi_listos_en`, `listos_en`, `con_mensajero_en`, `en_ruta_en`, `entregados_en`); vuelve a NULL si la etapa deja de cumplirse
+- `seguimiento_avisos`: UNIQUE(`servicio_id`, `etapa`) · `estado` ∈ `ENVIANDO | ENVIADO | ERROR | OMITIDO` · `mensaje_id` (wamid)
+- RLS: `anon` sin acceso, `authenticated` solo lee, `orbit_backend` escribe
+- Config: `config_operativa` módulo `SEGUIMIENTO_RECORDATORIOS` (8 claves)
+
 ### Aviso de tiempos al ingresar al cuarto frío — tabla `avisos_tiempos_ingreso` (migración 214)
 
 Ver [MODULES/AUTOMATIZACIONES.md](../MODULES/AUTOMATIZACIONES.md).

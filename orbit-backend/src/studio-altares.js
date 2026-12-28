@@ -4,6 +4,7 @@ import { elaborarAltar, fuenteAltar, reglasAltar } from './altar-agentes.js'
 import { ajustesValidos } from './altar-foto.js'
 import { mesAnioAltar } from './pdf-plantillas/altar.js'
 import { imprimirLote } from './altar-lote.js'
+import { GESTION_STUDIO, IMPRESION_STUDIO, LECTURA_STUDIO } from './studio-permisos.js'
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
 
@@ -129,8 +130,9 @@ export async function despertarAltares(db = pool) {
 
 export function rutasAltares(app, auth, rol, db = pool) {
   const base = '/studio/altares'
-  const coord = rol('ADMIN','COORDINADOR')
-  const produccion = rol('ADMIN','COORDINADOR','PRODUCTOR')
+  const coord = rol(...GESTION_STUDIO)
+  const produccion = rol(...IMPRESION_STUDIO)
+  const lectura = rol(...LECTURA_STUDIO)
   const ruta = (accion, fn) => async (req,res) => {
     res.set('Cache-Control','private, no-store')
     try {
@@ -147,8 +149,8 @@ export function rutasAltares(app, auth, rol, db = pool) {
       return res.status(503).json({error:'No se pudo consultar el taller de altares. Verifica el servicio y las migraciones de Studio.'})
     }
   }
-  app.get(base, auth, coord, ruta('lista'))
-  app.get(base+'/metricas',auth,coord,async (_req,res) => {
+  app.get(base, auth, lectura, ruta('lista'))
+  app.get(base+'/metricas',auth,lectura,async (_req,res) => {
     res.set('Cache-Control','private, no-store')
     try {
       const {rows:[datos]} = await db.query(`
@@ -166,7 +168,7 @@ export function rutasAltares(app, auth, rol, db = pool) {
       res.status(503).json({error:'No se pudieron cargar los indicadores del altar.'})
     }
   })
-  app.get(base+'/:id', auth, produccion, ruta('detalle',(p,req,res) => res.json(resumen(p))))
+  app.get(base+'/:id', auth, lectura, ruta('detalle',(p,req,res) => res.json(resumen(p))))
   app.get(base+'/:id/companeros',auth,produccion,async (req,res) => {
     res.set('Cache-Control','private, no-store')
     if (!uuid.test(req.params.id) || typeof req.query.version!=='string' || !uuid.test(req.query.version))
@@ -234,7 +236,7 @@ export function rutasAltares(app, auth, rol, db = pool) {
   }))
   for (const archivo of ['prueba','pdf','original']) {
     const pdf = archivo==='pdf'
-    app.get(base+'/:id/'+archivo,auth,pdf ? produccion : coord,ruta(archivo,(p,req,res) => {
+    app.get(base+'/:id/'+archivo,auth,pdf ? produccion : lectura,ruta(archivo,(p,req,res) => {
       if (!p.r.binario || (pdf && p.estado!=='APROBADO'))
         return res.status(409).json({error:'La pieza aún no está aprobada para imprimir.'})
       if (pdf) res.set('Content-Disposition',`attachment; filename="altar-${p.r.id}.pdf"`)
