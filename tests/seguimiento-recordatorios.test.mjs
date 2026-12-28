@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ETAPAS, reglas, plantillaDe, llevaSeguimiento, casiListos, etapasCumplidas, etapaActual,
-  decidirAviso, estadoPieza, mensajeDe, variablesDe, vistaPublica,
+  decidirAviso, estadoPieza, mensajeDe, sumarHabiles, estimado, recesoDe, diaBogota, variablesDe, vistaPublica,
 } from '../orbit-backend/src/seguimiento-recordatorios-reglas.js'
 
 const f = (estado, x = {}) => ({ categoria: 'fisico', estado, origen: 'PLAN', recolecta_tecnico: false, ...x })
@@ -104,7 +104,7 @@ test('textos: válidos para Meta y sin huecos', () => {
 test('la página solo entrega lo permitido', () => {
   const d = { estado: 'ENTREGADO', items: [], tomada_en: null, aceptada_en: null }
   const v = vistaPublica({ mascota: 'LUNA', estado: 'ENTREGADO', plazo: '8 a 10', cumplidas: etapasCumplidas(d), fechas: { 1: 'x', 7: 'y' } })
-  assert.deepEqual(Object.keys(v).sort(), ['activo', 'actual', 'etapas', 'foto', 'mascota', 'plazo', 'recordatorios'])
+  assert.deepEqual(Object.keys(v).sort(), ['activo', 'actual', 'conHora', 'espera', 'estimado', 'etapas', 'foto', 'fotoEntrega', 'mascota', 'plazo', 'receso', 'recordatorios'])
   assert.deepEqual(Object.keys(v.etapas[0]).sort(), ['detalle', 'estado', 'fecha', 'n', 'titulo'])
   assert.equal(v.mascota, 'Luna')
   assert.deepEqual(v.etapas.map(e => e.n), [1, 2, 3, 4, 7])   // sin mensajero no se inventan 5 y 6
@@ -132,7 +132,46 @@ test('cada recordatorio dice la verdad según la etapa, con lista blanca', () =>
   assert.ok(!JSON.stringify(v).includes('secreta'))
 })
 
+// El receso real de fin de año, más Navidad.
+const FESTIVOS = [{ fecha: '2026-12-25', ausencia_id: null },
+  ...['2026-12-30', '2026-12-31', ...Array.from({ length: 11 }, (_, i) => `2027-01-${String(i + 1).padStart(2, '0')}`)]
+    .map(fecha => ({ fecha, ausencia_id: 'v' }))]
+const NO_HABILES = new Set(FESTIVOS.map(f => f.fecha))
+
+test('fecha estimada: salta fines de semana, festivos y el receso', () => {
+  assert.equal(sumarHabiles('2026-12-11', 1), '2026-12-14')                  // viernes → lunes
+  assert.equal(sumarHabiles('2026-12-24', 1, NO_HABILES), '2026-12-28')      // Navidad y fin de semana
+  assert.equal(sumarHabiles('2026-12-28', 2, NO_HABILES), '2027-01-12')      // cruza el receso
+  const e = hoy => estimado({ plazo: '8 a 10 (el Memopet, 15)', recibidas: '2026-12-28', hoy, noHabiles: NO_HABILES })
+  assert.deepEqual(e('2026-12-28'), { desde: '2027-01-20', hasta: '2027-01-22', memopet: '2027-01-29' })
+  assert.deepEqual(e('2027-01-25'), { memopet: '2027-01-29' })
+  assert.deepEqual(e('2027-01-30'), { demorado: true })                      // nunca una fecha pasada
+  assert.equal(estimado({ plazo: null, recibidas: '2026-12-28', hoy: '2026-12-28' }), null)
+  assert.equal(diaBogota('2026-12-29T03:00:00Z'), '2026-12-28')              // 10 p. m. en Bogotá
+  assert.deepEqual(recesoDe(FESTIVOS, { hoy: '2026-12-28', hasta: '2027-01-22' }), { desde: '2026-12-30', hasta: '2027-01-11' })
+  assert.deepEqual(recesoDe(FESTIVOS, { hoy: '2027-01-05', hasta: '2027-01-22' }), { desde: '2026-12-30', hasta: '2027-01-11' })
+  assert.equal(recesoDe(FESTIVOS, { hoy: '2027-01-12', hasta: '2027-01-22' }), null)
+  assert.equal(recesoDe(FESTIVOS, { hoy: '2026-12-14', hasta: '2026-12-28' }), null)
+})
+
+test('listos: dice cuánto suele tardar la entrega; dos postales son dos; la foto, solo al entregar', () => {
+  const v = (n, mas) => vistaPublica({ mascota: 'Luna', estado: 'LISTO', plazo: '8 a 10', hoy: '2026-12-28', festivos: FESTIVOS,
+    cumplidas: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map(x => [x, x <= n])), fechas: { 1: '2026-12-28T15:00:00Z' }, ...mas })
+  assert.equal(v(4, { tipo: 'CREMACION_GRUPAL' }).espera, '3 a 7')
+  assert.equal(v(4, { tipo: 'COMPOSTAJE_INDIVIDUAL' }).espera, null)
+  assert.equal(v(4, {}).estimado, null)
+  assert.equal(v(2, {}).estimado.hasta, '2027-01-22')
+  assert.equal(v(6, { entrega: { foto: 'https://x', conHora: true } }).fotoEntrega, false)
+  const fin = v(7, { entrega: { foto: 'https://x', conHora: true } })
+  assert.equal(fin.fotoEntrega, true); assert.equal(fin.conHora, true); assert.equal(fin.receso, null)
+  assert.ok(!JSON.stringify(fin).includes('https'))
+  const postal = { categoria: 'fisico', estado: 'LISTO', cantidad: 2 }
+  assert.deepEqual(v(4, { items: [{ ...postal, nombre: 'Dos postales personalizadas' }, { ...postal, nombre: 'Llavero' }] })
+    .recordatorios.map(r => r.cantidad), [1, 2])
+})
+
 test('config: apagada por defecto y acotada', () => {
+  assert.equal(reglas().fotoEntrega, false)
   assert.equal(reglas().activo, false)
   assert.equal(reglas({ max_envios_por_corrida: 9999 }).tope, 100)
   assert.equal(plantillaDe({}, 1), null)

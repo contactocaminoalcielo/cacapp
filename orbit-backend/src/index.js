@@ -31,7 +31,7 @@ import { listarCondolencias, excluirCondolencia, reincluirCondolencia } from './
 import { jobOfertaPosterior } from './jobs/oferta-posterior.js'
 import { jobAvisoTiempos } from './aviso-tiempos.js'
 import { jobAvisoCapsula } from './aviso-capsula.js'
-import { jobSeguimientoRecordatorios, datosSeguimiento, fotoSeguimiento, destinoSeguimiento } from './seguimiento-recordatorios.js'
+import { jobSeguimientoRecordatorios, datosSeguimiento, fotoSeguimiento, fotoEntregaSeguimiento, destinoSeguimiento } from './seguimiento-recordatorios.js'
 import {
   listarOfertas, excluirOferta, reincluirOferta,
   listarExclusiones, crearExclusion, retirarExclusion, destinoDeEnlace,
@@ -1762,9 +1762,10 @@ app.get('/portal/seguimiento/:codigo', async (req, res) => {
     errorInterno(res, 'portal/seguimiento GET', e)
   }
 })
-app.get('/portal/seguimiento/:codigo/foto', async (req, res) => {
+app.get(['/portal/seguimiento/:codigo/foto', '/portal/seguimiento/:codigo/entrega'], async (req, res) => {
   try {
-    const r = await fotoSeguimiento({ codigo: req.params.codigo })
+    const leer = req.path.endsWith('/entrega') ? fotoEntregaSeguimiento : fotoSeguimiento
+    const r = await leer({ codigo: req.params.codigo })
     if (!r.imagen) return res.status(r.status).end()
     res.set('Cache-Control', 'private, max-age=3600').type('image/webp').send(r.imagen)
   } catch (e) {

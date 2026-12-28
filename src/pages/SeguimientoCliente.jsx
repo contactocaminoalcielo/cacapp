@@ -9,7 +9,7 @@
 // En el celular son tres pestañas (barra de abajo) y abre en el RECORRIDO; en
 // computador se ve todo junto en una sola pantalla, sin bajar.
 import { useState, useEffect, useCallback } from 'react'
-import { Camera, Brush, Sparkles, Gift, UserCheck, House, Check, MessageCircle, PawPrint, Route } from 'lucide-react'
+import { Camera, Brush, Sparkles, Gift, UserCheck, House, Check, CalendarDays, MessageCircle, PawPrint, Route } from 'lucide-react'
 import {
   ESTILOS_SEGUIMIENTO, PETROLEO, useFuentesSeguimiento, Retrato, CajaRecuerdos, MiniRecordatorio, Huella, Moto,
 } from '@/components/portal/Seguimiento'
@@ -38,13 +38,38 @@ const DIA   = enBogota({ weekday: 'long', day: 'numeric', month: 'long' })
 const CORTA = enBogota({ day: 'numeric', month: 'long' })
 const HORA  = enBogota({ hour: 'numeric', minute: '2-digit', hour12: true })
 
-/** Solo «En camino» lleva hora: en las demás puede ser aproximada y no aporta. */
-function cuando({ n, fecha } = {}, formato = DIA) {
+/** Hora solo en «En camino» y en la entrega si quedó anotada: en las demás es aproximada. */
+function cuando({ n, fecha } = {}, formato = DIA, conHora = false) {
   const d = fecha ? new Date(fecha) : null
   if (!d || Number.isNaN(d.getTime())) return null
   const dia = formato.format(d)
-  return dia[0].toLocaleUpperCase('es-CO') + dia.slice(1) + (n === 6 ? `, ${HORA.format(d)}` : '')
+  return dia[0].toLocaleUpperCase('es-CO') + dia.slice(1) + (n === 6 || (n === 7 && conHora) ? `, ${HORA.format(d)}` : '')
 }
+
+// Las fechas estimadas llegan como 'AAAA-MM-DD': al mediodía, para no correr un día.
+// Con espacios duros: «22 de enero» no se parte entre dos renglones.
+const dia = f => CORTA.format(new Date(`${f}T12:00:00-05:00`)).replace(/ /g, '\u00a0')
+function rango(a, b) {
+  const [x, y] = [dia(a), dia(b)]
+  const [mesX, mesY] = [x, y].map(t => t.split('\u00a0de\u00a0')[1])
+  return `${mesX === mesY ? x.split('\u00a0')[0] : x} al ${y}`
+}
+
+/** Cuándo estarán listos: { rotulo, valor, nota } o null si no hay nada cierto que decir. */
+function promesa({ estimado: e, plazo, espera, actual }) {
+  if (e?.demorado) return { rotulo: 'Tiempo estimado', valor: 'Nos está tomando un poco más' }
+  if (e?.desde) return { rotulo: 'Estarán listos', valor: `Del ${rango(e.desde, e.hasta)}`, nota: e.memopet && `El Memopet, el ${dia(e.memopet)}` }
+  if (e?.memopet) return { rotulo: 'El Memopet estará listo', valor: `El ${dia(e.memopet)}` }
+  if (plazo) return { rotulo: 'Tiempo estimado', valor: `${plazo} días hábiles` }
+  return actual === 4 && espera ? { rotulo: 'La entrega suele tomar', valor: `De ${espera} días hábiles` } : null
+}
+
+const Receso = ({ receso, conFecha }) => receso && (
+  <p className="sg-receso">
+    <CalendarDays size={19} aria-hidden="true" />
+    <span>Estaremos en receso del {rango(receso.desde, receso.hasta)}.{conFecha && ' La fecha estimada ya lo tiene en cuenta.'}</span>
+  </p>
+)
 
 const Marco = ({ children }) => (
   <main className="sg"><style>{ESTILOS_SEGUIMIENTO}</style><div className="sg-ancho">{children}</div></main>
@@ -72,15 +97,14 @@ const LECTOR = { hecha: 'Etapa cumplida', actual: 'Etapa actual', pendiente: 'Et
 const pasoDe = ({ actual, etapas }) => (actual === 7 ? 'Completado'
   : `Paso ${etapas.findIndex(e => e.n === actual) + 1} de ${etapas.length}`)
 
-function TarjetaEstado({ datos, foto }) {
-  const { etapas, actual, plazo } = datos
+function TarjetaEstado({ datos, foto, fotoEntrega }) {
+  const { etapas, actual } = datos
   const hoy = etapas.find(e => e.n === actual)
   const Icono = ICONOS[actual]
   const paso = etapas.indexOf(hoy) + 1
-  // «8 a 10 (el Memopet, 15)» → el plazo y, aparte, la excepción.
-  const [, dias, memopet] = String(plazo || '').match(/^(.*?)(?: \(el Memopet, (\d+)\))?$/)
+  const p = promesa(datos)
   const inicio = cuando(etapas[0], CORTA)
-  const ahora = actual > 1 ? cuando(hoy, CORTA) : null
+  const ahora = actual > 1 ? cuando(hoy, CORTA, datos.conHora) : null
   return (
     <section className="sg-tarjeta" aria-label="Estado de hoy">
       <div className="flex items-start justify-between gap-3">
@@ -98,13 +122,18 @@ function TarjetaEstado({ datos, foto }) {
           </span>,
         ])}
       </div>
+      {fotoEntrega
+        ? <a href={fotoEntrega} target="_blank" rel="noopener noreferrer" className="sg-foco sg-entrega">
+            <img src={fotoEntrega} alt="Foto de la entrega" />
+          </a>
+        : <Receso receso={datos.receso} conFecha={!!datos.estimado?.hasta} />}
       <div className="sg-pie">
         <dl>
           {inicio && <div><dt>Fotografías recibidas</dt><dd>{inicio}</dd></div>}
-          {plazo ? <div><dt>Tiempo estimado</dt><dd>{dias} días hábiles</dd>{memopet && <dt>El Memopet, {memopet}</dt>}</div>
+          {p ? <div><dt>{p.rotulo}</dt><dd>{p.valor}</dd>{p.nota && <dt>{p.nota}</dt>}</div>
             : ahora && <div><dt>{hoy.titulo}</dt><dd>{ahora}</dd></div>}
         </dl>
-        <CajaRecuerdos foto={foto} cerrada={actual >= 4 && actual <= 6} />
+        {!fotoEntrega && <CajaRecuerdos foto={foto} cerrada={actual >= 4 && actual <= 6} />}
       </div>
     </section>
   )
@@ -121,12 +150,12 @@ const Fila = ({ r }) => (
   </li>
 )
 
-function Recorrido({ etapas }) {
+function Recorrido({ etapas, conHora, fotoEntrega }) {
   return (
     <ol className="sg-ruta">
       {etapas.map(e => {
         const Icono = e.estado === 'hecha' ? Check : ICONOS[e.n]
-        const fecha = cuando(e)
+        const fecha = cuando(e, DIA, conHora)
         return (
           <li key={e.n} className={e.estado} aria-current={e.estado === 'actual' ? 'step' : undefined}>
             <span className="sg-punto"><Icono size={18} strokeWidth={e.estado === 'hecha' ? 3 : 2} aria-hidden="true" /></span>
@@ -135,6 +164,11 @@ function Recorrido({ etapas }) {
               <h3>{e.titulo}</h3>
               {e.estado === 'actual' && <p className="mt-0.5">{e.detalle}</p>}
               {fecha && <p className="sg-gris text-[14px] mt-0.5">{fecha}</p>}
+              {e.n === 7 && fotoEntrega && (
+                <a href={fotoEntrega} target="_blank" rel="noopener noreferrer" className="sg-foco sg-entrega sg-solo-movil">
+                  <img src={fotoEntrega} alt="Foto de la entrega" loading="lazy" />
+                </a>
+              )}
             </div>
           </li>
         )
@@ -190,7 +224,9 @@ export default function SeguimientoCliente({ codigo }) {
   )
 
   const foto = datos.foto ? `${API_BASE}/portal/seguimiento/${encodeURIComponent(codigo)}/foto` : null
+  const fotoEntrega = datos.fotoEntrega ? `${API_BASE}/portal/seguimiento/${encodeURIComponent(codigo)}/entrega` : null
   const lista = datos.recordatorios || []
+  const p = promesa(datos)
   const wa = `${WHATSAPP}?text=${encodeURIComponent(`Hola, tengo una pregunta sobre los recordatorios de ${datos.mascota}.`)}`
   const PESTANAS = [['recorrido', 'Recorrido', Route], ['estado', 'Estado', PawPrint],
     ...(lista.length ? [['recordatorios', 'Recordatorios', Gift]] : [])]
@@ -212,7 +248,7 @@ export default function SeguimientoCliente({ codigo }) {
 
       <div className={`sg-rejilla mt-6 ${lista.length ? '' : 'sin-lista'}`}>
         <div className="sg-panel" data-activo={activa === 'estado'}>
-          <TarjetaEstado datos={datos} foto={foto} />
+          <TarjetaEstado datos={datos} foto={foto} fotoEntrega={fotoEntrega} />
           {lista.length > 0 && (
             <div className="sg-solo-movil">
               <div className="sg-titulo">
@@ -236,8 +272,13 @@ export default function SeguimientoCliente({ codigo }) {
             <h2>El recorrido</h2>
             <span className="sg-pildora sg-solo-movil" style={{ background: 'var(--tarjeta)' }}>{pasoDe(datos)}</span>
           </div>
-          <Recorrido etapas={datos.etapas} />
-          {datos.plazo && <p className="sg-gris sg-solo-movil mt-4 text-[14.5px]">Tiempo estimado: {datos.plazo} días hábiles.</p>}
+          {p && (
+            <p className="sg-promesa sg-solo-movil">
+              <span className="sg-gris">{p.rotulo}</span><strong>{p.valor}</strong>{p.nota && <span className="sg-gris">{p.nota}</span>}
+            </p>
+          )}
+          <Recorrido etapas={datos.etapas} conHora={datos.conHora} fotoEntrega={fotoEntrega} />
+          <div className="sg-solo-movil"><Receso receso={datos.receso} conFecha={!!datos.estimado?.hasta} /></div>
         </div>
 
         {lista.length > 0 && (

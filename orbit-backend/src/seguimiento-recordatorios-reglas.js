@@ -39,7 +39,7 @@ export const ETAPAS = [
   },
   {
     n: 4, columna: 'listos_en', titulo: 'Recordatorios listos',
-    detalle: 'Están terminados. Sigue la entrega.',
+    detalle: 'Están terminados y esperan turno en nuestra ruta de entrega.',
     plantilla: 'seguimiento_4_listos_v3',
     cuerpo: 'Actualización de los recordatorios de {{1}} 🤍\n\n'
       + 'Ya pasaron a la etapa de entrega. Te avisaremos cuando nuestro mensajero los tenga asignados.\n\n'
@@ -82,6 +82,9 @@ export const CONFIG_DEFAULTS = {
   hora_hasta:             19,
   minutos_entre_avisos:   60,
   max_envios_por_corrida: 30,
+  // La foto que toma el mensajero. Apagada: hoy sale detrás el papel del pedido, con
+  // el valor a cobrar (visto el 28-dic-2026). Encender cuando las fotos sean limpias.
+  foto_entrega:           false,
 }
 
 /** La config ya acotada: un valor raro no puede disparar un envío masivo. */
@@ -92,6 +95,7 @@ export function reglas(cfg = {}) {
   }
   return {
     activo:     cfg.activo === true || cfg.activo === 'true',
+    fotoEntrega: cfg.foto_entrega === true || cfg.foto_entrega === 'true',
     arranque:   normalizarFecha(cfg.arranque_desde),
     porcentaje: n(cfg.porcentaje_casi_listos, 70, 1, 100),
     desde:      n(cfg.hora_desde, 8, 7, 12),
@@ -217,6 +221,53 @@ export function mensajeDe(n, datos) {
   return etapa(n).cuerpo.replace(/\{\{(\d)\}\}/g, (_, i) => v[i - 1] ?? '')
 }
 
+// ─── Fechas ─────────────────────────────────────────────────────────────────
+// Todo en texto 'AAAA-MM-DD' (día de Bogotá): así ningún huso corre un día.
+const masDias = (f, n) => new Date(Date.parse(`${f}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10)
+export const diaBogota = d => new Date(new Date(d).getTime() - 5 * 36e5).toISOString().slice(0, 10)
+
+/** El día hábil número `n` después de `desde` (lunes a viernes, sin festivos ni recesos). */
+export function sumarHabiles(desde, n, noHabiles = new Set()) {
+  let f = desde
+  for (let faltan = n, tope = 0; faltan > 0 && tope < 400; tope++) {
+    f = masDias(f, 1)
+    const dia = new Date(`${f}T00:00:00Z`).getUTCDay()
+    if (dia !== 0 && dia !== 6 && !noHabiles.has(f)) faltan--
+  }
+  return f
+}
+
+/**
+ * Cuándo estarán listos, en fechas: «8 a 10 (el Memopet, 15)» contado desde el día en
+ * que llegaron las fotos. Una fecha que ya pasó no se muestra: queda `demorado`.
+ */
+export function estimado({ plazo, recibidas, hoy, noHabiles }) {
+  const [, a, b, m] = String(plazo || '').match(/^(\d+) a (\d+)(?: \(el Memopet, (\d+)\))?$/) || []
+  if (!a || !recibidas) return null
+  const [desde, hasta, memopet] = [a, b, m].map(n => (n ? sumarHabiles(recibidas, Number(n), noHabiles) : null))
+  if (hoy <= hasta) return { desde, hasta, memopet }
+  return memopet && hoy <= memopet ? { memopet } : { demorado: true }
+}
+
+/** El receso (modo ausencia) que se cruza con la espera de esta familia, o null. */
+export function recesoDe(festivos, { hoy, hasta }) {
+  const dias = festivos.filter(f => f.ausencia_id && f.fecha >= hoy)
+  if (!dias.length || dias[0].fecha > hasta) return null
+  const mios = festivos.filter(f => f.ausencia_id === dias[0].ausencia_id)
+  return { desde: mios[0].fecha, hasta: mios.at(-1).fecha }
+}
+
+/**
+ * Cuánto espera un pedido entre «Listos» y la entrega, en días hábiles: la mitad del
+ * medio de 306 entregas de 60 días (nov-dic 2026). El compostaje individual va con su
+ * planta y no tiene un tiempo parejo (de 7 a 42 días): ahí no se dice ninguno.
+ */
+const ESPERA_ENTREGA = { CREMACION_GRUPAL: '3 a 7', CREMACION_INDIVIDUAL: '5 a 9', COMPOSTAJE_GRUPAL: '2 a 8' }
+export const esperaEntrega = tipo => ESPERA_ENTREGA[tipo] || null
+
+/** «Dos postales» con cantidad 2 son dos, no cuatro. */
+const cantidadDe = i => (Number(i.cantidad) > 1 && !/^dos\s/i.test(i.nombre) ? Number(i.cantidad) : 1)
+
 /**
  * El estado de UN recordatorio para la familia. Manda la etapa del pedido y no solo
  * la casilla del ítem: al entregar, muchas piezas se quedan en PENDIENTE en la base
@@ -234,7 +285,7 @@ const recordatoriosDe = (items, actual) => piezas(items)
   .filter(i => i.categoria === 'fisico' && i.nombre)
   .map(i => ({
     nombre:   String(i.nombre).replace(/\s*promoci[oó]n\s*$/i, '').trim(),
-    cantidad: Number(i.cantidad) > 1 ? Number(i.cantidad) : 1,
+    cantidad: cantidadDe(i),
     estado:   estadoPieza(i, actual),
   }))
 
@@ -243,9 +294,13 @@ const recordatoriosDe = (items, actual) => piezas(items)
  * dinero, nombres de personas ni datos de otros servicios. `foto` solo dice si hay
  * una: la imagen se pide aparte con el mismo código y nunca se expone su URL.
  */
-export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas, items = [], foto = false }) {
+export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas, items = [], foto = false,
+  tipo = null, festivos = [], hoy = diaBogota(Date.now()), entrega = {} }) {
   if (estado === 'CANCELADO') return { mascota: nombreMascota(mascota), activo: false, etapas: [] }
   const actual = etapaActual(cumplidas)
+  const noHabiles = new Set(festivos.map(f => f.fecha))
+  const est = actual < 4 && fechas?.[1]
+    ? estimado({ plazo, recibidas: diaBogota(fechas[1]), hoy, noHabiles }) : null
   const visibles = ETAPAS.filter(e =>
     // Entregado sin mensajero: esas dos etapas no existieron, no se inventan.
     !(cumplidas[7] && (e.n === 5 || e.n === 6) && !cumplidas[e.n]))
@@ -254,7 +309,12 @@ export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas, items 
     activo:  true,
     actual,
     plazo:   actual < 4 ? (plazo || null) : null,
+    estimado: est,
+    espera:  actual === 4 ? esperaEntrega(tipo) : null,
+    receso:  actual < 6 ? recesoDe(festivos, { hoy, hasta: est?.memopet || est?.hasta || masDias(hoy, 14) }) : null,
     foto:    !!foto,
+    fotoEntrega: actual === 7 && !!entrega.foto,
+    conHora: actual === 7 && !!entrega.conHora,
     recordatorios: recordatoriosDe(items, actual),
     etapas:  visibles.map(e => ({
       n: e.n, titulo: e.titulo, detalle: e.detalle,

@@ -53,7 +53,15 @@ navegador, así que el backend los LEE; no hay disparadores.
 ## Privacidad
 
 El enlace usa un código propio de 32 hex (no `codigo_fotos`, que abre el portal donde se cargan datos).
-La respuesta es una lista blanca: mascota, etapas, fechas y plazo. `anon` no tiene permisos sobre las tablas.
+La respuesta es una lista blanca: mascota, etapas, fechas, plazo y lo de abajo.
+
+- `estimado`: el plazo en fechas, en días hábiles desde las fotos, sin los días de `festivos` (incluye
+  los recesos del modo ausencia). Una fecha vencida nunca se muestra: queda `demorado`.
+- `espera` (solo en Listos): `ESPERA_ENTREGA`, la mitad del medio de las entregas de nov-dic 2026.
+- `fotoEntrega`: `/api/portal/seguimiento/CODIGO/entrega`. **Apagada** (`SEGUIMIENTO_RECORDATORIOS.foto_entrega`):
+  las fotos del mensajero suelen mostrar detrás el papel del pedido con el valor a cobrar.
+
+ `anon` no tiene permisos sobre las tablas.
 
 ## «Iniciar mi ruta» (app del mensajero)
 
