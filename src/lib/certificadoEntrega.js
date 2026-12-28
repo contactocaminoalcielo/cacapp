@@ -1,5 +1,6 @@
 import { fmt } from '@/lib/utils'
 import { db } from '@/lib/supabase'
+import { itemsDeLaEntrega } from '@/lib/entregaParcial'
 
 const EMPRESA = {
   nombre:    'Camino al Cielo',
@@ -106,8 +107,38 @@ async function cobroPropietario(servicioId) {
   }
 }
 
-export async function generarCertificadoEntrega({ svc, entrega, mensajero, items, firmaDataUrl = null }) {
-  const cobro = await cobroPropietario(svc?.id)
+// ¿Este papel es de la entrega de recordatorios, con la planta aún pendiente?
+// La hecha ya trae la marca (migr. 260); la que apenas se prepara se pregunta con
+// la misma regla que usará la base al cerrarla. Sin red: se imprime como siempre.
+async function esEntregaParcial(svc, entrega) {
+  if (entrega?.es_parcial) return true
+  if (!svc?.id || entrega?.estado === 'ENTREGADA') return false
+  const { data } = await db.rpc('fn_compostaje_sin_terminar', { p_servicio: svc.id })
+  return data === true
+}
+
+async function fechaParcialPrevia(servicioId) {
+  if (!servicioId) return null
+  const { data } = await db.from('servicios').select('entrega_parcial_en').eq('id', servicioId).maybeSingle()
+  return data?.entrega_parcial_en
+    ? new Date(data.entrega_parcial_en).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' }) : null
+}
+
+export async function generarCertificadoEntrega({ svc, entrega: entregaBase, mensajero, items: todos, firmaDataUrl = null }) {
+  const [cobro, esParcial, parcialPrevia] = await Promise.all([
+    cobroPropietario(svc?.id),
+    esEntregaParcial(svc, entregaBase).catch(() => false),
+    fechaParcialPrevia(svc?.id).catch(() => null),
+  ])
+  // El papel dice qué falta o qué ya se había entregado; sale en «Notas», que
+  // imprimen por igual el PDF del backend y el de respaldo.
+  const aviso = esParcial ? 'Entrega parcial de recordatorios: la planta se entrega al terminar el compostaje.'
+    : parcialPrevia ? `Entrega final. Los recordatorios se entregaron antes, el ${parcialPrevia}.` : null
+  const entrega = {
+    ...(entregaBase || {}), es_parcial: esParcial,
+    notas: [aviso, entregaBase?.notas].filter(Boolean).join('\n') || null,
+  }
+  const items = itemsDeLaEntrega(todos || [], esParcial)
   try {
     const { orbitApiBlob } = await import('@/lib/orbitApi')
     const blob = await orbitApiBlob('/pdf/certificado-entrega', {
@@ -299,7 +330,8 @@ export async function generarCertificadoEntregaLocal({ svc, entrega, mensajero, 
   // comprar más (migración 149). Lo que se entrega también son plantas, así que
   // tienen que quedar escritas acá: sin esto el certificado decía que se
   // entregaron los recordatorios del plan y callaba las plantas.
-  if (plantaEleccion || plantasExtra.length) {
+  // En la entrega parcial todavía no hay planta que recibir (migr. 260).
+  if (!entrega?.es_parcial && (plantaEleccion || plantasExtra.length)) {
     sec('PLANTAS DEL COMPOSTAJE')
     const especie = plantaEleccion?.planta_nombre || plantaEleccion?.plantas?.nombre || null
     const fechaEleccion = plantaEleccion?.fecha_eleccion

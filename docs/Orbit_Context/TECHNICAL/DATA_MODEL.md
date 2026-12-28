@@ -313,6 +313,10 @@ Ver [Tenjo_Salidas_Compostaje.md](../../Tenjo_Salidas_Compostaje.md).
   para los portales, Configuración y el respaldo de Ángel. Cambiar los dos juntos.
 
 ### Entrega — tabla `entregas` (cobro en la puerta: migración 151)
+- **Un servicio puede tener más de una fila** (migración 260). No usar `.maybeSingle()` por
+  `servicio_id`: la fila de trabajo la da `entregaVigente()` de `src/lib/entregaParcial.js`.
+- `es_parcial` bool: entregó recordatorios y no cerró el servicio. `servicios.entrega_parcial_en`
+  (también en `v_kanban`) guarda la fecha y se conserva después del cierre final.
 - Estados: `PENDIENTE | DISPONIBLE | ASIGNADA | EN_CAMINO | ENTREGADA | FALLIDA | REPROGRAMADA`.
   ⚠️ `PENDIENTE` es un cascarón del trigger `fn_post_crear_servicio`, **no** "lista para entregar"
 - `mensajero_id`, `publicada_en/por`, `tomada_en` (distingue "la tomó del pool" de "se la asignaron"),

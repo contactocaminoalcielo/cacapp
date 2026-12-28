@@ -1219,6 +1219,13 @@ function entregaDeCompraComoServicio(e) {
 }
 
 function MarcaCompraEntrega({ ent }) {
+  // Segunda entrega de un compostaje: los recordatorios ya los tiene la familia (migr. 260).
+  if (ent?.servicios?.entrega_parcial_en && !ent.es_parcial) return (
+    <div className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full mb-2"
+      style={{ background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0' }}>
+      🌱 Entrega final: la planta (los recordatorios ya se entregaron)
+    </div>
+  )
   if (!ent?.__compra) return null
   return (
     <div className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full mb-2"
@@ -2425,7 +2432,7 @@ export default function TecnicoApp() {
   const SELECT_ENTREGA = `
     *,
     servicios:servicio_id (
-      id, estado, valor_total, valor_pagado, estado_pago, valor_adicionales,
+      id, estado, valor_total, valor_pagado, estado_pago, valor_adicionales, entrega_parcial_en,
       mascotas:mascota_id (
         nombre, especie_id,
         especies ( nombre ),
@@ -3411,7 +3418,8 @@ export default function TecnicoApp() {
     const previo = i => estadoHoy[i.id] || i.estadoPrevio
 
     // El servicio PRIMERO y en un solo update (estado + plata).
-    const { error: svcErr } = await db.from('servicios').update(svcPago).eq('id', ent.servicio_id)
+    // La base decide si esto cierra el servicio o es una entrega parcial (migr. 260).
+    const { data: svcTras, error: svcErr } = await db.from('servicios').update(svcPago).eq('id', ent.servicio_id).select('estado').maybeSingle()
     if (svcErr) throw new Error('No se pudo registrar el pago: ' + svcErr.message)
 
     // El pago atado a cada adicional va JUSTO después de la plata y antes de cerrar
@@ -3473,13 +3481,14 @@ export default function TecnicoApp() {
 
     const coords  = await getCoordinadores()
     const mascota = ent.servicios?.mascotas?.nombre || 'mascota'
+    const parcial = svcTras?.estado === 'EN_PRODUCCION'
     const faltan  = noEnt.length ? ` No entregó: ${noEnt.map(i => i.nombre).join(', ')}.` : ''
     await Promise.all(coords.map(c => crearNotificacion({
       para_personal_id: c.id,
       de_personal_id:   tecnico?.id,
       tipo:             'ENTREGA_COMPLETADA',
-      titulo:           'Entrega completada',
-      mensaje:          `${mascota} entregada a ${nombreCliente || ent.contacto_nombre || 'el cliente'}.${resumenPlata}${faltan}`,
+      titulo:           parcial ? 'Entrega parcial completada' : 'Entrega completada',
+      mensaje:          `${parcial ? `Recordatorios de ${mascota} entregados` : `${mascota} entregada`} a ${nombreCliente || ent.contacto_nombre || 'el cliente'}.${parcial ? ' Falta la planta.' : ''}${resumenPlata}${faltan}`,
       servicio_id:      ent.servicio_id,
     })))
   }
@@ -3622,7 +3631,8 @@ export default function TecnicoApp() {
     // El servicio va PRIMERO y en un solo update (estado + plata): si se cae la
     // señal entre las dos escrituras, lo que no puede perderse es el dinero. El
     // mensajero reintenta, el saldo se relee y ya no se vuelve a sumar.
-    const { error: svcErr } = await db.from('servicios').update(svcPago).eq('id', ent.servicio_id)
+    // La base decide si esto cierra el servicio o es una entrega parcial (migr. 260).
+    const { data: svcTras, error: svcErr } = await db.from('servicios').update(svcPago).eq('id', ent.servicio_id).select('estado').maybeSingle()
     if (svcErr) throw new Error('No se pudo registrar el pago: ' + svcErr.message)
 
     const { error } = await db.from('entregas').update(patch).eq('id', ent.id)
@@ -3658,6 +3668,7 @@ export default function TecnicoApp() {
     // Notificar coordinadores
     const coords = await getCoordinadores()
     const mascota = ent.servicios?.mascotas?.nombre || 'mascota'
+    const parcial = svcTras?.estado === 'EN_PRODUCCION'
     const quedaPend = svcPago.valor_pagado != null ? Math.max(0, (Number(ent.servicios?.valor_total) || 0) - svcPago.valor_pagado) : 0
     const notaPlata = patch.cobro_monto != null
       ? ` Cobró ${fmt(patch.cobro_monto)} en ${patch.cobro_metodo}.`
@@ -3668,8 +3679,8 @@ export default function TecnicoApp() {
       para_personal_id: c.id,
       de_personal_id:   tecnico?.id,
       tipo:             'ENTREGA_COMPLETADA',
-      titulo:           'Entrega completada',
-      mensaje:          `${mascota} entregada a ${nombreCliente || ent.contacto_nombre || 'el cliente'}.${notaPlata}`,
+      titulo:           parcial ? 'Entrega parcial completada' : 'Entrega completada',
+      mensaje:          `${parcial ? `Recordatorios de ${mascota} entregados` : `${mascota} entregada`} a ${nombreCliente || ent.contacto_nombre || 'el cliente'}.${parcial ? ' Falta la planta.' : ''}${notaPlata}`,
       servicio_id:      ent.servicio_id,
     })))
 

@@ -8,6 +8,7 @@ import { X, Truck, MapPin, User, Calendar, MessageCircle, Download, Check, Alert
 import { esAliadoVip, VipBadge } from '@/components/servicio/VipAliado'
 import { PagoTag, PanelPagoAdicional, ResumenSaldoServicio } from '@/components/produccion/PagoAdicional'
 import { cargarPagoServicio } from '@/lib/pagoAdicionales'
+import { entregaVigente, entregaParcialHecha, esItemPlanta } from '@/lib/entregaParcial'
 
 // Las entregas preparadas antes del 23-nov traen copiadas las indicaciones de la recogida
 // (migr. 216 limpia las abiertas). Si lo guardado es exactamente eso, no es de la entrega.
@@ -28,6 +29,10 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
   // Datos cargados (fuente de verdad para los auto-fills)
   const [svc,        setSvc]        = useState(null)
   const [entrega,    setEntrega]    = useState(null)
+  // Compostaje en dos entregas (migr. 260): la de recordatorios ya hecha, y si la
+  // que se prepara ahora también dejará la planta pendiente.
+  const [parcialHecha, setParcialHecha] = useState(null)
+  const [seraParcial,  setSeraParcial]  = useState(false)
   const [items,      setItems]      = useState([])
   const [mensajeros, setMensajeros] = useState([])
   // Estado de pago de cada adicional y a quién le corresponde el saldo (REPORTE
@@ -121,21 +126,26 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
   async function cargar() {
     setLoading(true)
     try {
-      const [{ data: svcRaw, error: e1 }, { data: entData }, { data: itmsData }, { data: persData }] = await Promise.all([
+      const [{ data: svcRaw, error: e1 }, { data: entregas, error: e2 }, { data: itmsData }, { data: persData }, { data: sinTerminar }] = await Promise.all([
         db.from('servicios').select(
           'id, fecha_ingreso, fecha_listo, valor_total, valor_pagado, estado_pago, metodo_pago, ' +
           'direccion_recogida, barrio_recogida, ciudad_recogida, indicaciones_recogida, ' +
           'punto_recogida, mascota_id, plan_id, aliado_origen_id, ' +
           'datos_entrega_cliente, datos_entrega_recibidos_en'
         ).eq('id', servicioId).single(),
-        db.from('entregas').select('*').eq('servicio_id', servicioId).maybeSingle(),
+        db.from('entregas').select('*').eq('servicio_id', servicioId),
         db.from('servicio_recordatorios')
           .select('id, estado, origen, cantidad, precio_cobrado, recordatorios(nombre, categoria)')
           .eq('servicio_id', servicioId).neq('origen', 'REMOVIDO'),
         db.from('personal').select('id, nombre, apellido, rol_principal_id')
           .eq('activo', true).in('rol_principal_id', [2, 3]).order('nombre'),
+        db.rpc('fn_compostaje_sin_terminar', { p_servicio: servicioId }),
       ])
       if (e1) throw e1
+      // Sin saber qué entregas hay, guardar crearía una repetida.
+      if (e2) throw e2
+      const entData = entregaVigente(entregas || [])
+      const previa  = entregaParcialHecha(entregas || [])
 
       // Mascota
       let mascotaData = null
@@ -177,16 +187,19 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
       setSvc(svcData)
       recargarPago()   // informativo: si falla, el modal sigue con el saldo general
       setEntrega(entData)
+      setParcialHecha(previa)
+      setSeraParcial(sinTerminar === true)
       setItems(itmsData || [])
       setMensajeros(persData || [])
 
       // Determinar tipo: primero lo guardado, luego inferir del servicio
-      const tipo = entData?.tipo_entrega
+      // La entrega final hereda dirección y contacto de la de recordatorios.
+      const tipo = entData?.tipo_entrega || previa?.tipo_entrega
         || (svcRaw?.punto_recogida === 'CLINICA_ALIADA' && aliadoData ? 'ALIADO' : 'DOMICILIO')
       setTipoEntrega(tipo)
 
       // Rellenar campos según tipo y datos guardados
-      fillFromTipo(tipo, svcData, entData || null)
+      fillFromTipo(tipo, svcData, entData?.direccion_entrega ? entData : (previa || entData || null))
 
       // Resto de campos no relacionados al tipo
       if (entData) {
@@ -258,7 +271,7 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
           para_personal_id: mensajeroId,
           tipo:             'ENTREGA_ASIGNADA',
           titulo:           'Nueva entrega asignada',
-          mensaje:          `Entregar recordatorios de ${mascota?.nombre || 'mascota'}` +
+          mensaje:          `Entregar ${parcialHecha ? 'la planta' : 'recordatorios'} de ${mascota?.nombre || 'mascota'}` +
             `${cliente ? ` (${cliente.nombre} ${cliente.apellido})` : ''}. ` +
             `${direccionEntrega ? `Dir: ${direccionEntrega}` : ''}` +
             `${fechaProg ? ` · Fecha: ${fechaProg}` : ''}`,
@@ -316,7 +329,7 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
     const mascota = svc?.mascotas?.nombre || 'tu mascota'
     const dirRef = direccionEntrega || svc?.direccion_recogida || 'la registrada'
     const msg =
-      `¡Hola ${cliente.nombre}! 🐾\n\nTus recordatorios de *${mascota}* ya están listos.\n\n` +
+      `¡Hola ${cliente.nombre}! 🐾\n\n${parcialHecha ? `La planta de *${mascota}* ya está lista.` : `Tus recordatorios de *${mascota}* ya están listos.`}\n\n` +
       `¿Confirmamos la dirección de entrega: *${dirRef}*?\n` +
       `Si deseas otra dirección, cuéntanos. En Camino al Cielo te acompañamos 🕊️`
     window.open(waLink(cliente.whatsapp, msg), '_blank')
@@ -335,7 +348,7 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
           <div className="flex items-center gap-2">
             <Truck size={16} className="text-indigo-600" />
-            <span className="font-bold text-gray-900">Preparar entrega</span>
+            <span className="font-bold text-gray-900">{parcialHecha ? 'Preparar entrega final' : 'Preparar entrega'}</span>
             {svc && <span className="text-[12px] text-gray-400 ml-1">· {svc.mascotas?.nombre}</span>}
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400">
@@ -357,6 +370,19 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
                 {publicado
                   ? '¡Publicada! Ya aparece en la app de mensajeros y técnicos.'
                   : '¡Entrega configurada! Notificando al mensajero…'}
+              </div>
+            )}
+
+            {/* Compostaje en dos entregas (migr. 260) */}
+            {(parcialHecha || seraParcial) && (
+              <div className="p-3 rounded-xl text-[13px]" style={{ background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0' }}>
+                {parcialHecha && (
+                  <div>🌱 Los recordatorios ya se entregaron{parcialHecha.fecha_realizada
+                    ? ` el ${new Date(parcialHecha.fecha_realizada + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'long' })}` : ''}.</div>
+                )}
+                <div>{seraParcial
+                  ? 'La planta aún no está lista: al completar esta entrega, el servicio seguirá abierto como entrega parcial.'
+                  : 'Esta es la entrega final: al completarla se cierra el servicio.'}</div>
               </div>
             )}
 
@@ -607,14 +633,22 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
                   Ítems a entregar
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {items.filter(i => i.estado !== 'NA' && i.origen !== 'REMOVIDO').map(i => (
+                  {items.filter(i => i.estado !== 'NA' && i.origen !== 'REMOVIDO').map(i => {
+                    // Lo que NO va en esta visita: lo ya entregado, o la planta que falta.
+                    const nota = parcialHecha && i.estado === 'ENTREGADO' ? 'ya entregado'
+                      : seraParcial && esItemPlanta(i) ? 'va en la entrega final' : null
+                    return (
                     <span key={i.id}
                       className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full"
-                      style={{ background: '#D1FAE5', color: '#065F46', border: '1px solid #6EE7B7' }}>
+                      style={nota
+                        ? { background: '#F3F4F6', color: '#6B7280', border: '1px solid #E5E7EB' }
+                        : { background: '#D1FAE5', color: '#065F46', border: '1px solid #6EE7B7' }}>
                       {i.recordatorios?.nombre || 'Ítem'}{(i.cantidad || 1) > 1 ? ` ×${i.cantidad}` : ''}
+                      {nota && ` · ${nota}`}
                       {i.origen === 'ADICIONAL' && <PagoTag concepto={pago?.porItem?.[i.id]} />}
                     </span>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             )}

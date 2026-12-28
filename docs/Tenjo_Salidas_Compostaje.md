@@ -137,3 +137,9 @@ cat migrations/155_tenjo_salida_cubiculo_cupo.sql | ssh -i ~/.ssh/orbit_deploy \
 ```
 
 El frontend va por `git push` → Actions. **El backend no se toca en este cambio.**
+
+## Entrega parcial: recordatorios ahora, planta después (migración 260)
+
+Regla en BUSINESS_RULES RN060a. Orden: `260` → (con visto bueno) `260b`, que corrige 17 casos ya
+revisados → backend (`certificado-entrega.js`, por scp) → push del frontend. El frontend nuevo **no
+funciona sin la 260**: Producción y la app del mensajero leen `entrega_parcial_en`.

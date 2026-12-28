@@ -34,6 +34,7 @@ import { cargarRestosCalcicos, PanelRestosCalcicos } from '@/components/producci
 import { cargarPlantasCompets, idsDeEspecie, PanelEspeciePlanta } from '@/components/produccion/FiltroEspeciePlanta'
 import { PagoTag, PanelPagoAdicional, ResumenSaldoServicio } from '@/components/produccion/PagoAdicional'
 import { cargarPagoServicios } from '@/lib/pagoAdicionales'
+import { entregaVigente, faltaPlanta } from '@/lib/entregaParcial'
 
 const ESTADO_LABEL  = { PENDIENTE: 'Pendiente', EN_PROCESO: 'En proceso', LISTO: 'Listo', NA: 'N/A', ENTREGADO: 'Entregado' }
 const ESTADO_COLOR  = {
@@ -49,9 +50,11 @@ const ESTADOS_PROD = ['PENDIENTE', 'EN_PROCESO', 'LISTO']
 // único grupo que se produce mientras la mascota sigue en el cubículo; el resto
 // espera a que salga (migración 155) y ni siquiera tiene fecha límite todavía.
 // Se exige `=== true` a propósito: NULL es "no contestó" y cuenta como "al
-// final", no como anticipado.
+// final", no como anticipado. Con los recordatorios ya entregados (migr. 260)
+// deja de serlo: lo que falta es la planta.
 const esCompostajeAnticipado = svc =>
   svc?.planes?.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL' && svc?.recordatorios_anticipados === true
+    && !svc?.entrega_parcial_en
 
 // «×5» cuando el ítem tiene varias unidades (servicio o compra): sin esto el tablero
 // mostraba «Llavero» aunque fueran 5 y producción fabricaba uno.
@@ -369,14 +372,17 @@ function ModalItem({ item, personal, maquinas, fotos_ok, fotoCofre = null, onClo
 async function cargarEntregas(servicioIds = []) {
   const filas = await dbIn(
     'entregas',
-    'id, servicio_id, estado, mensajero_id, publicada_en, tomada_en, ' +
+    'id, servicio_id, estado, es_parcial, created_at, mensajero_id, publicada_en, tomada_en, ' +
     'cobro_monto, cobro_metodo, cobro_no_realizado_motivo, ' +
     'personal:mensajero_id ( nombre, apellido )',
     'servicio_id',
     servicioIds,
     q => q.neq('estado', 'PENDIENTE')
   )
-  return Object.fromEntries(filas.map(e => [e.servicio_id, e]))
+  // Puede haber dos por servicio (migr. 260): cuenta la vigente, no la parcial ya hecha.
+  const porServicio = {}
+  for (const e of filas) (porServicio[e.servicio_id] ||= []).push(e)
+  return Object.fromEntries(Object.entries(porServicio).map(([id, es]) => [id, entregaVigente(es)]))
 }
 
 // Línea de estado bajo el botón de entrega: dónde está parada la entrega y con quién.
@@ -473,7 +479,7 @@ function VistaPorServicio({ recordatorios, personal, maquinas, etapas = {}, entr
         // Compostaje que la familia pidió recibir al final: su plazo lo abre la
         // salida del cubículo, no las imágenes (migración 155).
         const esperaSalidaCubiculo = plan?.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL'
-          && servicio?.recordatorios_anticipados !== true
+          && (servicio?.recordatorios_anticipados !== true || !!servicio?.entrega_parcial_en)
         // Compets: la entrega principal es la del proceso (2-3 meses desde el
         // ingreso). La fecha límite de abajo es OTRA cosa: los recordatorios
         // anticipados, o la entrega final una vez salió del cubículo.
@@ -555,13 +561,22 @@ function VistaPorServicio({ recordatorios, personal, maquinas, etapas = {}, entr
 
             {/* Indicadores fotos + fecha límite de entrega */}
             <div className="flex flex-wrap gap-1.5 mb-2.5">
+              {!compra && faltaPlanta(servicio) && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full"
+                  title="La familia ya recibió los recordatorios. El servicio se cierra con la entrega de la planta."
+                  style={{ background: '#065F46', color: '#fff' }}>
+                  🌱 Entrega parcial {fmtCorta(new Date(servicio.entrega_parcial_en))} · falta la planta
+                </span>
+              )}
               {procCompets && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full"
                   title={[
                     `Ingreso del servicio: ${parseDate(servicio.fecha_ingreso)?.toLocaleDateString('es-CO', { day: 'numeric', month: 'long' })}`,
                     `El proceso Compets dura ${COMPETS_MESES.desde} a ${COMPETS_MESES.hasta} meses; la planta se entrega al terminar.`,
                     'Es la referencia de entrega del servicio. Las fotos NO cambian esta fecha.',
-                    esperaSalidaCubiculo
+                    servicio?.entrega_parcial_en
+                      ? 'Recordatorios: ya se entregaron. Falta la planta.'
+                      : esperaSalidaCubiculo
                       ? 'Recordatorios: se producen y entregan al final, con la planta.'
                       : 'Recordatorios anticipados: tienen su propio plazo (chip «Recordatorios máx»).',
                   ].join('\n')}
@@ -726,7 +741,7 @@ function VistaPorServicio({ recordatorios, personal, maquinas, etapas = {}, entr
                   onClick={() => onPrepararEntrega(sId)}
                   className="w-full mt-3 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[12px] font-bold text-white transition-all hover:opacity-90"
                   style={{ background: '#4F46E5' }}>
-                  <Truck size={13} /> {entregas[sId] ? 'Ver entrega' : 'Preparar entrega'}
+                  <Truck size={13} /> {entregas[sId] ? 'Ver entrega' : servicio?.entrega_parcial_en ? 'Preparar entrega final' : 'Preparar entrega'}
                 </button>
                 <EstadoEntrega ent={entregas[sId]} />
               </>
@@ -1257,7 +1272,7 @@ export default function Produccion() {
                             recolecta_tecnico, tiempo_produccion_dias, maquina_id,
                             maquinas_produccion ( id, nombre ) ),
             servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, fecha_listo, estado,
-                        recordatorios_anticipados,
+                        recordatorios_anticipados, entrega_parcial_en,
                         mascotas ( nombre, especie_id, especies ( nombre ) ),
                         planes ( nombre, codigo, tipo_proceso, dias_entrega_prometidos ),
                         aliados:aliado_origen_id ( vip ) )
@@ -1358,7 +1373,7 @@ export default function Produccion() {
                         recolecta_tecnico, tiempo_produccion_dias, maquina_id,
                         maquinas_produccion ( id, nombre ) ),
         servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, fecha_listo, estado,
-                    recordatorios_anticipados,
+                    recordatorios_anticipados, entrega_parcial_en,
                     mascotas ( nombre, especie_id, especies ( nombre ) ),
                     planes ( nombre, codigo, tipo_proceso, dias_entrega_prometidos ) )
       `)

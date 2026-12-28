@@ -58,7 +58,7 @@ export default function FichaServicio({ servicioId, onClose, onRecatValidada }) 
   const [svc, setSvc]           = useState(null)
   const [recogida, setRecogida] = useState(null)
   const [cf, setCf]             = useState(null)
-  const [entrega, setEntrega]   = useState(null)
+  const [entregas, setEntregas] = useState([])   // dos en un compostaje con entrega parcial (migr. 260)
   const [items, setItems]       = useState([])
   const [novedades, setNovedades] = useState([])
   const [contactos, setContactos] = useState([])
@@ -92,7 +92,7 @@ export default function FichaServicio({ servicioId, onClose, onRecatValidada }) 
           db.from('cuarto_frio')
             .select('nevera_codigo, posicion, estado, peso_kg, foto_ingreso_url, foto_pesaje_url, fecha_salida, created_at, fecha_ingreso_real, registrador:registrado_por(nombre, apellido)')
             .eq('servicio_id', servicioId),
-          db.from('entregas').select('*').eq('servicio_id', servicioId),
+          db.from('entregas').select('*').eq('servicio_id', servicioId).order('created_at'),
           db.from('servicio_recordatorios')
             .select('id, origen, estado, cantidad, precio_cobrado, recordatorios(nombre, precio_base, categoria)')
             .eq('servicio_id', servicioId).neq('origen', 'REMOVIDO'),
@@ -114,13 +114,16 @@ export default function FichaServicio({ servicioId, onClose, onRecatValidada }) 
         setContactos(ctRes.data || [])
         eleccionDeServicio(servicioId).then(p => { if (activo) setPlanta(p) }).catch(() => {})
         // Nombre del mensajero en query aparte (evita depender del hint de FK)
-        const ent = (enRes.data || [])[0] || null
-        if (ent?.mensajero_id) {
-          const { data: men } = await db.from('personal')
-            .select('nombre, apellido').eq('id', ent.mensajero_id).maybeSingle()
-          if (men) ent.mensajero_nombre = `${men.nombre || ''} ${men.apellido || ''}`.trim()
+        const ents = enRes.data || []
+        const idsMen = [...new Set(ents.map(e => e.mensajero_id).filter(Boolean))]
+        if (idsMen.length) {
+          const { data: men } = await db.from('personal').select('id, nombre, apellido').in('id', idsMen)
+          for (const e of ents) {
+            const p = (men || []).find(x => x.id === e.mensajero_id)
+            if (p) e.mensajero_nombre = `${p.nombre || ''} ${p.apellido || ''}`.trim()
+          }
         }
-        if (activo) setEntrega(ent)
+        if (activo) setEntregas(ents)
       } catch (e) {
         if (activo) setError(parsearErrorDB(e))
       } finally {
@@ -140,8 +143,10 @@ export default function FichaServicio({ servicioId, onClose, onRecatValidada }) 
     recogida?.foto_recogida_url && { url: recogida.foto_recogida_url, label: 'Identidad mascota (recogida)' },
     cf?.foto_ingreso_url        && { url: cf.foto_ingreso_url,        label: 'Ingreso cuarto frío' },
     cf?.foto_pesaje_url         && { url: cf.foto_pesaje_url,         label: 'Pesaje' },
-    entrega?.foto_entrega_url   && { url: entrega.foto_entrega_url,   label: 'Entrega' },
-    entrega?.foto_firma_url     && { url: entrega.foto_firma_url,     label: 'Firma de entrega' },
+    ...entregas.flatMap(e => [
+      e.foto_entrega_url && { url: e.foto_entrega_url, label: e.es_parcial ? 'Entrega parcial' : 'Entrega' },
+      e.foto_firma_url   && { url: e.foto_firma_url,   label: e.es_parcial ? 'Firma de entrega parcial' : 'Firma de entrega' },
+    ]),
   ].filter(Boolean)
 
   const datosEntregaCliente = svc?.datos_entrega_cliente && typeof svc.datos_entrega_cliente === 'object'
@@ -287,8 +292,10 @@ export default function FichaServicio({ servicioId, onClose, onRecatValidada }) 
             )}
 
             {/* Entrega */}
-            {(entrega || datosEntregaCliente.length > 0) && (
-              <Box icon={Truck} titulo="Entrega">
+            {(entregas.length || !datosEntregaCliente.length ? entregas : [null]).map((entrega, i) => (
+              <Box key={entrega?.id || 'cliente'} icon={Truck}
+                titulo={entrega?.es_parcial ? 'Entrega parcial · recordatorios'
+                  : entregas.some(e => e.es_parcial) ? 'Entrega final · planta' : 'Entrega'}>
                 <Dato label="Estado">{entrega?.estado ? entrega.estado.replace(/_/g, ' ').toLowerCase() : null}</Dato>
                 <Dato label="Tipo">{entrega?.tipo_entrega ? entrega.tipo_entrega.replace(/_/g, ' ').toLowerCase() : null}</Dato>
                 <Dato label="Mensajero">{entrega?.mensajero_nombre}</Dato>
@@ -307,7 +314,7 @@ export default function FichaServicio({ servicioId, onClose, onRecatValidada }) 
                 {(entrega?.valor_domicilio || 0) > 0 && <Dato label="Valor domicilio">{fmt(entrega.valor_domicilio)}</Dato>}
                 <Dato label="Indicaciones">{entrega?.indicaciones}</Dato>
                 <Dato label="Notas">{entrega?.notas}</Dato>
-                {datosEntregaCliente.length > 0 && (
+                {i === 0 && datosEntregaCliente.length > 0 && (
                   <div className="mt-1.5 rounded-lg bg-white border border-gray-200 px-2.5 py-1.5">
                     <div className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-1">Datos que dejó el cliente en el portal</div>
                     {datosEntregaCliente.map(([k, v]) => (
@@ -319,7 +326,7 @@ export default function FichaServicio({ servicioId, onClose, onRecatValidada }) 
                   </div>
                 )}
               </Box>
-            )}
+            ))}
 
             {/* Financiero */}
             <Box icon={CreditCard} titulo="Financiero">

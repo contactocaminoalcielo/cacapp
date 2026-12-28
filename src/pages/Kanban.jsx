@@ -11,6 +11,7 @@ import { filtrarPorBusqueda } from '@/lib/busqueda'
 import { db, dbTodo } from '@/lib/supabase'
 import { cargarItemsKanban } from '@/lib/lecturasOperativas'
 import { serviciosListosDesdeItems, ESTADOS_AUTOCORREGIBLES } from '@/lib/kanbanEstado'
+import { faltaPlanta } from '@/lib/entregaParcial'
 import { petEmoji, fmt, parsearErrorDB, today, parseDate, fmtDateTime, waLink, calcularEstadoVet, acompFijo, esCompets, estimadoCompets, COMPETS_MESES } from '@/lib/utils'
 import { ESTADO_COLOR, ESTADO_LABEL, FECHA_CORTE } from '@/lib/constants'
 import { etapaContacto, topeFotos } from '@/lib/imagenes'
@@ -334,8 +335,9 @@ const fmtDiaMes = d => parseDate(d)?.toLocaleDateString('es-CO', { day: '2-digit
 // único grupo que se produce mientras la mascota sigue en el cubículo; el resto
 // espera a la salida (migración 155). Se exige `=== true` a propósito: NULL es
 // "no contestó" y cuenta como "al final", no como anticipado.
+// Con los recordatorios ya entregados (migr. 260) deja de serlo: falta la planta.
 const esCompostajeAnticipado = s =>
-  s?.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL' && s?.recordatorios_anticipados === true
+  s?.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL' && s?.recordatorios_anticipados === true && !s?.entrega_parcial_en
 
 // Servicio ya entregado: su plazo dejó de correr el día de la entrega
 // (migración 185). `dias_para_vencer` queda congelado en los días hábiles entre
@@ -355,7 +357,7 @@ function explicaLimite(s, diasPlan) {
     l.push(`Entregado el ${largo(s.fecha_entrega_real)}: el conteo se detuvo ese día.`)
   // Compostaje individual que espera al final: el reloj lo abre la salida del
   // cubículo, no las imágenes (migración 155). Decirlo, o el tooltip miente.
-  if (s.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL' && s.recordatorios_anticipados !== true) {
+  if (s.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL' && !esCompostajeAnticipado(s)) {
     l.push('Cuenta desde que la mascota SALE del cubículo (Tenjo → Salidas),')
     l.push(diasPlan != null
       ? `+ ${diasPlan} días hábiles del plan ${s.plan}`
@@ -640,6 +642,8 @@ export default function Kanban() {
   // únicos que hay que producir mientras la mascota sigue en el cubículo. El
   // resto espera a la salida y su fecha límite ni siquiera existe (migr. 155).
   const [soloAnticipados, setSoloAnticipados] = useState(false)
+  // Compostajes con los recordatorios ya entregados y la planta pendiente (migr. 260).
+  const [soloParcial, setSoloParcial] = useState(false)
   // Solo las mascotas que llegan de una veterinaria VIP (mismo criterio que
   // pinta la tarjeta de dorado: `esAliadoVip` entiende las formas de v_kanban).
   const [soloVip, setSoloVip] = useState(false)
@@ -2558,8 +2562,17 @@ export default function Kanban() {
   async function cambiarEstado(servicioId, nuevoEstado) {
     setServicios(prev => prev.map(s => s.servicio_id === servicioId ? { ...s, estado: nuevoEstado } : s))
     if (selected?.servicio_id === servicioId) setSelected(prev => ({ ...prev, estado: nuevoEstado }))
-    const { error: err } = await db.from('servicios').update({ estado: nuevoEstado }).eq('id', servicioId)
+    const { data: tras, error: err } = await db.from('servicios').update({ estado: nuevoEstado }).eq('id', servicioId)
+      .select('estado, entrega_parcial_en, fecha_limite_entrega').maybeSingle()
     if (err) { await showAlert(parsearErrorDB(err), { title: 'Error' }); cargar(); return }
+    // Compostaje sin terminar: la base no lo cierra, lo deja en producción como
+    // entrega parcial (migr. 260). La pantalla sigue lo que quedó guardado.
+    const quedoParcial = nuevoEstado === 'ENTREGADO' && tras?.estado === 'EN_PRODUCCION'
+    if (quedoParcial) {
+      const upd = { ...tras, dias_para_vencer: null }
+      setServicios(prev => prev.map(s => s.servicio_id === servicioId ? { ...s, ...upd } : s))
+      if (selected?.servicio_id === servicioId) setSelected(prev => (prev ? { ...prev, ...upd } : prev))
+    }
     // Al entregar, la DB pasa los ítems LISTOS a ENTREGADO (migr. 195): se
     // releen para que el modal abierto no los siga mostrando en LISTO.
     if (nuevoEstado === 'ENTREGADO' && selected?.servicio_id === servicioId) {
@@ -2568,6 +2581,9 @@ export default function Kanban() {
         .eq('servicio_id', servicioId).neq('origen', 'REMOVIDO')
       if (recs) setRecordatorios(recs)
     }
+    if (quedoParcial) await showAlert(
+      'La mascota sigue en compostaje y la planta no está lista. Se registró la entrega de los recordatorios y el servicio sigue abierto hasta entregar la planta.',
+      { title: 'Quedó como entrega parcial' })
   }
 
   // Tras registrar/anular/realizar un traslado o devolver plata (migr. 246): la
@@ -2714,11 +2730,20 @@ export default function Kanban() {
       // Asignar aquí también saca la entrega del pool: sin pasarla a ASIGNADA se
       // quedaba en PENDIENTE (el cascarón del trigger) y no aparecía en la app
       // del mensajero, que solo lista ASIGNADA/EN_CAMINO.
-      if (mensajeroId)
-        await db.from('entregas')
+      if (mensajeroId) {
+        const { data: abiertas, error: errEnt } = await db.from('entregas')
           .update({ mensajero_id: mensajeroId, estado: 'ASIGNADA' })
           .eq('servicio_id', selected.servicio_id)
           .in('estado', ['PENDIENTE', 'DISPONIBLE'])
+          .select('id')
+        if (errEnt) throw errEnt
+        // Tras una entrega parcial no queda fila abierta: la final es una nueva.
+        if (!abiertas?.length && selected.entrega_parcial_en) {
+          const { error: errNueva } = await db.from('entregas')
+            .insert({ servicio_id: selected.servicio_id, mensajero_id: mensajeroId, estado: 'ASIGNADA' })
+          if (errNueva) throw errNueva
+        }
+      }
       setServicios(prev => prev.map(s => s.servicio_id === selected.servicio_id ? { ...s, estado: 'EN_ENTREGA' } : s))
       setSelected(prev => ({ ...prev, estado: 'EN_ENTREGA' })); setMensajeroId('')
     } catch (e) { await showAlert(parsearErrorDB(e), { title: 'Error', variant: 'danger' }) }
@@ -3061,6 +3086,7 @@ export default function Kanban() {
     // Solo los compostajes que se producen YA porque la familia los pidió
     // anticipados (el resto no se toca hasta que la mascota salga del cubículo)
     if (soloAnticipados && !esCompostajeAnticipado(s)) return false
+    if (soloParcial && !faltaPlanta(s)) return false
     // Solo las de veterinaria VIP. Se reusa `esAliadoVip` a propósito: si aquí
     // se leyera `s.aliado_vip` a pelo, el filtro y el dorado de la tarjeta
     // podrían discrepar el día que cambie de dónde sale el dato.
@@ -3115,6 +3141,7 @@ export default function Kanban() {
     if (soloConImagenes && !s.fecha_imagenes_recibidas)           setSoloConImagenes(false)
     if (soloPqr && !(s.pqr_n > 0))                                setSoloPqr(false)
     if (soloAnticipados && !esCompostajeAnticipado(s))            setSoloAnticipados(false)
+    if (soloParcial && !faltaPlanta(s))                           setSoloParcial(false)
     if (soloVip && !esAliadoVip(s))                               setSoloVip(false)
     if (soloRestos && !s.restos_calcicos)                         setSoloRestos(false)
     if (idsPlanta && !idsPlanta.has(String(s.servicio_id)))       setFiltroPlanta('')
@@ -3718,6 +3745,20 @@ export default function Kanban() {
             Anticipados
           </button>
 
+          {/* Compostajes en dos entregas: recordatorios hechos, planta pendiente.
+              Llevan meses abiertos: con «Solo hoy» puesto no saldría ninguno. */}
+          <button
+            onClick={() => { if (!soloParcial) setSoloHoy(false); setSoloParcial(v => !v) }}
+            title={soloParcial
+              ? 'Mostrando solo los compostajes con la planta pendiente — clic para ver todos'
+              : 'Mostrar solo los compostajes con los recordatorios entregados y la planta pendiente'}
+            className={`flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-bold border transition-all ${soloParcial ? 'text-white border-transparent shadow-sm' : 'text-gray-600 bg-white border-gray-200 hover:bg-gray-50'}`}
+            style={soloParcial ? { background: '#065F46' } : {}}
+          >
+            <Truck size={13} />
+            Entrega parcial
+          </button>
+
           {/* Solo las mascotas de veterinaria VIP. La estrella va en el oro de
               la marca cuando está apagado y en blanco cuando filtra: sobre el
               fondo dorado activo, el dorado de `VipStar` desaparecería. */}
@@ -4213,6 +4254,13 @@ export default function Kanban() {
                                   <span className="truncate">{t.corto}</span>
                                 </div>
                               ))}
+                              {faltaPlanta(s) && (
+                                <div className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full mb-2 mr-1 text-white"
+                                  style={{ background: '#065F46' }}
+                                  title="La familia ya recibió los recordatorios. El servicio se cierra con la entrega de la planta.">
+                                  <Truck size={9} /> Entrega parcial {fmtDiaMes(s.entrega_parcial_en)} · falta la planta
+                                </div>
+                              )}
                               {al && (
                                 <div className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full mb-2 ${al === 'vencido' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}
                                   title={explicaLimite(s, diasDelPlan(s))}>
@@ -4487,6 +4535,11 @@ export default function Kanban() {
             {/* Cabecera: estado + fechas */}
             <div className="flex flex-wrap items-center gap-3">
               <EstadoBadge estado={selected.estado} />
+              {faltaPlanta(selected) && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full text-white" style={{ background: '#065F46' }}>
+                  <Truck size={11} /> Entrega parcial {fmtDiaMes(selected.entrega_parcial_en)} · falta la planta
+                </span>
+              )}
               {/* `selected` viene de v_kanban (aliado_vip); si el detalle ya cargó
                   el aliado, esa también sirve — el helper entiende las dos. */}
               {(esAliadoVip(selected) || esAliadoVip({ aliado: aliadoHorario })) && <VipBadge />}
@@ -5388,7 +5441,7 @@ export default function Kanban() {
             </div>
 
             {/* ── Resumen de la entrega: horas, evidencia y certificado firmado ── */}
-            {['EN_ENTREGA', 'ENTREGADO'].includes(selected.estado) && (
+            {(['EN_ENTREGA', 'ENTREGADO'].includes(selected.estado) || selected.entrega_parcial_en) && (
               <ResumenEntrega servicioId={selected.servicio_id} />
             )}
 
@@ -5398,7 +5451,7 @@ export default function Kanban() {
                 onClick={() => { setModalEntrega(selected.servicio_id); setSelected(null) }}
                 className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-[13px] font-bold transition-all hover:opacity-90"
                 style={{ background: '#4F46E5', color: '#fff' }}>
-                <Truck size={14} /> Preparar entrega
+                <Truck size={14} /> {selected.entrega_parcial_en ? 'Preparar entrega final' : 'Preparar entrega'}
               </button>
             )}
 
@@ -5428,7 +5481,8 @@ export default function Kanban() {
               const antic = selected.recordatorios_anticipados === true
               const est = estimadoCompets(selected.fecha_ingreso)
               const corta = d => d?.toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' })
-              const puede = (esAdmin || rol === 'COORDINADOR') && !['ENTREGADO', 'CANCELADO'].includes(selected.estado)
+              const parcialEn = selected.entrega_parcial_en
+              const puede = (esAdmin || rol === 'COORDINADOR') && !parcialEn && !['ENTREGADO', 'CANCELADO'].includes(selected.estado)
               return (
                 <div className="rounded-xl border-2 px-3 py-2.5 space-y-2"
                   style={{ borderColor: antic ? '#86EFAC' : '#FDE68A', background: antic ? '#F0FFF4' : '#FFFBEB' }}>
@@ -5450,12 +5504,16 @@ export default function Kanban() {
                     <span className="text-base">{antic ? '⚡' : '⏳'}</span>
                     <div className="flex-1 min-w-0">
                       <div className="text-[11px] font-bold" style={{ color: antic ? '#15803D' : '#92400E' }}>
-                        {antic ? 'Recordatorios ANTICIPADOS (pedidos antes de terminar el proceso)'
+                        {parcialEn ? `Recordatorios ENTREGADOS el ${corta(new Date(parcialEn))}`
+                          : antic ? 'Recordatorios ANTICIPADOS (pedidos antes de terminar el proceso)'
                           : selected.recordatorios_anticipados === false ? 'Recordatorios al final, con la planta'
                           : 'Recordatorios al final (la familia no pidió anticipados)'}
                       </div>
                       <div className="text-[10px]" style={{ color: antic ? '#166534' : '#78350F' }}>
-                        {antic
+                        {parcialEn
+                          ? (selected.estado === 'ENTREGADO' ? 'La planta se entregó después, en la entrega final.'
+                              : 'Falta la planta. Su plazo se abre al salir del cubículo.')
+                          : antic
                           ? (selected.fecha_limite_entrega
                               ? `Plazo propio de los recordatorios: ${parseDate(selected.fecha_limite_entrega)?.toLocaleDateString('es-CO')}.`
                               : 'Su plazo arranca cuando lleguen las fotos.')

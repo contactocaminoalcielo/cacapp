@@ -79,6 +79,12 @@ RN057. Una entrega no puede cerrarse sin evidencia o confirmación.
 RN058. Si hay devolución de cenizas, la entrega debe validar que el componente correspondiente esté listo.
 RN059. Si hay recordatorios personalizados, la entrega debe validar que estén completos o documentar entrega parcial.
 RN060. Una entrega parcial debe quedar registrada con pendientes claros.
+RN060a. **El compostaje individual puede tener dos entregas** (migración 260): recordatorios primero y
+planta al final. Si se marca `ENTREGADO` con la mascota aún en el cubículo y sin ninguna «Planta
+compostaje» lista, la base lo devuelve a `EN_PRODUCCION`, sella `servicios.entrega_parcial_en` y marca
+esa entrega con `es_parcial`. No es un estado nuevo: es una etiqueta. El plazo de la entrega final se
+abre al salir del cubículo (RN085). La encuesta, la condolencia y la oferta posterior salen solo con la
+entrega final. Si la planta ya está lista, cierra normal aunque nadie haya liberado el cubículo.
 
 ## I. Veterinarias aliadas
 RN061. Una veterinaria puede referir múltiples servicios.

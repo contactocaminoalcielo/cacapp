@@ -9,23 +9,32 @@ import { Truck, Clock, FileText, Camera, Pen } from 'lucide-react'
 // Solo tiene sentido cuando la entrega arrancó — en PENDIENTE (el cascarón que
 // crea el trigger al nacer el servicio) no hay nada que contar.
 // Usado en el modal del Kanban; pensado para reusarse en la ficha del servicio.
+// Un compostaje puede tener dos entregas (migr. 260): recordatorios y planta.
 export default function ResumenEntrega({ servicioId }) {
-  const [ent, setEnt]     = useState(undefined)   // undefined = cargando · null = sin entrega
-  const [gen, setGen]     = useState(false)
-  const [error, setError] = useState('')
+  const [entregas, setEntregas] = useState([])
 
   useEffect(() => {
     let activo = true
-    setEnt(undefined); setError('')
+    setEntregas([])
     db.from('entregas')
       .select('*, personal:mensajero_id ( nombre, apellido )')
       .eq('servicio_id', servicioId)
-      .maybeSingle()
-      .then(({ data }) => { if (activo) setEnt(data || null) })
+      .neq('estado', 'PENDIENTE')
+      .order('created_at')
+      .then(({ data }) => { if (activo) setEntregas(data || []) })
     return () => { activo = false }
   }, [servicioId])
 
-  if (ent === undefined || !ent || ent.estado === 'PENDIENTE') return null
+  const hayParcial = entregas.some(e => e.es_parcial)
+  return entregas.map(ent => (
+    <UnaEntrega key={ent.id} ent={ent} servicioId={servicioId}
+      titulo={ent.es_parcial ? 'Entrega parcial · recordatorios' : hayParcial ? 'Entrega final · planta' : 'Entrega'} />
+  ))
+}
+
+function UnaEntrega({ ent, servicioId, titulo }) {
+  const [gen, setGen]     = useState(false)
+  const [error, setError] = useState('')
 
   const quien = ent.personal ? `${ent.personal.nombre} ${ent.personal.apellido}`.trim() : null
   const hhmm  = (ts) => { try { return new Date(ts).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) } catch (_) { return null } }
@@ -84,7 +93,7 @@ export default function ResumenEntrega({ servicioId }) {
   return (
     <div className="rounded-xl border p-3 space-y-2.5" style={{ borderColor: '#DDD6FE', background: '#FAF9FF' }}>
       <div className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: '#5B21B6' }}>
-        <Truck size={11} /> Entrega
+        <Truck size={11} /> {titulo}
       </div>
 
       {/* Línea de tiempo */}

@@ -158,7 +158,7 @@ ${(fisicos.length || digitales.length) ? `
   ${digitales.length ? `<div class="sub">Enviados digitalmente <span>${digitales.length}</span> <i>no requieren entrega física</i></div>${lista(digitales, 'dig')}` : ''}
 </div>` : ''}
 
-${(plantas?.eleccion || extras.length) ? `
+${!entrega?.es_parcial && (plantas?.eleccion || extras.length) ? `
 <div class="bloque">
   <div class="sec">Plantas del compostaje</div>
   <div class="grid2">
