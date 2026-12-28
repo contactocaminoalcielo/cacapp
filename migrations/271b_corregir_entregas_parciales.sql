@@ -1,7 +1,7 @@
 -- ============================================================================
--- 260b — Corrige los 17 compostajes que recibieron los recordatorios y quedaron
+-- 271b — Corrige los 17 compostajes que recibieron los recordatorios y quedaron
 -- en ENTREGADO (6) o estacionados en EN_ENTREGA (11) con la planta pendiente.
--- Lista revisada el 28-dic-2026. REQUIERE la 260. Solo correr con el visto bueno
+-- Lista revisada el 28-dic-2026. REQUIERE la 271. Solo correr con el visto bueno
 -- de David. Los ids van escritos a propósito: no arrastra casos nuevos.
 -- Si alguno cambió desde la revisión (ya cerró, salió del cubículo, su entrega no
 -- está hecha), se lo salta y lo dice. Se puede correr dos veces.

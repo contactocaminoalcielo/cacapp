@@ -29,7 +29,7 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
   // Datos cargados (fuente de verdad para los auto-fills)
   const [svc,        setSvc]        = useState(null)
   const [entrega,    setEntrega]    = useState(null)
-  // Compostaje en dos entregas (migr. 260): la de recordatorios ya hecha, y si la
+  // Compostaje en dos entregas (migr. 271): la de recordatorios ya hecha, y si la
   // que se prepara ahora también dejará la planta pendiente.
   const [parcialHecha, setParcialHecha] = useState(null)
   const [seraParcial,  setSeraParcial]  = useState(false)
@@ -373,7 +373,7 @@ export default function ModalPreparaEntrega({ servicioId, onClose, onGuardado })
               </div>
             )}
 
-            {/* Compostaje en dos entregas (migr. 260) */}
+            {/* Compostaje en dos entregas (migr. 271) */}
             {(parcialHecha || seraParcial) && (
               <div className="p-3 rounded-xl text-[13px]" style={{ background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0' }}>
                 {parcialHecha && (

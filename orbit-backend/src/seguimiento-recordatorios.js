@@ -40,7 +40,10 @@ export async function cargarConfigSeguimiento() {
 
 /** Todo lo que hace falta de cada servicio, en UNA consulta. Se le agrega el WHERE. */
 const LECTURA = `
-  SELECT s.id AS servicio_id, s.estado, s.recordatorios_anticipados, p.tipo_proceso,
+  SELECT s.id AS servicio_id, s.recordatorios_anticipados, p.tipo_proceso,
+         -- Compostaje con los recordatorios ya entregados y la planta pendiente
+         -- (migr. 271): esta página es la de los recordatorios, y esos ya llegaron.
+         CASE WHEN x.parcial THEN 'ENTREGADO' ELSE s.estado END AS estado, x.parcial,
          m.nombre AS mascota, c.whatsapp,
          TRIM(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) AS propietario,
          e.estado AS entrega_estado, e.tomada_en, e.aceptada_en,
@@ -72,7 +75,11 @@ const LECTURA = `
     JOIN public.mascotas m      ON m.id_mascota = s.mascota_id
     LEFT JOIN public.clientes c ON c.id_cliente = m.cliente_id
     LEFT JOIN public.planes p   ON p.id = s.plan_id
-    LEFT JOIN public.entregas e ON e.servicio_id = s.id
+   CROSS JOIN LATERAL (SELECT s.entrega_parcial_en IS NOT NULL
+                          AND s.estado NOT IN ('ENTREGADO', 'CANCELADO') AS parcial) x
+    -- Puede haber dos entregas (migr. 271): una sola fila por servicio.
+    LEFT JOIN LATERAL (SELECT * FROM public.entregas en WHERE en.servicio_id = s.id
+                        ORDER BY (x.parcial AND en.es_parcial) DESC, en.created_at DESC LIMIT 1) e ON true
     LEFT JOIN public.seguimiento_recordatorios sg ON sg.servicio_id = s.id`
 
 const leer = async (donde, params) => (await pool.query(`${LECTURA} ${donde}`, params)).rows
@@ -182,6 +189,8 @@ async function enviar(d, n, cfg, personalId = null) {
 async function procesar(d, cfg, r, { enHorario }) {
   if (d.estado === 'CANCELADO') return { motivo: 'cancelado' }
   const { cumplidas } = await sincronizar(d, r)
+  // El último aviso dice «con esto finaliza tu pedido»: espera a la planta.
+  if (d.parcial) return { motivo: 'entrega_parcial' }
   if (!enHorario) return { motivo: 'fuera_de_horario' }
   const actual = etapaActual(cumplidas)
   const vencida = (actual === 6 && d.ruta_vieja === true) || (actual === 7 && d.entrega_vieja === true)
@@ -373,7 +382,8 @@ const festivosDesde = async dia => (await pool.query(
 const entregaDe = async servicioId => {
   const { rows: [e] } = await pool.query(
     `SELECT foto_entrega_url AS foto, hora_realizada IS NOT NULL AS con_hora
-       FROM public.entregas WHERE servicio_id = $1 AND estado = 'ENTREGADA'`, [servicioId])
+       FROM public.entregas WHERE servicio_id = $1 AND estado = 'ENTREGADA'
+      ORDER BY created_at DESC LIMIT 1`, [servicioId])
   const foto = e?.foto && FOTO_ENTREGA.test(e.foto) && !e.foto.includes('..') ? e.foto : null
   return { foto, conHora: !!e?.con_hora }
 }
@@ -398,7 +408,7 @@ export async function fotoEntregaSeguimiento({ codigo }) {
   if (!CODIGO.test(cod) || !reglas(await cargarConfigSeguimiento()).fotoEntrega) return { status: 404 }
   const { rows: [s] } = await pool.query(
     `SELECT s.id FROM public.seguimiento_recordatorios sg JOIN public.servicios s ON s.id = sg.servicio_id
-      WHERE sg.codigo = $1 AND s.estado = 'ENTREGADO'`, [cod])
+      WHERE sg.codigo = $1 AND (s.estado = 'ENTREGADO' OR s.entrega_parcial_en IS NOT NULL)`, [cod])
   const url = s && (await entregaDe(s.id)).foto
   return url ? reducir(url, { width: 1000, height: 1000, fit: 'inside', withoutEnlargement: true }) : { status: 404 }
 }
@@ -425,7 +435,7 @@ export async function datosSeguimiento({ codigo }) {
     itemsDe(d.servicio_id), festivosDesde(diaBogota(d.recibidas_en)), entregaDe(d.servicio_id)])
   return { status: 200, body: { ok: true, ...vistaPublica({
     mascota: d.mascota, estado: d.estado, plazo: d.plazo, cumplidas, fechas, items, foto: !!fotoDe(items),
-    tipo: d.tipo_proceso, anticipados: d.recordatorios_anticipados, festivos, entrega: { foto: r.fotoEntrega && entrega.foto, conHora: entrega.conHora },
+    parcial: d.parcial, tipo: d.tipo_proceso, anticipados: d.recordatorios_anticipados, festivos, entrega: { foto: r.fotoEntrega && entrega.foto, conHora: entrega.conHora },
   }) } }
 }
 

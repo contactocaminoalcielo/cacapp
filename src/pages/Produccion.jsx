@@ -50,7 +50,7 @@ const ESTADOS_PROD = ['PENDIENTE', 'EN_PROCESO', 'LISTO']
 // único grupo que se produce mientras la mascota sigue en el cubículo; el resto
 // espera a que salga (migración 155) y ni siquiera tiene fecha límite todavía.
 // Se exige `=== true` a propósito: NULL es "no contestó" y cuenta como "al
-// final", no como anticipado. Con los recordatorios ya entregados (migr. 260)
+// final", no como anticipado. Con los recordatorios ya entregados (migr. 271)
 // deja de serlo: lo que falta es la planta.
 const esCompostajeAnticipado = svc =>
   svc?.planes?.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL' && svc?.recordatorios_anticipados === true
@@ -379,7 +379,7 @@ async function cargarEntregas(servicioIds = []) {
     servicioIds,
     q => q.neq('estado', 'PENDIENTE')
   )
-  // Puede haber dos por servicio (migr. 260): cuenta la vigente, no la parcial ya hecha.
+  // Puede haber dos por servicio (migr. 271): cuenta la vigente, no la parcial ya hecha.
   const porServicio = {}
   for (const e of filas) (porServicio[e.servicio_id] ||= []).push(e)
   return Object.fromEntries(Object.entries(porServicio).map(([id, es]) => [id, entregaVigente(es)]))

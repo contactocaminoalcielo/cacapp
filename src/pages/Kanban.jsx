@@ -335,7 +335,7 @@ const fmtDiaMes = d => parseDate(d)?.toLocaleDateString('es-CO', { day: '2-digit
 // único grupo que se produce mientras la mascota sigue en el cubículo; el resto
 // espera a la salida (migración 155). Se exige `=== true` a propósito: NULL es
 // "no contestó" y cuenta como "al final", no como anticipado.
-// Con los recordatorios ya entregados (migr. 260) deja de serlo: falta la planta.
+// Con los recordatorios ya entregados (migr. 271) deja de serlo: falta la planta.
 const esCompostajeAnticipado = s =>
   s?.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL' && s?.recordatorios_anticipados === true && !s?.entrega_parcial_en
 
@@ -642,7 +642,7 @@ export default function Kanban() {
   // únicos que hay que producir mientras la mascota sigue en el cubículo. El
   // resto espera a la salida y su fecha límite ni siquiera existe (migr. 155).
   const [soloAnticipados, setSoloAnticipados] = useState(false)
-  // Compostajes con los recordatorios ya entregados y la planta pendiente (migr. 260).
+  // Compostajes con los recordatorios ya entregados y la planta pendiente (migr. 271).
   const [soloParcial, setSoloParcial] = useState(false)
   // Solo las mascotas que llegan de una veterinaria VIP (mismo criterio que
   // pinta la tarjeta de dorado: `esAliadoVip` entiende las formas de v_kanban).
@@ -2566,7 +2566,7 @@ export default function Kanban() {
       .select('estado, entrega_parcial_en, fecha_limite_entrega').maybeSingle()
     if (err) { await showAlert(parsearErrorDB(err), { title: 'Error' }); cargar(); return }
     // Compostaje sin terminar: la base no lo cierra, lo deja en producción como
-    // entrega parcial (migr. 260). La pantalla sigue lo que quedó guardado.
+    // entrega parcial (migr. 271). La pantalla sigue lo que quedó guardado.
     const quedoParcial = nuevoEstado === 'ENTREGADO' && tras?.estado === 'EN_PRODUCCION'
     if (quedoParcial) {
       const upd = { ...tras, dias_para_vencer: null }

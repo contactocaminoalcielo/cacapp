@@ -108,7 +108,7 @@ async function cobroPropietario(servicioId) {
 }
 
 // ¿Este papel es de la entrega de recordatorios, con la planta aún pendiente?
-// La hecha ya trae la marca (migr. 260); la que apenas se prepara se pregunta con
+// La hecha ya trae la marca (migr. 271); la que apenas se prepara se pregunta con
 // la misma regla que usará la base al cerrarla. Sin red: se imprime como siempre.
 async function esEntregaParcial(svc, entrega) {
   if (entrega?.es_parcial) return true
@@ -330,7 +330,7 @@ export async function generarCertificadoEntregaLocal({ svc, entrega, mensajero, 
   // comprar más (migración 149). Lo que se entrega también son plantas, así que
   // tienen que quedar escritas acá: sin esto el certificado decía que se
   // entregaron los recordatorios del plan y callaba las plantas.
-  // En la entrega parcial todavía no hay planta que recibir (migr. 260).
+  // En la entrega parcial todavía no hay planta que recibir (migr. 271).
   if (!entrega?.es_parcial && (plantaEleccion || plantasExtra.length)) {
     sec('PLANTAS DEL COMPOSTAJE')
     const especie = plantaEleccion?.planta_nombre || plantaEleccion?.plantas?.nombre || null

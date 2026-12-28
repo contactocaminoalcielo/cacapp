@@ -1219,7 +1219,7 @@ function entregaDeCompraComoServicio(e) {
 }
 
 function MarcaCompraEntrega({ ent }) {
-  // Segunda entrega de un compostaje: los recordatorios ya los tiene la familia (migr. 260).
+  // Segunda entrega de un compostaje: los recordatorios ya los tiene la familia (migr. 271).
   if (ent?.servicios?.entrega_parcial_en && !ent.es_parcial) return (
     <div className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full mb-2"
       style={{ background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0' }}>
@@ -3418,7 +3418,7 @@ export default function TecnicoApp() {
     const previo = i => estadoHoy[i.id] || i.estadoPrevio
 
     // El servicio PRIMERO y en un solo update (estado + plata).
-    // La base decide si esto cierra el servicio o es una entrega parcial (migr. 260).
+    // La base decide si esto cierra el servicio o es una entrega parcial (migr. 271).
     const { data: svcTras, error: svcErr } = await db.from('servicios').update(svcPago).eq('id', ent.servicio_id).select('estado').maybeSingle()
     if (svcErr) throw new Error('No se pudo registrar el pago: ' + svcErr.message)
 
@@ -3631,7 +3631,7 @@ export default function TecnicoApp() {
     // El servicio va PRIMERO y en un solo update (estado + plata): si se cae la
     // señal entre las dos escrituras, lo que no puede perderse es el dinero. El
     // mensajero reintenta, el saldo se relee y ya no se vuelve a sumar.
-    // La base decide si esto cierra el servicio o es una entrega parcial (migr. 260).
+    // La base decide si esto cierra el servicio o es una entrega parcial (migr. 271).
     const { data: svcTras, error: svcErr } = await db.from('servicios').update(svcPago).eq('id', ent.servicio_id).select('estado').maybeSingle()
     if (svcErr) throw new Error('No se pudo registrar el pago: ' + svcErr.message)
 

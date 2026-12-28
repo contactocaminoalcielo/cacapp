@@ -9,7 +9,7 @@ import { Truck, Clock, FileText, Camera, Pen } from 'lucide-react'
 // Solo tiene sentido cuando la entrega arrancó — en PENDIENTE (el cascarón que
 // crea el trigger al nacer el servicio) no hay nada que contar.
 // Usado en el modal del Kanban; pensado para reusarse en la ficha del servicio.
-// Un compostaje puede tener dos entregas (migr. 260): recordatorios y planta.
+// Un compostaje puede tener dos entregas (migr. 271): recordatorios y planta.
 export default function ResumenEntrega({ servicioId }) {
   const [entregas, setEntregas] = useState([])
 

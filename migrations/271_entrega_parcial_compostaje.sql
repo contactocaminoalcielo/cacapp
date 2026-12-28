@@ -1,5 +1,5 @@
 -- ============================================================================
--- 260 — Entrega parcial del compostaje individual: recordatorios ahora, planta después
+-- 271 — Entrega parcial del compostaje individual: recordatorios ahora, planta después
 -- ----------------------------------------------------------------------------
 -- Cuando la familia recibe los recordatorios antes de que termine el compostaje,
 -- el servicio quedaba ENTREGADO (o estacionado en EN_ENTREGA) y se perdía el
@@ -22,6 +22,9 @@
 -- oferta posterior: salen con la entrega final. El aviso para elegir la planta
 -- sí sale, porque excluye ENTREGADO.
 --
+-- Aplicada en producción el 28-dic-2026 con el número 260, que ya estaba tomado en
+-- main: por eso los comentarios de las columnas en la base dicen «migr. 260».
+--
 -- El archivo NO corrige los servicios que ya están así: eso va aparte, revisado.
 -- Trae su propio BEGIN/COMMIT: para ensayar, quitarle el COMMIT a una copia.
 -- Orden: migración ANTES que el frontend (Producción y TecnicoApp leen la columna).
@@ -35,9 +38,9 @@ ALTER TABLE public.servicios ADD COLUMN IF NOT EXISTS entrega_parcial_en timesta
 ALTER TABLE public.entregas  ADD COLUMN IF NOT EXISTS es_parcial boolean NOT NULL DEFAULT false;
 
 COMMENT ON COLUMN public.servicios.entrega_parcial_en IS
-  'Compostaje individual: cuándo se entregaron los recordatorios con la planta aún pendiente (migr. 260). NULL = no hubo entrega parcial.';
+  'Compostaje individual: cuándo se entregaron los recordatorios con la planta aún pendiente (migr. 271). NULL = no hubo entrega parcial.';
 COMMENT ON COLUMN public.entregas.es_parcial IS
-  'Entregó los recordatorios pero no cerró el servicio: falta la planta (migr. 260).';
+  'Entregó los recordatorios pero no cerró el servicio: falta la planta (migr. 271).';
 
 -- ── La pregunta, en un solo sitio (también la usa el modal de entrega) ───────
 CREATE OR REPLACE FUNCTION public.fn_compostaje_sin_terminar(p_servicio uuid)

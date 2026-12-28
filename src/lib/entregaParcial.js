@@ -1,4 +1,4 @@
-// Entrega parcial del compostaje individual (migr. 260): la familia recibe los
+// Entrega parcial del compostaje individual (migr. 271): la familia recibe los
 // recordatorios y la planta queda para una segunda entrega. Sin imports, para
 // poder probarlo con node.
 

@@ -42,6 +42,13 @@ test('solo digitales, o solo lo que recoge el técnico: sin seguimiento', () => 
   assert.equal(llevaSeguimiento(null), false)
 })
 
+test('entrega parcial: los recordatorios llegaron y la planta sigue pendiente', () => {
+  assert.equal(estadoPieza({ planta: true, estado: 'PENDIENTE' }, 7, true), 'en_proceso')
+  assert.equal(estadoPieza({ planta: true, estado: 'LISTO' }, 7, true), 'listo')
+  assert.equal(estadoPieza({ planta: true, estado: 'PENDIENTE' }, 7), 'entregado')   // entrega final
+  assert.equal(estadoPieza({ estado: 'PENDIENTE' }, 7, true), 'entregado')
+})
+
 test('las etapas siguen el estado real', () => {
   const p = [f('PENDIENTE'), g('PENDIENTE')]
   assert.equal(van({ items: p }), 1)

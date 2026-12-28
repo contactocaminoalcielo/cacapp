@@ -314,7 +314,9 @@ const cantidadDe = i => (Number(i.cantidad) > 1 && !/^dos\s/i.test(i.nombre) ? N
  * la casilla del ítem: al entregar, muchas piezas se quedan en PENDIENTE en la base
  * y la página no puede decir «por comenzar» de algo que ya está en su casa.
  */
-export function estadoPieza(i, actual) {
+export function estadoPieza(i, actual, parcial = false) {
+  // Recibió los recordatorios; su planta sigue en camino (migr. 271).
+  if (parcial && i.planta && i.estado !== 'ENTREGADO') return i.estado === 'LISTO' ? 'listo' : 'en_proceso'
   if (actual === 7 || i.entregado_anticipado || i.estado === 'ENTREGADO') return 'entregado'
   if (actual === 6) return 'en_camino'
   if (actual >= 4 || i.estado === 'LISTO') return 'listo'
@@ -323,12 +325,12 @@ export function estadoPieza(i, actual) {
 }
 
 /** Los recordatorios físicos con el nombre que conoce la familia. */
-const recordatoriosDe = (items, actual) => piezas(items)
+const recordatoriosDe = (items, actual, parcial) => piezas(items)
   .filter(i => i.categoria === 'fisico' && i.nombre)
   .map(i => ({
     nombre:   String(i.nombre).replace(/\s*promoci[oó]n\s*$/i, '').trim(),
     cantidad: cantidadDe(i),
-    estado:   estadoPieza(i, actual),
+    estado:   estadoPieza(i, actual, parcial),
   }))
 
 /**
@@ -336,7 +338,7 @@ const recordatoriosDe = (items, actual) => piezas(items)
  * dinero, nombres de personas ni datos de otros servicios. `foto` solo dice si hay
  * una: la imagen se pide aparte con el mismo código y nunca se expone su URL.
  */
-export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas, items = [], foto = false,
+export function vistaPublica({ parcial = false, mascota, estado, plazo, cumplidas, fechas, items = [], foto = false,
   tipo = null, anticipados = null, festivos = [], hoy = diaBogota(Date.now()), entrega = {} }) {
   if (estado === 'CANCELADO') return { mascota: nombreMascota(mascota), activo: false, etapas: [] }
   const actual = etapaActual(cumplidas)
@@ -361,7 +363,7 @@ export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas, items 
     foto:    !!foto,
     fotoEntrega: actual === 7 && !!entrega.foto,
     conHora: actual === 7 && !!entrega.conHora,
-    recordatorios: recordatoriosDe(items, actual),
+    recordatorios: recordatoriosDe(items, actual, parcial),
     etapas:  visibles.map(e => ({
       n: e.n, titulo: (e.n < actual && e.cumplida) || e.titulo, detalle: e.detalle,
       estado: e.n === actual ? 'actual' : e.n < actual ? 'hecha' : 'pendiente',
