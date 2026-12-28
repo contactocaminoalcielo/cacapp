@@ -22,7 +22,7 @@ import { enviarPlantillaGenerica } from './whatsapp.js'
 import { LINEA_WA_ID, LINEA_WA_NUMERO } from './linea-wa.js'
 import {
   CONFIG_DEFAULTS, ETAPAS, reglas, plantillaDe, llevaSeguimiento, etapasCumplidas, etapaActual,
-  decidirAviso, variablesDe, mensajeDe, nombreMascota, vistaPublica,
+  decidirAviso, variablesDe, mensajeDe, nombreMascota, vistaPublica, diaBogota,
 } from './seguimiento-recordatorios-reglas.js'
 
 const MOD = 'SEGUIMIENTO_RECORDATORIOS'
@@ -357,20 +357,27 @@ function fotoDe(items) {
   return (con.find(i => RETRATO.test(i.nombre)) || con[0])?.imagen || null
 }
 
-/** La foto de la mascota, reducida. → { status, imagen? } */
-export async function fotoSeguimiento({ codigo }) {
-  const cod = String(codigo || '').toLowerCase()
-  if (!CODIGO.test(cod)) return { status: 404 }
-  const { rows: [s] } = await pool.query(
-    `SELECT s.id FROM public.seguimiento_recordatorios sg JOIN public.servicios s ON s.id = sg.servicio_id
-      WHERE sg.codigo = $1 AND s.estado <> 'CANCELADO'`, [cod])
-  const url = s && fotoDe(await itemsDe(s.id))
-  if (!url) return { status: 404 }
+const FOTO_ENTREGA = /^https:\/\/db\.orbitacac\.com\/storage\/v1\/object\/public\/evidencias\/entregas\/[\w./%-]+$/
+
+/** Los festivos y recesos que pueden tocar este pedido. */
+const festivosDesde = async dia => (await pool.query(
+  `SELECT fecha::text AS fecha, ausencia_id FROM public.festivos
+    WHERE fecha BETWEEN $1::date AND $1::date + 200 ORDER BY fecha`, [dia])).rows
+
+const entregaDe = async servicioId => {
+  const { rows: [e] } = await pool.query(
+    `SELECT foto_entrega_url AS foto, hora_realizada IS NOT NULL AS con_hora
+       FROM public.entregas WHERE servicio_id = $1 AND estado = 'ENTREGADA'`, [servicioId])
+  const foto = e?.foto && FOTO_ENTREGA.test(e.foto) && !e.foto.includes('..') ? e.foto : null
+  return { foto, conHora: !!e?.con_hora }
+}
+
+async function reducir(url, medida) {
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(10000), redirect: 'error' })
     if (!r.ok || Number(r.headers.get('content-length')) > 25e6) return { status: 404 }
     const imagen = await sharp(Buffer.from(await r.arrayBuffer())).rotate()
-      .resize(480, 480, { fit: 'cover', position: 'attention' }).webp({ quality: 80 }).toBuffer()
+      .resize(medida).webp({ quality: 80 }).toBuffer()
     return { status: 200, imagen }
   } catch (e) {
     // Un formato que no se puede leer (HEIC): la página muestra la huella.
@@ -379,15 +386,40 @@ export async function fotoSeguimiento({ codigo }) {
   }
 }
 
+/** La foto que tomó el mensajero, solo si está encendida y el pedido se entregó. */
+export async function fotoEntregaSeguimiento({ codigo }) {
+  const cod = String(codigo || '').toLowerCase()
+  if (!CODIGO.test(cod) || !reglas(await cargarConfigSeguimiento()).fotoEntrega) return { status: 404 }
+  const { rows: [s] } = await pool.query(
+    `SELECT s.id FROM public.seguimiento_recordatorios sg JOIN public.servicios s ON s.id = sg.servicio_id
+      WHERE sg.codigo = $1 AND s.estado = 'ENTREGADO'`, [cod])
+  const url = s && (await entregaDe(s.id)).foto
+  return url ? reducir(url, { width: 1000, height: 1000, fit: 'inside', withoutEnlargement: true }) : { status: 404 }
+}
+
+/** La foto de la mascota, reducida. → { status, imagen? } */
+export async function fotoSeguimiento({ codigo }) {
+  const cod = String(codigo || '').toLowerCase()
+  if (!CODIGO.test(cod)) return { status: 404 }
+  const { rows: [s] } = await pool.query(
+    `SELECT s.id FROM public.seguimiento_recordatorios sg JOIN public.servicios s ON s.id = sg.servicio_id
+      WHERE sg.codigo = $1 AND s.estado <> 'CANCELADO'`, [cod])
+  const url = s && fotoDe(await itemsDe(s.id))
+  return url ? reducir(url, { width: 480, height: 480, fit: 'cover', position: 'attention' }) : { status: 404 }
+}
+
 export async function datosSeguimiento({ codigo }) {
   const cod = String(codigo || '').toLowerCase()
   if (!CODIGO.test(cod)) return { status: 404, body: { ok: false, error: 'no_encontrado' } }
   const [d] = await leer('WHERE sg.codigo = $1', [cod])
   if (!d) return { status: 404, body: { ok: false, error: 'no_encontrado' } }
-  const { cumplidas, fechas } = await sincronizar(d, reglas(await cargarConfigSeguimiento()))
-  const items = await itemsDe(d.servicio_id)
+  const r = reglas(await cargarConfigSeguimiento())
+  const { cumplidas, fechas } = await sincronizar(d, r)
+  const [items, festivos, entrega] = await Promise.all([
+    itemsDe(d.servicio_id), festivosDesde(diaBogota(d.recibidas_en)), entregaDe(d.servicio_id)])
   return { status: 200, body: { ok: true, ...vistaPublica({
     mascota: d.mascota, estado: d.estado, plazo: d.plazo, cumplidas, fechas, items, foto: !!fotoDe(items),
+    tipo: d.tipo_proceso, festivos, entrega: { foto: r.fotoEntrega && entrega.foto, conHora: entrega.conHora },
   }) } }
 }
 

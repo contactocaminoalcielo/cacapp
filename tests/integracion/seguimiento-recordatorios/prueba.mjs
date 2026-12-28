@@ -49,7 +49,9 @@ CREATE TABLE recordatorios(id uuid primary key default gen_random_uuid(), nombre
 CREATE TABLE servicio_recordatorios(id uuid primary key default gen_random_uuid(), servicio_id uuid, recordatorio_id uuid, origen varchar default 'PLAN', estado varchar default 'PENDIENTE',
   cantidad int default 1, entregado_anticipado boolean, imagen_cliente_url text, imagenes_cliente_urls text[]);
 CREATE TABLE entregas(id uuid primary key default gen_random_uuid(), servicio_id uuid unique, estado varchar, tomada_en timestamptz,
-  aceptada_en timestamptz, fecha_realizada date, hora_realizada time);
+  aceptada_en timestamptz, fecha_realizada date, hora_realizada time, foto_entrega_url text);
+CREATE TABLE festivos(fecha date primary key, nombre text, ausencia_id uuid);
+INSERT INTO festivos SELECT d, 'Receso', '00000000-0000-0000-0000-000000000001' FROM generate_series((now() AT TIME ZONE 'America/Bogota')::date + 3, (now() AT TIME ZONE 'America/Bogota')::date + 5, '1 day') d;
 CREATE FUNCTION fn_hoy_bogota() RETURNS date LANGUAGE sql AS $$ SELECT (now() AT TIME ZONE 'America/Bogota')::date $$;
 INSERT INTO planes(codigo,tipo_proceso) VALUES ('BASICO','CREMACION_GRUPAL'),('COMPETS','COMPOSTAJE_INDIVIDUAL');
 INSERT INTO recordatorios(nombre,categoria,recolecta_tecnico) VALUES ('Retablo','fisico',false),('Memorial','digital',null),('Huella','fisico',true);
@@ -57,7 +59,7 @@ INSERT INTO recordatorios(nombre,categoria,recolecta_tecnico) VALUES ('Retablo',
 const MIGR = fs.readFileSync(new URL('migrations/268_seguimiento_recordatorios.sql', RAIZ), 'utf8')
 await pg.exec(MIGR); await pg.exec(MIGR)   // se puede repetir sin romper nada
 
-const { jobSeguimientoRecordatorios: job, iniciarSeguimiento, datosSeguimiento, relanzarAvisoSeguimiento, destinoSeguimiento, fotoSeguimiento } =
+const { jobSeguimientoRecordatorios: job, iniciarSeguimiento, datosSeguimiento, relanzarAvisoSeguimiento, destinoSeguimiento, fotoSeguimiento, fotoEntregaSeguimiento } =
   await import(new URL('orbit-backend/src/seguimiento-recordatorios.js', RAIZ))
 const { ETAPAS } = await import(new URL('orbit-backend/src/seguimiento-recordatorios-reglas.js', RAIZ))
 
@@ -211,6 +213,21 @@ await prueba('recordatorios y foto: solo los físicos, y solo fotos de nuestro a
     await serv(s, 'CANCELADO'); assert.equal((await fotoSeguimiento({ codigo: await codigo(s) })).status, 404)
     assert.equal(pedidas.length, 1)
   } finally { globalThis.fetch = real }
+})
+await prueba('fecha estimada con el receso, y la foto de la entrega solo si está encendida', async () => {
+  const s = await nuevo(); await abrir(s)
+  const p = await pagina(s)
+  assert.match(p.estimado.desde, /^\d{4}-\d\d-\d\d$/); assert.ok(p.estimado.desde < p.estimado.hasta); assert.ok(p.receso.desde < p.receso.hasta)
+  await q(`INSERT INTO entregas(servicio_id,estado,fecha_realizada,hora_realizada,foto_entrega_url)
+    VALUES ($1,'ENTREGADA',fn_hoy_bogota(),'10:15','https://db.orbitacac.com/storage/v1/object/public/evidencias/entregas/a/b.jpg')`, [s])
+  await serv(s, 'ENTREGADO')
+  const real = globalThis.fetch; globalThis.fetch = async () => new Response('img')
+  try {
+    assert.equal((await pagina(s)).fotoEntrega, false); assert.equal((await fotoEntregaSeguimiento({ codigo: await codigo(s) })).status, 404)
+    await q(`INSERT INTO config_operativa(modulo,clave,valor) VALUES ('SEGUIMIENTO_RECORDATORIOS','foto_entrega','true')`)
+    const f = await pagina(s); assert.equal(f.fotoEntrega, true); assert.equal(f.conHora, true)
+    assert.equal((await fotoEntregaSeguimiento({ codigo: await codigo(s) })).status, 200)
+  } finally { globalThis.fetch = real; await cfg('foto_entrega', false) }
 })
 await prueba('la lista de /automatizaciones: consulta válida, sin las etapas saltadas', async () => {
   const s = await nuevo(); await abrir(s); await serv(s, 'LISTO'); await espera(s); await job()

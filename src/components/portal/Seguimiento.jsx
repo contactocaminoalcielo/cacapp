@@ -67,6 +67,15 @@ export const ESTILOS_SEGUIMIENTO = `
 .sg-pie dd { font-size:15.5px; font-weight:600; line-height:1.3; }
 .sg-caja { flex:none; width:172px; margin:0 -14px -14px 0; }
 
+.sg-receso { display:flex; gap:10px; align-items:flex-start; background:#fff; border-radius:16px; padding:11px 14px; margin-top:20px; font-size:14px; line-height:1.4; }
+.sg-receso svg { flex:none; margin-top:1px; }
+.sg-panel > div > .sg-receso { background:var(--tarjeta); margin-top:12px; }
+.sg-promesa { display:flex; flex-direction:column; margin:-4px 0 14px; line-height:1.35; }
+.sg-promesa strong { font-family:'Red Hat Display',system-ui,sans-serif; font-size:19px; font-weight:700; }
+.sg-entrega { display:block; border-radius:18px; overflow:hidden; margin-top:18px; min-height:0; }
+.sg-entrega img { display:block; width:100%; height:100%; max-height:240px; object-fit:cover; }
+.sg-ruta .sg-entrega { margin-top:10px; max-width:240px; }
+
 .sg-titulo { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:30px 0 12px; }
 .sg-titulo h2 { font-size:20px; font-weight:700; }
 .sg-boton { background:var(--petroleo); color:#fff; border-radius:99px; min-height:44px; padding:0 19px; font-weight:600; font-size:14.5px; cursor:pointer; }
@@ -106,6 +115,7 @@ export const ESTILOS_SEGUIMIENTO = `
   .sg-titulo { margin:0 0 10px; min-height:28px; }
   .sg-tarjeta { flex:1; display:flex; flex-direction:column; padding:26px 26px 0; }
   .sg-tarjeta h2 { font-size:26px; }
+  .sg-tarjeta .sg-entrega { flex:0 1 220px; }
   .sg-pie { margin-top:auto; } .sg-caja { width:clamp(150px,18vw,270px); max-width:62%; }
   .sg-ruta { flex:1; display:flex; flex-direction:column; padding:18px 20px 6px; min-height:0; overflow-y:auto; }
   .sg-ruta li { flex:1 0 auto; padding-bottom:12px; } .sg-ruta li:last-child { flex:none; }
@@ -243,7 +253,7 @@ export function MiniRecordatorio({ nombre }) {
   const foto = FOTOS.find(([re]) => re.test(n))?.[1]
   return (
     <span className="sg-mini" aria-hidden="true">
-      {foto ? <img src={foto} alt="" width="54" height="54" loading="lazy" />
+      {foto ? <img src={foto} alt="" width="54" height="54" />
         : <svg viewBox="0 0 32 32" width="32" height="32">
             {DIBUJOS.find(([re]) => re.test(n))?.[1] || <Huella color={P} transform="translate(2 2) scale(1.17)" />}
           </svg>}
