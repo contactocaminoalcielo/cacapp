@@ -80,7 +80,7 @@ export const ESTILOS_SEGUIMIENTO = `
 .sg-listo,.sg-entregado { color:#0A6A48; } .sg-en_camino { color:#0B5C8A; }
 
 .sg-ruta { background:var(--tarjeta); border-radius:28px; padding:22px 20px 4px; }
-.sg-ruta li { position:relative; display:flex; gap:14px; padding-bottom:22px; }
+.sg-ruta li { position:relative; display:flex; gap:14px; padding-bottom:16px; }
 .sg-ruta li:not(:last-child)::before { content:''; position:absolute; left:18px; top:38px; bottom:0; border-left:2px dashed var(--linea); }
 .sg-ruta li.hecha:not(:last-child)::before { border-left:2px solid var(--halo); }
 .sg-punto { flex:none; width:38px; height:38px; border-radius:50%; display:grid; place-items:center; background:#fff; color:var(--gris); }
@@ -99,13 +99,39 @@ export const ESTILOS_SEGUIMIENTO = `
 
 @media (max-width:1023px) { .sg-panel[data-activo=false] { display:none; } }
 @media (min-width:1024px) {
-  .sg-ancho { max-width:66rem; padding:44px 32px 64px; }
-  .sg-rejilla { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:0 36px; align-items:start; }
-  .sg-lado { grid-column:2; grid-row:1 / span 2; }
-  .sg-lado .sg-titulo { margin-top:0; }
-  .sg-tarjeta { padding:28px 28px 0; } .sg-tarjeta h2 { font-size:29px; }
-  .sg-pie { min-height:200px; } .sg-caja { width:210px; }
+  .sg-ancho { max-width:88rem; padding:24px 32px; }
+  .sg-rejilla { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.92fr) minmax(0,1.12fr); gap:22px; margin-top:18px; }
+  .sg-rejilla.sin-lista { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sg-panel { display:flex; flex-direction:column; min-height:0; }
+  .sg-titulo { margin:0 0 10px; min-height:28px; }
+  .sg-tarjeta { flex:1; display:flex; flex-direction:column; padding:26px 26px 0; }
+  .sg-tarjeta h2 { font-size:26px; }
+  .sg-pie { margin-top:auto; } .sg-caja { width:clamp(150px,18vw,270px); max-width:62%; }
+  .sg-ruta { flex:1; display:flex; flex-direction:column; padding:18px 20px 6px; min-height:0; overflow-y:auto; }
+  .sg-ruta li { flex:1 0 auto; padding-bottom:12px; } .sg-ruta li:last-child { flex:none; }
+  .sg-lista { min-height:0; overflow-y:auto; }
+  /* Muchos recordatorios: en dos columnas, con el estado debajo del nombre. */
+  .sg-lista.densa { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-content:start; }
+  .sg-lista.densa .sg-fila { margin:0; padding:8px 10px 8px 8px; border-radius:16px; gap:0 10px; display:grid;
+    grid-template-columns:42px minmax(0,1fr); grid-template-rows:auto auto; align-content:center; }
+  .sg-lista.densa .sg-mini { width:42px; height:42px; grid-row:span 2; align-self:center; }
+  .sg-lista.densa h3 { font-size:14px; line-height:1.2; }
+  .sg-lista.densa .sg-pildora { background:none; padding:0; justify-self:start; font-size:12.5px; }
   .sg-barra,.sg-solo-movil { display:none; }
+}
+/* En computador todo cabe en la pantalla, sin bajar (David, 28-dic-2026). Si la ventana es
+   demasiado baja para eso, la página vuelve a crecer en vez de encimar las cosas. */
+@media (min-width:1024px) and (min-height:560px) {
+  .sg-ancho { height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
+  .sg-ancho > .sg-cab { flex:none; }
+  .sg-ancho { justify-content:center; } .sg-rejilla { flex:0 1 660px; min-height:0; }
+}
+@media (min-width:1024px) and (max-height:700px) {
+  .sg-ancho { padding-top:12px; padding-bottom:16px; } .sg-rejilla { margin-top:10px; }
+  .sg-tarjeta { padding-top:20px; } .sg-pasos { margin-top:14px; } .sg-pie { min-height:150px; }
+  .sg-punto { width:34px; height:34px; } .sg-ruta li:not(:last-child)::before { left:16px; top:34px; }
+  .sg-ruta { padding-top:14px; } .sg-ruta li { padding-bottom:6px; } .sg-ruta h3 { font-size:15px; } .sg-ruta li > div { padding-top:4px; }
+  .sg-lista.densa { gap:6px; } .sg-lista.densa .sg-fila { padding:5px 8px 5px 6px; }
 }
 @media (max-width:350px) { .sg-caja { width:140px; } .sg-fila { gap:10px; } }
 @media (prefers-reduced-motion:no-preference) {

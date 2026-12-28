@@ -6,9 +6,10 @@
 // manda una lista blanca (seguimiento-recordatorios-reglas.js). El dibujo, los
 // colores y las fuentes viven en components/portal/Seguimiento.jsx.
 //
-// En el celular son tres pestañas (barra de abajo); en computador se ve todo junto.
+// En el celular son tres pestañas (barra de abajo) y abre en el RECORRIDO; en
+// computador se ve todo junto en una sola pantalla, sin bajar.
 import { useState, useEffect, useCallback } from 'react'
-import { Camera, Brush, Sparkles, Gift, UserCheck, House, Check, MessageCircle, Route } from 'lucide-react'
+import { Camera, Brush, Sparkles, Gift, UserCheck, House, Check, MessageCircle, PawPrint, Route } from 'lucide-react'
 import {
   ESTILOS_SEGUIMIENTO, PETROLEO, useFuentesSeguimiento, Retrato, CajaRecuerdos, MiniRecordatorio, Huella, Moto,
 } from '@/components/portal/Seguimiento'
@@ -68,6 +69,9 @@ const BotonWhatsapp = () => (
 
 const LECTOR = { hecha: 'Etapa cumplida', actual: 'Etapa actual', pendiente: 'Etapa pendiente' }
 
+const pasoDe = ({ actual, etapas }) => (actual === 7 ? 'Completado'
+  : `Paso ${etapas.findIndex(e => e.n === actual) + 1} de ${etapas.length}`)
+
 function TarjetaEstado({ datos, foto }) {
   const { etapas, actual, plazo } = datos
   const hoy = etapas.find(e => e.n === actual)
@@ -81,7 +85,7 @@ function TarjetaEstado({ datos, foto }) {
     <section className="sg-tarjeta" aria-label="Estado de hoy">
       <div className="flex items-start justify-between gap-3">
         <h2>{hoy.titulo}</h2>
-        <span className={`sg-pildora ${actual === 7 ? 'sg-entregado' : ''}`}>{actual === 7 ? 'Completado' : `Paso ${paso} de ${etapas.length}`}</span>
+        <span className={`sg-pildora ${actual === 7 ? 'sg-entregado' : ''}`}>{pasoDe(datos)}</span>
       </div>
       <p className="sg-gris mt-2 max-w-[26rem]">{hoy.detalle}</p>
       <div className="sg-pasos" role="img"
@@ -141,7 +145,7 @@ function Recorrido({ etapas }) {
 
 export default function SeguimientoCliente({ codigo }) {
   useFuentesSeguimiento()
-  const [pestana, setPestana] = useState('estado')
+  const [pestana, setPestana] = useState('recorrido')
   const [fase, setFase] = useState('cargando')    // cargando | lista | no_existe | error
   const [datos, setDatos] = useState(null)
 
@@ -188,9 +192,9 @@ export default function SeguimientoCliente({ codigo }) {
   const foto = datos.foto ? `${API_BASE}/portal/seguimiento/${encodeURIComponent(codigo)}/foto` : null
   const lista = datos.recordatorios || []
   const wa = `${WHATSAPP}?text=${encodeURIComponent(`Hola, tengo una pregunta sobre los recordatorios de ${datos.mascota}.`)}`
-  const PESTANAS = [['estado', 'Estado', House], ['recorrido', 'Recorrido', Route],
+  const PESTANAS = [['recorrido', 'Recorrido', Route], ['estado', 'Estado', PawPrint],
     ...(lista.length ? [['recordatorios', 'Recordatorios', Gift]] : [])]
-  const activa = PESTANAS.some(([id]) => id === pestana) ? pestana : 'estado'
+  const activa = PESTANAS.some(([id]) => id === pestana) ? pestana : 'recorrido'
   const ir = id => { setPestana(id); window.scrollTo(0, 0) }
 
   return (
@@ -206,7 +210,7 @@ export default function SeguimientoCliente({ codigo }) {
         </a>
       </header>
 
-      <div className="sg-rejilla mt-6">
+      <div className={`sg-rejilla mt-6 ${lista.length ? '' : 'sin-lista'}`}>
         <div className="sg-panel" data-activo={activa === 'estado'}>
           <TarjetaEstado datos={datos} foto={foto} />
           {lista.length > 0 && (
@@ -220,7 +224,7 @@ export default function SeguimientoCliente({ codigo }) {
               <ul>{lista.slice(0, PRIMEROS).map((r, i) => <Fila key={i} r={r} />)}</ul>
             </div>
           )}
-          <p className="sg-gris mt-6 text-[14.5px]">
+          <p className="sg-gris mt-6 lg:mt-3 text-[14.5px]">
             {datos.actual === 7
               ? 'Gracias por permitirnos acompañarlos.'
               : 'Te avisaremos por WhatsApp de los avances.'}
@@ -228,15 +232,19 @@ export default function SeguimientoCliente({ codigo }) {
         </div>
 
         <div className="sg-panel" data-activo={activa === 'recorrido'}>
-          <div className="sg-titulo"><h2>El recorrido</h2></div>
+          <div className="sg-titulo">
+            <h2>El recorrido</h2>
+            <span className="sg-pildora sg-solo-movil" style={{ background: 'var(--tarjeta)' }}>{pasoDe(datos)}</span>
+          </div>
           <Recorrido etapas={datos.etapas} />
+          {datos.plazo && <p className="sg-gris sg-solo-movil mt-4 text-[14.5px]">Tiempo estimado: {datos.plazo} días hábiles.</p>}
         </div>
 
         {lista.length > 0 && (
           <div className="sg-panel sg-lado" data-activo={activa === 'recordatorios'}>
             <div className="sg-titulo"><h2>Sus recordatorios</h2></div>
-            <ul>{lista.map((r, i) => <Fila key={i} r={r} />)}</ul>
-            <p className="sg-gris mt-4 text-[14px]">Las imágenes son de referencia.</p>
+            <ul className={`sg-lista ${lista.length > 6 ? 'densa' : ''}`}>{lista.map((r, i) => <Fila key={i} r={r} />)}</ul>
+            <p className="sg-gris mt-4 lg:mt-2 text-[14px] lg:text-[13px]">Las imágenes son de referencia.</p>
           </div>
         )}
       </div>
