@@ -81,7 +81,16 @@ export function eventosMeta(body, config) {
     }
     for (const item of lista(e.messaging)) {
       const m = item?.message
-      if (!m || m.is_echo || m.is_deleted || m.is_self || String(item.recipient?.id)!==c.id) continue
+      if (!m || m.is_echo || m.is_self || String(item.recipient?.id)!==c.id) continue
+      if (m.is_deleted) {
+        const autor = String(item.sender?.id || '')
+        const cuando = fecha(item.timestamp || e.time)
+        if (canal==='INSTAGRAM' && m.is_deleted===true && numero(autor) && !propios.has(autor) &&
+            cuando && +cuando>=c.desde && typeof m.mid==='string' && m.mid.length>0 && m.mid.length<=1024) {
+          eventos.push({cuenta:c.clave,canal,tipo:'DM',externo:m.mid,autor,fecha:cuando,anulado:true})
+        }
+        continue
+      }
       agregar('DM',m.mid,item.sender?.id,m.text,item.timestamp,m.attachments?.length || m.is_unsupported)
     }
     for (const cambio of lista(e.changes)) {
@@ -133,11 +142,28 @@ export async function comprobarMeta(c) {
   }
 }
 
+// El aviso feed puede omitir el texto. La identidad proviene del aviso firmado
+// de la página. Graph a veces omite "from" incluso para comentarios visibles.
+export async function leerComentarioFacebook(c,m) {
+  const revisar=()=>new FalloCanal('Compruebe el comentario original en Facebook.', 'REVISION')
+  if (!c?.activa || c.canal!=='FACEBOOK' || c.clave!==m.cuenta || m.canal!=='FACEBOOK' ||
+      m.tipo!=='COMENTARIO' || !numero(m.autor) || !/^\d{1,30}(?:_\d{1,30})?$/.test(m.externo) ||
+      paginas.some(p=>p.pagina===m.autor || p.ig===m.autor)) throw revisar()
+  const campos='id,from{id},message,comment_count,can_comment,created_time,is_hidden,attachment,parent{id}'
+  const r=await api(graph+m.externo+'?fields='+campos,c.token)
+  const texto=typeof r.message==='string' ? r.message.trim() : ''
+  if (r.id!==m.externo || (r.from && r.from.id!==m.autor) || r.parent || r.attachment ||
+      r.is_hidden!==false || r.can_comment!==true || r.comment_count!==0 ||
+      Date.parse(r.created_time)!==+new Date(m.fecha) || !texto || texto.length>6000 ||
+      texto.includes('\0')) throw revisar()
+  return texto
+}
+
 export function vencido(m) {
   return m.tipo==='DM' && !(Date.now() < new Date(m.fecha).getTime()+86400000)
 }
 
-export async function enviar(c, m) {
+export async function enviar(c, m, sigueVigente) {
   if (!c?.enviar || m.canal!==c.canal || m.cuenta!==c.clave || +new Date(m.fecha)<c.desde) {
     throw new FalloCanal('Cuenta pausada o mensaje anterior al inicio.')
   }
@@ -158,10 +184,21 @@ export async function enviar(c, m) {
   let ruta, datos
   if (m.tipo==='DM') {
     if (vencido(m) || !numero(m.autor)) throw new FalloCanal('Mensaje privado sin ventana de respuesta.')
+    // La consulta de la página puede tardar. Comprobar de nuevo antes del POST.
+    if (c.canal==='INSTAGRAM' && sigueVigente && !await sigueVigente()) {
+      throw new FalloCanal('El mensaje ya no está disponible.', 'REVISION')
+    }
     ruta = c.pagina+'/messages'
     datos = {recipient:{id:m.autor},message:{text:m.respuesta},messaging_type:'RESPONSE'}
   } else {
     if (!externo(m.externo)) throw new FalloCanal('Comentario inválido.')
+    // Verificar de nuevo antes del POST. Un error de lectura no justifica enviar.
+    if (c.canal==='FACEBOOK' && !m.revisado_por) {
+      const texto=await leerComentarioFacebook(c,m).catch(()=>null)
+      if (!texto || m.adjunto || texto!==m.texto) {
+        throw new FalloCanal('Revise si el comentario de Facebook cambió o ya tiene respuesta.', 'REVISION')
+      }
+    }
     ruta = m.externo+(c.canal==='INSTAGRAM' ? '/replies' : '/comments')
     datos = {message:m.respuesta}
   }
