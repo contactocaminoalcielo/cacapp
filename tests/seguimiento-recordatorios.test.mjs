@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ETAPAS, reglas, plantillaDe, llevaSeguimiento, casiListos, etapasCumplidas, etapaActual,
-  decidirAviso, mensajeDe, variablesDe, vistaPublica,
+  decidirAviso, estadoPieza, mensajeDe, variablesDe, vistaPublica,
 } from '../orbit-backend/src/seguimiento-recordatorios-reglas.js'
 
 const f = (estado, x = {}) => ({ categoria: 'fisico', estado, origen: 'PLAN', recolecta_tecnico: false, ...x })
@@ -104,12 +104,32 @@ test('textos: válidos para Meta y sin huecos', () => {
 test('la página solo entrega lo permitido', () => {
   const d = { estado: 'ENTREGADO', items: [], tomada_en: null, aceptada_en: null }
   const v = vistaPublica({ mascota: 'LUNA', estado: 'ENTREGADO', plazo: '8 a 10', cumplidas: etapasCumplidas(d), fechas: { 1: 'x', 7: 'y' } })
-  assert.deepEqual(Object.keys(v).sort(), ['activo', 'actual', 'etapas', 'mascota', 'plazo'])
+  assert.deepEqual(Object.keys(v).sort(), ['activo', 'actual', 'etapas', 'foto', 'mascota', 'plazo', 'recordatorios'])
   assert.deepEqual(Object.keys(v.etapas[0]).sort(), ['detalle', 'estado', 'fecha', 'n', 'titulo'])
   assert.equal(v.mascota, 'Luna')
   assert.deepEqual(v.etapas.map(e => e.n), [1, 2, 3, 4, 7])   // sin mensajero no se inventan 5 y 6
   assert.equal(v.plazo, null)
   assert.deepEqual(vistaPublica({ mascota: 'Luna', estado: 'CANCELADO' }).etapas, [])
+})
+
+test('cada recordatorio dice la verdad según la etapa, con lista blanca', () => {
+  const base = { categoria: 'fisico', origen: 'PLAN', cantidad: 1 }
+  assert.equal(estadoPieza({ estado: 'EN_PROCESO' }, 1), 'por_comenzar')
+  assert.equal(estadoPieza({ estado: 'PENDIENTE' }, 2), 'por_comenzar')
+  assert.equal(estadoPieza({ estado: 'EN_PROCESO' }, 2), 'en_elaboracion')
+  assert.equal(estadoPieza({ estado: 'LISTO' }, 3), 'listo')
+  assert.equal(estadoPieza({ estado: 'PENDIENTE' }, 4), 'listo')
+  assert.equal(estadoPieza({ estado: 'LISTO' }, 6), 'en_camino')
+  assert.equal(estadoPieza({ estado: 'PENDIENTE' }, 7), 'entregado')   // casilla olvidada en la base
+  assert.equal(estadoPieza({ estado: 'LISTO', entregado_anticipado: true }, 2), 'entregado')
+  const v = vistaPublica({ mascota: 'Luna', estado: 'EN_PROCESO', cumplidas: { 1: true, 2: true }, foto: true, items: [
+    { ...base, nombre: 'Memopet Promocion', estado: 'EN_PROCESO', imagen: 'https://secreta', cantidad: 2 },
+    { ...base, nombre: 'Memorial', categoria: 'digital', estado: 'EN_PROCESO' },
+    { ...base, nombre: 'Quitado', origen: 'REMOVIDO', estado: 'EN_PROCESO' },
+    { ...base, nombre: 'Huella', recolecta_tecnico: true, estado: 'EN_PROCESO' }] })
+  assert.deepEqual(v.recordatorios, [{ nombre: 'Memopet', cantidad: 2, estado: 'en_elaboracion' }])
+  assert.equal(v.foto, true)
+  assert.ok(!JSON.stringify(v).includes('secreta'))
 })
 
 test('config: apagada por defecto y acotada', () => {

@@ -2,17 +2,25 @@
 // recordatorios de una mascota (migración 268). Se abre desde el botón «Ver el
 // avance» que la familia recibe por WhatsApp en cada etapa.
 //
-// Solo muestra: el backend decide las etapas y manda únicamente nombre de la
-// mascota, etapas y fechas (lista blanca en seguimiento-recordatorios-reglas.js).
+// Solo muestra: el backend decide las etapas y el estado de cada recordatorio, y
+// manda una lista blanca (seguimiento-recordatorios-reglas.js). El dibujo, los
+// colores y las fuentes viven en components/portal/Seguimiento.jsx.
 //
-// La línea es un TALLO que crece: lo recorrido lleva hojas, la etapa de hoy es el
-// brote encendido y lo que falta es una yema apagada. Forma, y no solo color,
-// para que se lea sin distinguir verde de gris.
+// En el celular son tres pestañas (barra de abajo); en computador se ve todo junto.
 import { useState, useEffect, useCallback } from 'react'
-import { motion, useReducedMotion } from 'framer-motion'
-import { Ilustracion, ESTILOS, PAPEL, PAPEL2, TINTA, APAGADO, HONDO, VERDE, VIVO, BORDE } from '@/components/portal/Botanica'
+import { Camera, Brush, Sparkles, Gift, UserCheck, House, Check, MessageCircle, Route } from 'lucide-react'
+import {
+  ESTILOS_SEGUIMIENTO, PETROLEO, useFuentesSeguimiento, Retrato, CajaRecuerdos, MiniRecordatorio, Huella, Moto,
+} from '@/components/portal/Seguimiento'
 
 const API_BASE = import.meta.env.VITE_ORBIT_API_URL || 'https://orbit.orbitacac.com/api'
+const ICONOS = { 1: Camera, 2: Brush, 3: Sparkles, 4: Gift, 5: UserCheck, 6: Moto, 7: House }
+const PIEZA = {
+  por_comenzar: 'Por comenzar', en_elaboracion: 'En elaboración', listo: 'Listo',
+  en_camino: 'En camino', entregado: 'Entregado',
+}
+const WHATSAPP = 'https://wa.me/573159891247'
+const PRIMEROS = 3
 
 async function pedir(codigo) {
   try {
@@ -24,114 +32,116 @@ async function pedir(codigo) {
   }
 }
 
-const FRASES = {
-  1: 'Ya tenemos sus fotografías. Pronto comenzaremos.',
-  2: 'Estamos elaborando sus recordatorios con todo el cariño.',
-  3: 'Falta muy poco para que estén terminados.',
-  4: 'Ya están listos. Prepararemos su entrega.',
-  5: 'Nuestro mensajero ya los tiene asignados.',
-  6: 'Van en camino.',
-  7: 'Ya fueron entregados.',
-}
-
 const enBogota = opciones => new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', ...opciones })
-const DIA  = enBogota({ weekday: 'long', day: 'numeric', month: 'long' })
-const HORA = enBogota({ hour: 'numeric', minute: '2-digit', hour12: true })
+const DIA   = enBogota({ weekday: 'long', day: 'numeric', month: 'long' })
+const CORTA = enBogota({ day: 'numeric', month: 'long' })
+const HORA  = enBogota({ hour: 'numeric', minute: '2-digit', hour12: true })
 
 /** Solo «En camino» lleva hora: en las demás puede ser aproximada y no aporta. */
-function cuando({ n, fecha }) {
+function cuando({ n, fecha } = {}, formato = DIA) {
   const d = fecha ? new Date(fecha) : null
   if (!d || Number.isNaN(d.getTime())) return null
-  const dia = DIA.format(d)
-  return dia[0].toLocaleUpperCase('es-CO') + dia.slice(1) + (n === 6 ? ` · ${HORA.format(d)}` : '')
+  const dia = formato.format(d)
+  return dia[0].toLocaleUpperCase('es-CO') + dia.slice(1) + (n === 6 ? `, ${HORA.format(d)}` : '')
 }
 
-function Marco({ children }) {
-  return (
-    <main className="min-h-screen w-full"
-      style={{ background: `radial-gradient(120% 80% at 50% 0%, ${PAPEL} 0%, ${PAPEL2} 100%)`, color: TINTA }}>
-      <style>{ESTILOS}</style>
-      <div className="mx-auto w-full max-w-[32rem] px-5 pt-10 sm:pt-14">{children}</div>
-      <div className="flex flex-col items-center gap-1.5 py-10">
-        <span className="block h-px w-10" style={{ background: BORDE }} />
-        <p className="font-serif italic text-[14px]" style={{ color: APAGADO }}>Camino al Cielo</p>
-      </div>
-    </main>
-  )
-}
+const Marco = ({ children }) => (
+  <main className="sg"><style>{ESTILOS_SEGUIMIENTO}</style><div className="sg-ancho">{children}</div></main>
+)
 
 function Aviso({ titulo, texto, children }) {
   return (
-    <div className="flex flex-col items-center text-center pt-10">
-      <Ilustracion nombre="rama" tam={64} />
-      <h1 className="font-serif text-[24px] leading-tight mt-6">{titulo}</h1>
-      <p className="text-[15px] leading-relaxed mt-3 max-w-xs" style={{ color: APAGADO }}>{texto}</p>
+    <div className="max-w-[24rem] mx-auto pt-16 flex flex-col items-center text-center">
+      <svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><Huella color={PETROLEO} /></svg>
+      <h1 className="text-[25px] font-bold leading-tight mt-6">{titulo}</h1>
+      <p className="sg-gris text-[16px] mt-3">{texto}</p>
       {children}
     </div>
   )
 }
 
-/** El nudo del tallo en cada etapa. */
-function Nudo({ estado, lado, reducir }) {
-  if (estado === 'pendiente') return (
-    <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
-      <circle cx="20" cy="20" r="5" fill={PAPEL} stroke="#B4AC9B" strokeWidth="1.8" />
-    </svg>
-  )
-  if (estado === 'hecha') return (
-    <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"
-      style={{ transform: lado ? 'scaleX(-1)' : undefined }}>
-      <path d="M20 26 C 24 25, 35 21, 36 9 C 26 10, 20 16, 20 26 Z" fill={VIVO} />
-      <path d="M20 32 C 16 31, 7 28, 5 18 C 14 18, 20 23, 20 32 Z" fill={HONDO} />
-    </svg>
-  )
-  return (
-    <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true" style={{ overflow: 'visible' }}>
-      {!reducir && (
-        <motion.circle cx="20" cy="20" r="13" fill="none" stroke={VIVO} strokeWidth="1.5"
-          initial={{ scale: 0.9, opacity: 0.7 }} animate={{ scale: 1.55, opacity: 0 }}
-          transition={{ duration: 2.4, ease: 'easeOut', repeat: Infinity, repeatDelay: 0.6 }}
-          style={{ transformOrigin: '20px 20px' }} />
-      )}
-      <circle cx="20" cy="20" r="13" fill={VERDE} />
-      <path d="M20 28 C 13 24, 13 16, 20 11 C 27 16, 27 24, 20 28 Z" fill={PAPEL} />
-    </svg>
-  )
-}
+const BotonWhatsapp = () => (
+  <a href={WHATSAPP} target="_blank" rel="noopener noreferrer" className="sg-foco sg-boton mt-7 inline-flex items-center gap-2">
+    <MessageCircle size={19} aria-hidden="true" /> Escribir por WhatsApp
+  </a>
+)
 
 const LECTOR = { hecha: 'Etapa cumplida', actual: 'Etapa actual', pendiente: 'Etapa pendiente' }
 
-function Etapa({ e, i, ultima, reducir }) {
-  const actual = e.estado === 'actual'
-  const pendiente = e.estado === 'pendiente'
-  const fecha = cuando(e)
+function TarjetaEstado({ datos, foto }) {
+  const { etapas, actual, plazo } = datos
+  const hoy = etapas.find(e => e.n === actual)
+  const Icono = ICONOS[actual]
+  const paso = etapas.indexOf(hoy) + 1
+  // «8 a 10 (el Memopet, 15)» → el plazo y, aparte, la excepción.
+  const [, dias, memopet] = String(plazo || '').match(/^(.*?)(?: \(el Memopet, (\d+)\))?$/)
+  const inicio = cuando(etapas[0], CORTA)
+  const ahora = actual > 1 ? cuando(hoy, CORTA) : null
   return (
-    <motion.li className="relative flex gap-4" aria-current={actual ? 'step' : undefined}
-      initial={reducir ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: 'easeOut', delay: 0.05 * i }}>
-      {!ultima && (
-        <span aria-hidden="true" className="absolute left-[19px] top-5 -bottom-5 w-[2px]"
-          style={e.estado === 'hecha'
-            ? { background: HONDO }
-            : { backgroundImage: 'linear-gradient(#C9C1AF 50%, transparent 0)', backgroundSize: '2px 8px' }} />
-      )}
-      <span className="relative shrink-0 w-10 h-10"><Nudo estado={e.estado} lado={i % 2} reducir={reducir} /></span>
-      <div className={`min-w-0 flex-1 ${ultima ? '' : 'pb-7'}`}>
-        <div className={actual ? 'rounded-2xl px-4 py-3.5 -mt-1.5' : 'pt-2'}
-          style={actual ? { background: '#FFFFFF', border: `1.5px solid ${VERDE}`, boxShadow: '0 10px 26px -16px rgba(47,93,69,0.55)' } : undefined}>
-          <span className="sr-only">{LECTOR[e.estado]}: </span>
-          <h2 className={`leading-snug ${actual ? 'font-serif text-[19px]' : 'text-[15.5px] font-bold'}`}
-            style={{ color: pendiente ? APAGADO : TINTA }}>{e.titulo}</h2>
-          {actual && <p className="text-[14.5px] leading-relaxed mt-1" style={{ color: APAGADO }}>{e.detalle}</p>}
-          {fecha && <p className="text-[13.5px] mt-1 font-semibold" style={{ color: actual ? VERDE : APAGADO }}>{fecha}</p>}
-        </div>
+    <section className="sg-tarjeta" aria-label="Estado de hoy">
+      <div className="flex items-start justify-between gap-3">
+        <h2>{hoy.titulo}</h2>
+        <span className={`sg-pildora ${actual === 7 ? 'sg-entregado' : ''}`}>{actual === 7 ? 'Completado' : `Paso ${paso} de ${etapas.length}`}</span>
       </div>
-    </motion.li>
+      <p className="sg-gris mt-2 max-w-[26rem]">{hoy.detalle}</p>
+      <div className="sg-pasos" role="img"
+        aria-label={`Paso ${paso} de ${etapas.length}: ${hoy.titulo}`}>
+        {etapas.map((e, i) => [
+          i > 0 && <span key={`t${e.n}`} className={`sg-tramo ${e.estado === 'pendiente' ? '' : 'hecha'}`} />,
+          <span key={e.n} className={`sg-paso ${e.estado}`}>
+            {e.estado === 'hecha' && <Check size={13} strokeWidth={3.5} />}
+            {e.estado === 'actual' && <Icono size={23} strokeWidth={2} />}
+          </span>,
+        ])}
+      </div>
+      <div className="sg-pie">
+        <dl>
+          {inicio && <div><dt>Fotografías recibidas</dt><dd>{inicio}</dd></div>}
+          {plazo ? <div><dt>Tiempo estimado</dt><dd>{dias} días hábiles</dd>{memopet && <dt>El Memopet, {memopet}</dt>}</div>
+            : ahora && <div><dt>{hoy.titulo}</dt><dd>{ahora}</dd></div>}
+        </dl>
+        <CajaRecuerdos foto={foto} cerrada={actual >= 4 && actual <= 6} />
+      </div>
+    </section>
+  )
+}
+
+const Fila = ({ r }) => (
+  <li className="sg-fila">
+    <MiniRecordatorio nombre={r.nombre} />
+    <div className="min-w-0 flex-1">
+      <h3>{r.nombre}</h3>
+      {r.cantidad > 1 && <p className="sg-gris text-[13.5px]">{r.cantidad} unidades</p>}
+    </div>
+    <span className={`sg-pildora sg-${r.estado}`}>{PIEZA[r.estado]}</span>
+  </li>
+)
+
+function Recorrido({ etapas }) {
+  return (
+    <ol className="sg-ruta">
+      {etapas.map(e => {
+        const Icono = e.estado === 'hecha' ? Check : ICONOS[e.n]
+        const fecha = cuando(e)
+        return (
+          <li key={e.n} className={e.estado} aria-current={e.estado === 'actual' ? 'step' : undefined}>
+            <span className="sg-punto"><Icono size={18} strokeWidth={e.estado === 'hecha' ? 3 : 2} aria-hidden="true" /></span>
+            <div className="min-w-0 pt-[7px]">
+              <span className="sr-only">{LECTOR[e.estado]}: </span>
+              <h3>{e.titulo}</h3>
+              {e.estado === 'actual' && <p className="mt-0.5">{e.detalle}</p>}
+              {fecha && <p className="sg-gris text-[14px] mt-0.5">{fecha}</p>}
+            </div>
+          </li>
+        )
+      })}
+    </ol>
   )
 }
 
 export default function SeguimientoCliente({ codigo }) {
-  const reducir = useReducedMotion()
+  useFuentesSeguimiento()
+  const [pestana, setPestana] = useState('estado')
   const [fase, setFase] = useState('cargando')    // cargando | lista | no_existe | error
   const [datos, setDatos] = useState(null)
 
@@ -159,51 +169,85 @@ export default function SeguimientoCliente({ codigo }) {
   }, [datos?.mascota])
 
   if (fase === 'cargando') return (
-    <Marco><div className="flex justify-center py-24" role="status" aria-label="Cargando"><div className="spinner" /></div></Marco>
+    <Marco><div className="flex justify-center py-32" role="status" aria-label="Cargando"><div className="spinner" /></div></Marco>
   )
   if (fase === 'no_existe') return (
     <Marco><Aviso titulo="No encontramos este enlace"
-      texto="Puede que esté incompleto. Ábrelo de nuevo desde el botón del mensaje, o escríbenos por WhatsApp y te ayudamos." /></Marco>
+      texto="Puede que esté incompleto. Ábrelo de nuevo desde el botón del mensaje, o escríbenos por WhatsApp y te ayudamos."><BotonWhatsapp /></Aviso></Marco>
   )
   if (fase === 'error') return (
     <Marco><Aviso titulo="No pudimos abrir esta página" texto="Revisa tu conexión e inténtalo de nuevo en un momento.">
-      <button type="button" onClick={() => { setFase('cargando'); cargar() }}
-        className="cac-foco mt-6 min-h-[48px] rounded-full px-7 text-[15px] font-semibold text-white cursor-pointer"
-        style={{ background: VERDE }}>Intentar de nuevo</button>
+      <button type="button" onClick={() => { setFase('cargando'); cargar() }} className="sg-foco sg-boton mt-7">Intentar de nuevo</button>
     </Aviso></Marco>
   )
   if (!datos.activo) return (
     <Marco><Aviso titulo={`Los recordatorios de ${datos.mascota}`}
-      texto="Este seguimiento ya no está activo. Si tienes alguna pregunta, escríbenos por WhatsApp: con gusto te ayudamos." /></Marco>
+      texto="Este seguimiento ya no está activo. Si tienes alguna pregunta, escríbenos por WhatsApp: con gusto te ayudamos."><BotonWhatsapp /></Aviso></Marco>
   )
+
+  const foto = datos.foto ? `${API_BASE}/portal/seguimiento/${encodeURIComponent(codigo)}/foto` : null
+  const lista = datos.recordatorios || []
+  const wa = `${WHATSAPP}?text=${encodeURIComponent(`Hola, tengo una pregunta sobre los recordatorios de ${datos.mascota}.`)}`
+  const PESTANAS = [['estado', 'Estado', House], ['recorrido', 'Recorrido', Route],
+    ...(lista.length ? [['recordatorios', 'Recordatorios', Gift]] : [])]
+  const activa = PESTANAS.some(([id]) => id === pestana) ? pestana : 'estado'
+  const ir = id => { setPestana(id); window.scrollTo(0, 0) }
 
   return (
     <Marco>
-      <header className="flex flex-col items-center text-center">
-        <Ilustracion nombre="rama" vivo tam={52} />
-        <h1 className="mt-5">
-          <span className="block text-[15px]" style={{ color: APAGADO }}>Los recordatorios de </span>
-          <span className="block font-serif text-[38px] sm:text-[44px] leading-[1.1] mt-1 break-words" style={{ color: HONDO }}>
-            {datos.mascota}
-          </span>
-        </h1>
-        <p className="text-[16px] leading-relaxed mt-3 max-w-[22rem]">{FRASES[datos.actual]}</p>
-        {datos.plazo && (
-          <p className="text-[13.5px] leading-relaxed mt-2 max-w-[22rem]" style={{ color: APAGADO }}>
-            Tiempo estimado: {datos.plazo} días hábiles desde que recibimos las fotografías.
-          </p>
-        )}
+      <header className="sg-cab">
+        <Retrato foto={foto} />
+        <div className="min-w-0 flex-1 pt-3">
+          <p className="sg-gris">Los recordatorios de</p>
+          <h1>{datos.mascota}</h1>
+        </div>
+        <a href={wa} target="_blank" rel="noopener noreferrer" className="sg-foco sg-redondo" aria-label="Escribirnos por WhatsApp">
+          <MessageCircle size={22} aria-hidden="true" />
+        </a>
       </header>
-      <ol className="mt-10">
-        {datos.etapas.map((e, i) => (
-          <Etapa key={e.n} e={e} i={i} ultima={i === datos.etapas.length - 1} reducir={reducir} />
+
+      <div className="sg-rejilla mt-6">
+        <div className="sg-panel" data-activo={activa === 'estado'}>
+          <TarjetaEstado datos={datos} foto={foto} />
+          {lista.length > 0 && (
+            <div className="sg-solo-movil">
+              <div className="sg-titulo">
+                <h2>Sus recordatorios</h2>
+                {lista.length > PRIMEROS && (
+                  <button type="button" className="sg-foco sg-boton" onClick={() => ir('recordatorios')}>Ver los {lista.length}</button>
+                )}
+              </div>
+              <ul>{lista.slice(0, PRIMEROS).map((r, i) => <Fila key={i} r={r} />)}</ul>
+            </div>
+          )}
+          <p className="sg-gris mt-6 text-[14.5px]">
+            {datos.actual === 7
+              ? 'Gracias por permitirnos acompañarlos.'
+              : 'Te avisaremos por WhatsApp de los avances.'}
+          </p>
+        </div>
+
+        <div className="sg-panel" data-activo={activa === 'recorrido'}>
+          <div className="sg-titulo"><h2>El recorrido</h2></div>
+          <Recorrido etapas={datos.etapas} />
+        </div>
+
+        {lista.length > 0 && (
+          <div className="sg-panel sg-lado" data-activo={activa === 'recordatorios'}>
+            <div className="sg-titulo"><h2>Sus recordatorios</h2></div>
+            <ul>{lista.map((r, i) => <Fila key={i} r={r} />)}</ul>
+            <p className="sg-gris mt-4 text-[14px]">Las imágenes son de referencia.</p>
+          </div>
+        )}
+      </div>
+
+      <nav className="sg-barra" aria-label="Secciones">
+        {PESTANAS.map(([id, texto, Icono]) => (
+          <button key={id} type="button" className="sg-foco" aria-pressed={activa === id} aria-label={texto} onClick={() => ir(id)}>
+            <Icono size={20} aria-hidden="true" />{activa === id && <span>{texto}</span>}
+          </button>
         ))}
-      </ol>
-      <p className="text-[14px] leading-relaxed text-center mt-9" style={{ color: APAGADO }}>
-        {datos.actual === 7
-          ? 'Gracias por permitirnos acompañarlos.'
-          : 'Te avisaremos por WhatsApp de los avances. Si necesitas algo, responde a ese mismo mensaje.'}
-      </p>
+      </nav>
     </Marco>
   )
 }

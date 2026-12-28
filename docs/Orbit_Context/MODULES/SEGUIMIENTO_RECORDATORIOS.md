@@ -3,7 +3,10 @@
 Pedido de David, 2026-12-23: que la familia sepa en qué va su pedido «como una guía en línea»,
 con un WhatsApp en cada etapa. **Se entrega APAGADO.**
 
-- Página pública: `/#/recordatorios/CODIGO` (`src/pages/SeguimientoCliente.jsx`).
+- Página pública: `/#/recordatorios/CODIGO` (`src/pages/SeguimientoCliente.jsx`;
+  colores del logo, fuentes y dibujos en `src/components/portal/Seguimiento.jsx`). Muestra también cada
+  recordatorio físico con su estado (`estadoPieza`) y la foto de la mascota, que sale reducida por
+  `/api/portal/seguimiento/CODIGO/foto` sin exponer su URL.
 - Reglas y textos (puro): `orbit-backend/src/seguimiento-recordatorios-reglas.js`.
 - Lectura, envío y job: `orbit-backend/src/seguimiento-recordatorios.js`.
 - Interruptor: `/automatizaciones` → «Línea de tiempo de los recordatorios».

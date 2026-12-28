@@ -31,7 +31,7 @@ import { listarCondolencias, excluirCondolencia, reincluirCondolencia } from './
 import { jobOfertaPosterior } from './jobs/oferta-posterior.js'
 import { jobAvisoTiempos } from './aviso-tiempos.js'
 import { jobAvisoCapsula } from './aviso-capsula.js'
-import { jobSeguimientoRecordatorios, datosSeguimiento, destinoSeguimiento } from './seguimiento-recordatorios.js'
+import { jobSeguimientoRecordatorios, datosSeguimiento, fotoSeguimiento, destinoSeguimiento } from './seguimiento-recordatorios.js'
 import {
   listarOfertas, excluirOferta, reincluirOferta,
   listarExclusiones, crearExclusion, retirarExclusion, destinoDeEnlace,
@@ -1760,6 +1760,15 @@ app.get('/portal/seguimiento/:codigo', async (req, res) => {
     res.status(r.status).json(r.body)
   } catch (e) {
     errorInterno(res, 'portal/seguimiento GET', e)
+  }
+})
+app.get('/portal/seguimiento/:codigo/foto', async (req, res) => {
+  try {
+    const r = await fotoSeguimiento({ codigo: req.params.codigo })
+    if (!r.imagen) return res.status(r.status).end()
+    res.set('Cache-Control', 'private, max-age=3600').type('image/webp').send(r.imagen)
+  } catch (e) {
+    errorInterno(res, 'portal/seguimiento foto', e)
   }
 })
 

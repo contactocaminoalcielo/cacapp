@@ -20,6 +20,8 @@ t.pool = { query: (s, p) => {
 
 const FALSOS = {
   '/src/db.js': `export const pool = globalThis.__t.pool; export const log = () => {}`,
+  // sharp vive en orbit-backend: aquí basta con saber que se pidió la foto correcta.
+  '/sharp-falso.js': `const s = b => ({ rotate: () => s(b), resize: () => s(b), webp: () => s(b), toBuffer: async () => b }); export default s`,
   '/src/linea-wa.js': `export const LINEA_WA_ID = 'linea'; export const LINEA_WA_NUMERO = '57300'`,
   '/src/whatsapp.js': `
     export async function enviarPlantillaGenerica(a) {
@@ -28,7 +30,7 @@ const FALSOS = {
       if (t.modo === 'red') throw new Error('Meta 502: No se pudo contactar a WhatsApp: fetch failed')
       return { messageId: 'wamid.' + t.envios.length } }`,
 }
-registerHooks({ load(url, ctx, next) {
+registerHooks({ resolve: (n, ctx, next) => n === 'sharp' ? { url: new URL('sharp-falso.js', RAIZ).href, shortCircuit: true } : next(n, ctx), load(url, ctx, next) {
   for (const [k, source] of Object.entries(FALSOS)) if (url.endsWith(k)) return { format: 'module', source, shortCircuit: true }
   return next(url, ctx)
 } })
@@ -43,8 +45,9 @@ CREATE TABLE planes(id uuid primary key default gen_random_uuid(), codigo text, 
 CREATE TABLE servicios(id uuid primary key default gen_random_uuid(), mascota_id uuid, plan_id uuid, estado varchar,
   recordatorios_anticipados boolean, fecha_imagenes_recibidas date, fecha_listo timestamptz, fecha_entrega_real date,
   updated_at timestamptz default now() - interval '1 day');
-CREATE TABLE recordatorios(id uuid primary key default gen_random_uuid(), nombre text, categoria varchar, recolecta_tecnico boolean);
-CREATE TABLE servicio_recordatorios(id uuid primary key default gen_random_uuid(), servicio_id uuid, recordatorio_id uuid, origen varchar default 'PLAN', estado varchar default 'PENDIENTE');
+CREATE TABLE recordatorios(id uuid primary key default gen_random_uuid(), nombre text, categoria varchar, recolecta_tecnico boolean, nombre_cliente text);
+CREATE TABLE servicio_recordatorios(id uuid primary key default gen_random_uuid(), servicio_id uuid, recordatorio_id uuid, origen varchar default 'PLAN', estado varchar default 'PENDIENTE',
+  cantidad int default 1, entregado_anticipado boolean, imagen_cliente_url text, imagenes_cliente_urls text[]);
 CREATE TABLE entregas(id uuid primary key default gen_random_uuid(), servicio_id uuid unique, estado varchar, tomada_en timestamptz,
   aceptada_en timestamptz, fecha_realizada date, hora_realizada time);
 CREATE FUNCTION fn_hoy_bogota() RETURNS date LANGUAGE sql AS $$ SELECT (now() AT TIME ZONE 'America/Bogota')::date $$;
@@ -54,7 +57,7 @@ INSERT INTO recordatorios(nombre,categoria,recolecta_tecnico) VALUES ('Retablo',
 const MIGR = fs.readFileSync(new URL('migrations/268_seguimiento_recordatorios.sql', RAIZ), 'utf8')
 await pg.exec(MIGR); await pg.exec(MIGR)   // se puede repetir sin romper nada
 
-const { jobSeguimientoRecordatorios: job, iniciarSeguimiento, datosSeguimiento, relanzarAvisoSeguimiento, destinoSeguimiento } =
+const { jobSeguimientoRecordatorios: job, iniciarSeguimiento, datosSeguimiento, relanzarAvisoSeguimiento, destinoSeguimiento, fotoSeguimiento } =
   await import(new URL('orbit-backend/src/seguimiento-recordatorios.js', RAIZ))
 const { ETAPAS } = await import(new URL('orbit-backend/src/seguimiento-recordatorios-reglas.js', RAIZ))
 
@@ -188,6 +191,26 @@ await prueba('ensayo (?dry=1): no escribe ni envía', async () => {
 await prueba('enlace: código raro → 404, y la redirección nunca copia basura', async () => {
   for (const c of ['', 'x', "' OR 1=1", '0'.repeat(32)]) assert.equal((await datosSeguimiento({ codigo: c })).status, 404)
   assert.match(destinoSeguimiento('//evil.com'), /\/#\/recordatorios\/$/)
+})
+await prueba('recordatorios y foto: solo los físicos, y solo fotos de nuestro almacenamiento', async () => {
+  const s = await nuevo({ items: ['Retablo', 'Memorial', 'Huella'] }); await abrir(s); await item(s, 'Retablo', 'EN_PROCESO')
+  const poner = u => q(`UPDATE servicio_recordatorios SET imagen_cliente_url=$2 WHERE servicio_id=$1`, [s, u])
+  const pedidas = [], real = globalThis.fetch
+  globalThis.fetch = async u => (pedidas.push(u), new Response('img'))
+  try {
+    let p = await pagina(s)
+    assert.deepEqual(p.recordatorios, [{ nombre: 'Retablo', cantidad: 1, estado: 'en_elaboracion' }]); assert.equal(p.foto, false)
+    for (const mala of ['http://127.0.0.1/x', 'https://evil.com/storage/v1/object/public/fotos-clientes/a.jpg',
+      'https://db.orbitacac.com/storage/v1/object/public/fotos-clientes/../certificados/a.pdf']) {
+      await poner(mala); assert.equal((await fotoSeguimiento({ codigo: await codigo(s) })).status, 404)
+    }
+    assert.equal(pedidas.length, 0)
+    await poner('https://db.orbitacac.com/storage/v1/object/public/fotos-clientes/a/b.jpg')
+    p = await pagina(s); assert.equal(p.foto, true); assert.ok(!JSON.stringify(p).includes('https://'))
+    assert.equal((await fotoSeguimiento({ codigo: await codigo(s) })).status, 200)
+    await serv(s, 'CANCELADO'); assert.equal((await fotoSeguimiento({ codigo: await codigo(s) })).status, 404)
+    assert.equal(pedidas.length, 1)
+  } finally { globalThis.fetch = real }
 })
 await prueba('la lista de /automatizaciones: consulta válida, sin las etapas saltadas', async () => {
   const s = await nuevo(); await abrir(s); await serv(s, 'LISTO'); await espera(s); await job()

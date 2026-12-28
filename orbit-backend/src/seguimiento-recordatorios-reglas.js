@@ -218,10 +218,32 @@ export function mensajeDe(n, datos) {
 }
 
 /**
- * Lo que ve la familia. Es una LISTA BLANCA: nada de ids, dirección, teléfono,
- * dinero, nombres de personas ni datos de otros servicios.
+ * El estado de UN recordatorio para la familia. Manda la etapa del pedido y no solo
+ * la casilla del ítem: al entregar, muchas piezas se quedan en PENDIENTE en la base
+ * y la página no puede decir «por comenzar» de algo que ya está en su casa.
  */
-export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas }) {
+export function estadoPieza(i, actual) {
+  if (actual === 7 || i.entregado_anticipado || i.estado === 'ENTREGADO') return 'entregado'
+  if (actual === 6) return 'en_camino'
+  if (actual >= 4 || i.estado === 'LISTO') return 'listo'
+  return actual === 1 || i.estado === 'PENDIENTE' ? 'por_comenzar' : 'en_elaboracion'
+}
+
+/** Los recordatorios físicos con el nombre que conoce la familia. */
+const recordatoriosDe = (items, actual) => piezas(items)
+  .filter(i => i.categoria === 'fisico' && i.nombre)
+  .map(i => ({
+    nombre:   String(i.nombre).replace(/\s*promoci[oó]n\s*$/i, '').trim(),
+    cantidad: Number(i.cantidad) > 1 ? Number(i.cantidad) : 1,
+    estado:   estadoPieza(i, actual),
+  }))
+
+/**
+ * Lo que ve la familia. Es una LISTA BLANCA: nada de ids, dirección, teléfono,
+ * dinero, nombres de personas ni datos de otros servicios. `foto` solo dice si hay
+ * una: la imagen se pide aparte con el mismo código y nunca se expone su URL.
+ */
+export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas, items = [], foto = false }) {
   if (estado === 'CANCELADO') return { mascota: nombreMascota(mascota), activo: false, etapas: [] }
   const actual = etapaActual(cumplidas)
   const visibles = ETAPAS.filter(e =>
@@ -232,6 +254,8 @@ export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas }) {
     activo:  true,
     actual,
     plazo:   actual < 4 ? (plazo || null) : null,
+    foto:    !!foto,
+    recordatorios: recordatoriosDe(items, actual),
     etapas:  visibles.map(e => ({
       n: e.n, titulo: e.titulo, detalle: e.detalle,
       estado: e.n === actual ? 'actual' : e.n < actual ? 'hecha' : 'pendiente',

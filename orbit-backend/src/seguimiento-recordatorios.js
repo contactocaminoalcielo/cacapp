@@ -16,6 +16,7 @@
 //     reintenta solo únicamente lo que Meta CONTESTÓ que rechazaba.
 //   · El primer aviso REEMPLAZA al aviso de plazo de siempre; si el seguimiento
 //     no aplica o está apagado, sale el de siempre (imagenes.js).
+import sharp from 'sharp'
 import { pool, log } from './db.js'
 import { enviarPlantillaGenerica } from './whatsapp.js'
 import { LINEA_WA_ID, LINEA_WA_NUMERO } from './linea-wa.js'
@@ -335,13 +336,59 @@ export async function relanzarAvisoSeguimiento({ servicioId, etapa, personalId }
 }
 
 // ─── Página pública ─────────────────────────────────────────────────────────
+/** Los ítems con lo que solo necesita la página (el job no los lee). */
+const itemsDe = async servicioId => (await pool.query(
+  `SELECT sr.estado, sr.origen, sr.cantidad, sr.entregado_anticipado, r.categoria,
+          COALESCE(r.recolecta_tecnico, false) AS recolecta_tecnico,
+          COALESCE(NULLIF(trim(r.nombre_cliente), ''), r.nombre) AS nombre,
+          COALESCE(sr.imagen_cliente_url, sr.imagenes_cliente_urls[1]) AS imagen
+     FROM public.servicio_recordatorios sr
+     JOIN public.recordatorios r ON r.id = sr.recordatorio_id
+    WHERE sr.servicio_id = $1
+    ORDER BY r.nombre, sr.id`, [servicioId])).rows
+
+// Solo las fotos que la familia subió por su portal, en nuestro almacenamiento.
+const FOTO_PROPIA = /^https:\/\/db\.orbitacac\.com\/storage\/v1\/object\/public\/fotos-clientes\/[\w./%-]+$/
+// En estas piezas la familia escoge UN retrato; en las demás puede venir cualquier foto.
+const RETRATO = /memopet|cristal|portarretrato|cofre|coj[ií]n/i
+
+function fotoDe(items) {
+  const con = items.filter(i => i.origen !== 'REMOVIDO' && FOTO_PROPIA.test(i.imagen || '') && !i.imagen.includes('..'))
+  return (con.find(i => RETRATO.test(i.nombre)) || con[0])?.imagen || null
+}
+
+/** La foto de la mascota, reducida. → { status, imagen? } */
+export async function fotoSeguimiento({ codigo }) {
+  const cod = String(codigo || '').toLowerCase()
+  if (!CODIGO.test(cod)) return { status: 404 }
+  const { rows: [s] } = await pool.query(
+    `SELECT s.id FROM public.seguimiento_recordatorios sg JOIN public.servicios s ON s.id = sg.servicio_id
+      WHERE sg.codigo = $1 AND s.estado <> 'CANCELADO'`, [cod])
+  const url = s && fotoDe(await itemsDe(s.id))
+  if (!url) return { status: 404 }
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(10000), redirect: 'error' })
+    if (!r.ok || Number(r.headers.get('content-length')) > 25e6) return { status: 404 }
+    const imagen = await sharp(Buffer.from(await r.arrayBuffer())).rotate()
+      .resize(480, 480, { fit: 'cover', position: 'attention' }).webp({ quality: 80 }).toBuffer()
+    return { status: 200, imagen }
+  } catch (e) {
+    // Un formato que no se puede leer (HEIC): la página muestra la huella.
+    console.warn(TAG, 'foto no disponible:', e.message)
+    return { status: 404 }
+  }
+}
+
 export async function datosSeguimiento({ codigo }) {
   const cod = String(codigo || '').toLowerCase()
   if (!CODIGO.test(cod)) return { status: 404, body: { ok: false, error: 'no_encontrado' } }
   const [d] = await leer('WHERE sg.codigo = $1', [cod])
   if (!d) return { status: 404, body: { ok: false, error: 'no_encontrado' } }
   const { cumplidas, fechas } = await sincronizar(d, reglas(await cargarConfigSeguimiento()))
-  return { status: 200, body: { ok: true, ...vistaPublica({ mascota: d.mascota, estado: d.estado, plazo: d.plazo, cumplidas, fechas }) } }
+  const items = await itemsDe(d.servicio_id)
+  return { status: 200, body: { ok: true, ...vistaPublica({
+    mascota: d.mascota, estado: d.estado, plazo: d.plazo, cumplidas, fechas, items, foto: !!fotoDe(items),
+  }) } }
 }
 
 /**
