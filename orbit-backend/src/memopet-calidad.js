@@ -88,6 +88,12 @@ export function revisarBrillo(medida, cabeza) {
 }
 
 export function revisarEncuadre(modo, rect, cabeza) {
+  if (modo==='collage') return 'Parece un collage. Se conserva la foto completa, sin cortar ninguna imagen. Confírmalo.'
+  if (modo==='completa') return 'Foto completa, sin recortes. Comprueba que la mascota se vea bien a este tamaño.'
+  if (modo==='entera') {
+    if (!cabeza) return 'La silueta completa queda dentro del corazón. No localicé ambos ojos: confirma la cara y las orejas.'
+    return cabeza.tocaBorde ? 'La silueta toca el borde de la foto original. Confirma las puntas de las orejas.' : null
+  }
   if (modo==='aproximado') return 'El contorno puede incluir otros objetos. Comprueba las orejas y el hocico.'
   if (cabeza) {
     if (cabeza.tocaBorde || cabeza.fin===1)
@@ -100,6 +106,5 @@ export function revisarEncuadre(modo, rect, cabeza) {
     if (modo==='rostro') return null
   }
   if (modo==='manual') return 'Ajuste manual. Revisa las orejas y el hocico.'
-  if (modo==='completa') return 'Foto centrada a la ampliación mínima. Comprueba las orejas y el hocico.'
   return 'Solo se detectó la silueta. Comprueba la cabeza y las orejas.'
 }

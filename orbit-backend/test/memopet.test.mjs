@@ -14,7 +14,9 @@ import {
 import { medirRetrato, revisarBrillo } from '../src/memopet-calidad.js'
 
 const ruta = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/,'')+'/object/public/fotos-clientes/'
-const pedido = {nombre:'Lúa', contacto:'3000000000', id:'i', servicio:'s', cantidad:1, fotos:[ruta+'s/i/a.jpg']}
+const pedido = {nombre:'Lúa', contacto:'3000000000', id:'i', servicio:'s', cantidad:1, fotos:[ruta+'s/i/a.jpg'],
+  // Estas pruebas cubren el encuadre cercano. El predeterminado está en memopet-entera.
+  ajustes:{modo:'rostro',x:50,y:50,zoom:1}}
 const libre = reglasMemopet({general:{aprobacion_humana:false}})
 const cabeza = {x:.55,y:.42,fin:.565,tocaBorde:false,bordes:[[.49,.29,.59],[.43,.34,.67],[.48,.5,.62]]}
 const sujeto = {x0:.1,y0:.07,x1:.97,y1:.95,detalle:90,cabeza}

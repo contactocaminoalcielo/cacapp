@@ -5,7 +5,7 @@ import { PDFDocument, PDFName } from 'pdf-lib'
 import { elaborarMemopet, reglasMemopet } from '../src/memopet.js'
 
 const base = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/,'')
-const pedido = {nombre:'Prueba',contacto:'3000000000',cantidad:1,id:'i',servicio:'s',
+const pedido = {nombre:'Prueba',contacto:'3000000000',cantidad:1,id:'i',servicio:'s',ajustes:{modo:'rostro',x:50,y:50,zoom:1},
   fotos:[base+'/object/public/fotos-clientes/s/i/foto.png']}
 const sujeto = {
   x0:.12,x1:.90,y0:.27,y1:.94,detalle:90,

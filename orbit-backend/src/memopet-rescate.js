@@ -10,10 +10,22 @@ const izq = (ANCHO-FOTO_ANCHO)/2, arriba = (ALTO-FOTO_ALTO)/2
 const limitar = (v,min,max) => Math.max(min,Math.min(max,v))
 
 export function extensionValida(e) {
-  return !!e && Object.keys(e).length===6 &&
+  if (!e) return false
+  const {relleno,...lados} = e
+  if (relleno!==undefined) return rellenoValido(relleno,lados)
+  return Object.keys(e).length===6 &&
     [e.width,e.height].every(n=>Number.isInteger(n) && n>0 && n<=2600) &&
     [e.left,e.right,e.top,e.bottom].every(n=>Number.isInteger(n) && n>=0) &&
     e.left+e.right<=e.width*.4 && e.top+e.bottom<=e.height*.4
+}
+
+// El fondo difuminado puede ocupar mucho más que la foto (un panel vertical
+// en el corazón deja libres ambos lados). Acotar solo el lienzo resultante.
+function rellenoValido(relleno,e) {
+  return ['fundido','limpio'].includes(relleno) && Object.keys(e).length===6 &&
+    [e.width,e.height].every(n=>Number.isInteger(n) && n>0 && n<=2600) &&
+    [e.left,e.right,e.top,e.bottom].every(n=>Number.isInteger(n) && n>=0) &&
+    e.width+e.left+e.right<=6000 && e.height+e.top+e.bottom<=6000
 }
 
 // Limitar el espacio añadido al borde exterior. No modificar proporciones,
@@ -103,12 +115,12 @@ function perfil(s,aspecto,centro=.5) {
 
 // Incorporar únicamente el espacio faltante para el rectángulo de papel.
 // Las medidas guardadas se expresan en píxeles de la foto de impresión.
-export function prepararRectangulo({x,y,ancho,alto},width,height) {
+export function prepararRectangulo({x,y,ancho,alto},width,height,relleno) {
   const px = width/ancho
   const falta = mm=>Math.max(0, Math.ceil(mm*px-1e-6))
   const left=falta(x-izq), right=falta(izq+FOTO_ANCHO-x-ancho)
   const top=falta(y-arriba), bottom=falta(arriba+FOTO_ALTO-y-alto)
-  const extension={width,height,left,right,top,bottom}
+  const extension={width,height,left,right,top,bottom,...(relleno && {relleno})}
   if (!extensionValida(extension)) return
   const w = width+left+right, h = height+top+bottom, aspecto=w/h
   const encuadre=limitarEncuadre({

@@ -5,7 +5,7 @@ import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import {
-  ANCHO, ALTO, CORAZON, FOTO_ANCHO, FOTO_ALTO, colocarFoto, completaMemopet,
+  ANCHO, ALTO, CORAZON, FOTO_ANCHO, FOTO_ALTO, colocarFoto,
   limitarEncuadre, limitesEncuadre, ZOOM_MIN, ZOOM_MAX,
 } from '../../../orbit-backend/src/memopet-geometria.js'
 import HojaMemopets from './HojaMemopets'
@@ -224,20 +224,22 @@ function Controles({ encuadre, rangos, manual, cambiar, guardar, cancelar, ocupa
       </label>
     })}
     <div className="flex flex-wrap gap-1.5">
-      <Button type="button" variant="secondary" className="min-h-11 px-3"
-        onClick={() => cambiar({...completaMemopet(encuadre.aspecto),modo:'completa'})}>Centrar y ajustar</Button>
       <Button type="button" variant="ghost" className="min-h-11 px-3 text-slate-700" disabled={!cambios} onClick={() => cambiar(null)}>
         <RotateCcw size={14}/> Restablecer
       </Button>
     </div>
-    <p className="text-[13px] leading-5 text-slate-600">Al 100 % la foto cubre toda la guía. Amplía para moverla más. <strong>El informe de calidad se actualiza al generar la nueva prueba.</strong></p>
+    <p className="text-[13px] leading-5 text-slate-600">Amplía para acercarte o mover la foto. <strong>El informe de calidad se actualiza al generar la nueva prueba.</strong></p>
     <div className="flex flex-wrap gap-2 pt-1">
       <Button type="button" className="min-h-11 grow" disabled={!cambios} onClick={() => guardar(encuadre)}>Generar nueva prueba</Button>
       <Button type="button" variant="secondary" className="min-h-11 grow" onClick={cancelar}>Cancelar</Button>
     </div>
-    <Button type="button" variant="ghost" className="min-h-11 w-full text-blue-800" onClick={() => guardar({modo:'auto'})}>
-      <RefreshCw size={14}/> Regenerar automáticamente
-    </Button>
+    <div role="group" aria-label="Volver a encuadrar" className="space-y-1.5 border-t border-slate-200 pt-3">
+      <p className="font-semibold text-slate-700">O vuelve a encuadrar desde el original</p>
+      {[['auto','Mascota entera (automático)'],['completa','Foto completa, sin recortes'],['rostro','Acercar a la cara']].map(([modo,texto]) =>
+        <Button key={modo} type="button" variant="ghost" className="min-h-11 w-full justify-start text-blue-800" onClick={() => guardar({modo})}>
+          <RefreshCw size={14}/> {texto}
+        </Button>)}
+    </div>
   </fieldset>
 }
 
@@ -294,7 +296,7 @@ function Prueba({ memopet, original, corregida, accion, ocupado, actualizar, sol
   const actual = (editando && borrador) || limitarEncuadre(encuadre)
   const rangos = limitesEncuadre(actual)
   const horizontal = desplazable(rangos.x), vertical = desplazable(rangos.y)
-  const instruccion = horizontal && vertical ? 'Arrastra la foto para centrar el rostro.'
+  const instruccion = horizontal && vertical ? 'Arrastra la foto para acomodarla.'
     : horizontal ? 'Arrastra la foto a la izquierda o a la derecha.'
     : vertical ? 'Arrastra la foto hacia arriba o hacia abajo.'
     : 'Amplía la foto para poder desplazarla.'
@@ -347,7 +349,8 @@ function Prueba({ memopet, original, corregida, accion, ocupado, actualizar, sol
               <image href={original} x={-left} y={-top} width={width+left+right} height={height+top+bottom}
                 preserveAspectRatio="none" clipPath={'url(#'+recorteOriginal+')'}/>
             </svg>
-            <p className="mt-2 text-xs leading-5 text-slate-600">En la prueba añadimos espacio en los bordes para proteger la cara.</p>
+            <p className="mt-2 text-xs leading-5 text-slate-600">{encuadre.extension.relleno ? 'En la prueba difuminamos los colores de la foto alrededor para no recortarla.'
+              : 'En la prueba añadimos espacio en los bordes para proteger la cara.'}</p>
           </> : <img src={original} alt={'Foto original de '+nombre} className="h-44 w-full rounded-xl bg-slate-100 object-contain md:h-52"/>}
         </figure>
         <p className="break-words text-base text-[#0B1D4F]"><strong>{nombre}</strong>{contacto && ' · '+contacto}</p>

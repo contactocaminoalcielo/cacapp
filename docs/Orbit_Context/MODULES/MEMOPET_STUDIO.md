@@ -3,8 +3,8 @@
 ## Del portal a la hoja impresa
 
 1. La familia envía la foto del Memopet. Con el piloto de **Studio → Agentes** activo, Orbit prepara las pruebas de 10 p. m. a 6 a. m. de Bogotá, todos los días. Para adelantar una pieza, abre **Studio → Cola → Memopet → Turno nocturno → Generar ahora**. También puedes pedirla manualmente con el piloto en pausa.
-2. En **Revisar prueba**, compara la foto de la familia con **En el marco**. La punta del corazón mira hacia arriba, hacia los dedos de la huella. Comprueba que las orejas quepan en la parte estrecha y el hocico quede por encima de la hendidura inferior. **Guía de corte** muestra la fotografía rectangular que se imprime y el rótulo que quedará fuera de la pieza.
-3. Para corregir el resultado, elige **Ajustar foto**, arrastra la imagen o usa los controles de posición y ampliación. **Centrar y ajustar** devuelve la foto al 100 %, la ampliación mínima que cubre el rectángulo completo. Puedes ampliar hasta el 300 %. El desplazamiento se detiene en los bordes. **Generar nueva prueba** reemplaza la versión revisable. **Regenerar automáticamente** descarta la posición manual.
+2. En **Revisar prueba**, compara la foto de la familia con **En el marco**. La punta del corazón mira hacia arriba, hacia los dedos de la huella. Comprueba que se vea la mascota completa o, en un collage, todas sus fotos. **Guía de corte** muestra la fotografía rectangular que se imprime y el rótulo que quedará fuera de la pieza.
+3. Para corregir el resultado, elige **Ajustar foto**. Puedes arrastrar la imagen y ampliarla hasta el 300 %, y luego **Generar nueva prueba**. También puedes volver a encuadrar desde el original: **Mascota entera (automático)**, **Foto completa, sin recortes** o **Acercar a la cara**.
 4. Verifica el nombre y el teléfono. La ficha de la mascota y el WhatsApp del cliente son la fuente del rótulo. Si falta un WhatsApp válido, se usa el teléfono. Los números colombianos de diez dígitos se imprimen sin el prefijo 57. Los datos incompletos se corrigen en la ficha.
 5. Tras aprobar, abre **Studio → Cola → Memopet → Armar hojas A4** o **Producción → Armar hojas de Memopets**. Marca los pedidos en el orden que deseas imprimir, o usa **Elegir todos**. Cada pedido incluye sus copias aprobadas y puedes reducir la cantidad para esta impresión. Las flechas recorren la vista previa de las hojas. **Generar y descargar PDF** compone el archivo con los originales aprobados. Con 11 copias quedan 8 en la primera hoja y 3 en la segunda. Los espacios restantes salen en blanco. El límite es de 40 copias y 40 MiB de PDF de entrada por lote. La descarga de un solo pedido sigue disponible en su ficha.
 6. Imprime en **A4 vertical, tamaño real, 100 %**, con la opción de ajustar a la página desactivada. Prueba el primer recorte en el marco de MDF antes de imprimir en serie. El trazo negro fino indica la abertura. La foto se extiende por fuera de la guía. Si el montaje necesita un borde de apoyo, confirma ese margen en la pieza física.
@@ -15,9 +15,19 @@ La guía se obtuvo de las 14 curvas Bézier del contorno interior de la huella s
 
 La interfaz y el PDF usan el mismo trazado en `orbit-backend/src/memopet-geometria.js` y las mismas posiciones en `orbit-backend/src/memopet-hoja.js`. Una sola foto, ampliada proporcionalmente, cubre incluso el espacio exterior al corte. El generador comprueba el contorno de la cabeza con un margen interior de 1,5 mm.
 
-### Corrección automática del encuadre
+### Mascota entera y collages
 
-El maquetador prueba desplazamientos y ampliaciones antes de emitir un aviso. Si el contorno incluye el cuerpo u otros objetos, usa ambos ojos y la nariz como referencia. Si solo encuentra una silueta alta, prioriza su parte superior. En composiciones que ocupan varias franjas horizontales puede aislar el retrato central.
+El encuadre automático busca el mayor tamaño en que la silueta completa de la mascota, de las orejas a la cola, cabe en el corazón con 1,5 mm de margen. Lo que la foto no alcanza a cubrir se rellena con sus propios colores difuminados. Si no hay una silueta fiable, se imprime la foto completa.
+
+Si la foto parece un collage, se conserva entera: sus cuatro esquinas quedan dentro del corazón y no se corta ninguna de las imágenes. Se reconoce por una costura o una franja recta de lado a lado, o por un marco de cuatro lados con el mismo giro. Un collage siempre queda en revisión. Si no se reconoce, usa **Foto completa, sin recortes**. Cuantas más fotos tenga, más pequeña sale cada una: la abertura mide 70 × 57 mm.
+
+Antes de encuadrar se quitan las franjas lisas negras o blancas de las capturas de pantalla.
+
+El código está en `orbit-backend/src/memopet-entera.js`. Al publicar este cambio se rehacen las pruebas automáticas en revisión. Las aprobadas y los ajustes manuales se conservan.
+
+### Encuadre cercano
+
+Se usa solo con **Acercar a la cara**. El maquetador prueba desplazamientos y ampliaciones antes de emitir un aviso. Si el contorno incluye el cuerpo u otros objetos, usa ambos ojos y la nariz como referencia. Si solo encuentra una silueta alta, prioriza su parte superior. En composiciones que ocupan varias franjas horizontales puede aislar el retrato central.
 
 Si falta espacio para las orejas, el generador puede prolongar una franja de los bordes en la copia de trabajo. El PDF conserva una sola fotografía por puesto. En **Foto de la familia** se ve el original sin ese margen. Un ajuste manual parte de la prueba visible y **Regenerar automáticamente** recalcula todo desde el original.
 
@@ -29,7 +39,7 @@ Cada vez que se genera la prueba, Studio muestra los avisos junto a **Aprobar pa
 
 - **Curador** mide el detalle de la silueta y, si localiza la cara, contrasta el enfoque en la zona de los ojos y el hocico. Usa la varianza del laplaciano y la exigencia configurada. Si falta la detección o hay pocos píxeles visibles, se requiere revisión.
 - **Director de arte** mide la luz en el rostro o, cuando no localiza los rasgos, en la foto visible dentro de la guía. Evalúa las medias inferiores a 50 o superiores a 210 en la escala de 0 a 255. También revisa los casos en que un cuarto de la muestra está en sombras profundas (0 a 12) o altas luces (245 a 255).
-- **Maquetador** vuelve a calcular el margen de corte con la posición final. Avisa si la cabeza llega al borde de la imagen original, invade el margen o mide menos de 18 mm de alto en papel, la mitad de la altura buscada.
+- **Maquetador** vuelve a calcular el margen de corte con la posición final. Avisa si la cabeza llega al borde de la imagen original, invade el margen o, en el encuadre cercano, mide menos de 18 mm de alto en papel.
 - **Control de calidad** calcula la resolución efectiva al tamaño de impresión. Con el rigor predeterminado pide 255 ppp. En un encuadre automático de rostro puede reducir la ampliación hasta un 20 % si así alcanza el mínimo, mantiene la cabeza de al menos 18 mm dentro del margen y cubre todo el corazón sin relleno. Respeta los ajustes manuales. Si sigue faltando resolución, revisa la ampliación o solicita una foto de mayor resolución.
 
 Los umbrales son orientativos. La revisión humana está activa de forma predeterminada. Si se desactiva en Agentes, solo un encuadre automático de rostro fiable con todos los controles activos y sin avisos puede aprobarse automáticamente. Los ajustes manuales y las indicaciones escritas también requieren revisión humana.
@@ -70,6 +80,6 @@ Los errores y bloqueos al cierre se muestran aparte. Si una prueba se aprueba du
 
 ## Pruebas
 
-Desde la raíz del proyecto, ejecuta `npm run build` y `node --test orbit-backend/test/memopet.test.mjs tests/studio-memopet.test.mjs tests/studio-altar.test.mjs tests/studio-roles.test.mjs tests/altar-lote.test.mjs`.
+Desde la raíz del proyecto, ejecuta `npm run build` y `node --test orbit-backend/test/memopet.test.mjs orbit-backend/test/memopet-entera.test.mjs tests/studio-memopet.test.mjs tests/studio-altar.test.mjs tests/studio-roles.test.mjs tests/altar-lote.test.mjs`.
 
 Para probar la migración y los permisos, usa un clúster PostgreSQL vacío y desechable en localhost con un puerto propio. Define `ORBIT_MEMOPET_TEST_PORT` con ese puerto y ejecuta `node --test orbit-backend/pruebas/memopets.mjs`. La prueba crea una base nueva con datos ficticios y sustituye la descarga y el detector, manteniendo el generador real de PDF.

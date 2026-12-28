@@ -53,7 +53,7 @@ test('solo la prueba automática validada puede cerrar el aviso de silueta',asyn
   const url=(process.env.STORAGE_PUBLIC_BASE||'https://db.orbitacac.com/storage/v1/').replace(/\/+$/,'')
   const pedido={nombre:'Prueba',contacto:'3000000000',cantidad:1,servicio:'s',id:'i',
     fotos:[url+'/object/public/fotos-clientes/s/i/prueba.jpg']}
-  const generar=(vision,ajustes)=>elaborarMemopet({...pedido,ajustes},reglasMemopet(),{
+  const generar=(vision,ajustes={modo:'rostro',x:50,y:50,zoom:1})=>elaborarMemopet({...pedido,ajustes},reglasMemopet(),{
     descargar:async()=>imagen, detectar:async(_,modo)=>{
       assert.equal(modo,'memopet')
       return {x0:0,x1:1,y0:0,y1:.8,detalle:40,vision}

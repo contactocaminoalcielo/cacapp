@@ -10,7 +10,7 @@ import sharp from 'sharp'
 import { PDFDocument } from 'pdf-lib'
 import { requireRol } from '../src/auth.js'
 import { procesarMemopets, rutasMemopets } from '../src/studio-memopets.js'
-import { elaborarMemopet } from '../src/memopet.js'
+import { elaborarMemopet, fuenteMemopet } from '../src/memopet.js'
 import { imprimirMemopet } from '../src/pdf-plantillas/memopet.js'
 import { FOTO_ANCHO, FOTO_ALTO, limitesEncuadre } from '../src/memopet-geometria.js'
 
@@ -302,9 +302,31 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
       assert.deepEqual(actual.encuadre.extension,extension)
       assert.equal((await generar(actual.version,{...cambio,extension})).status,400)
       assert.equal((await generar(actual.version,cambio,'COORDINADOR')).status,202)
-      assert.deepEqual(await simular(),cambio.modo==='auto' ? cambio : {...cambio,extension})
+      assert.deepEqual(await simular(),cambio.modo==='manual' ? {...cambio,extension} : cambio)
       assert.deepEqual((await detalle()).ajustes,cambio)
     }
+  })
+
+  await t.test('Al cambiar el encuadre automático se rehace lo que está en revisión y se respeta lo aprobado', async () => {
+    const actual = await detalle()
+    assert.equal(actual.estado,'REVISION')
+    let anterior
+    assert.equal((await generar(actual.version,automatico)).status,202)
+    await procesarMemopets(db,async (row,reglas) => {
+      anterior = fuenteMemopet(row,reglas,'encuadre-auto-v3')
+      return elaborarMemopet(row,reglas,{descargar:async()=>leer('../memorial/public/img/pet.jpg'),detectar:async()=>null})
+    },()=>dia)
+    const {version} = await detalle()
+    const usarFuente = f => db.query('UPDATE studio_memopets SET fuente=$2 WHERE version=$1',[version,f])
+    const {rows:[{fuente}]} = await db.query('SELECT fuente FROM studio_memopets WHERE version=$1',[version])
+    await usarFuente(anterior)
+    assert.equal((await detalle()).estado,'PENDIENTE')
+    await db.query("UPDATE studio_memopets SET estado='APROBADO',aprobado_en=now() WHERE version=$1",[version])
+    assert.equal((await detalle()).estado,'APROBADO')
+    assert.ok((await imprimibles()).some(p=>p.version===version))
+    await db.query("UPDATE studio_memopets SET estado='REVISION',aprobado_en=NULL WHERE version=$1",[version])
+    await usarFuente(fuente)
+    assert.equal((await detalle()).estado,'REVISION')
   })
 
   const probarCorreccion = async cambios => {

@@ -5,6 +5,7 @@ import { fotoPropia, detectar, leerRetrato } from './studio-retrato.js'
 import { VERSION_MOLDE, ZOOM_MIN, ZOOM_MAX, cabezaValida, cabezaEnMarco, dentroDeAbertura, encuadrarMemopet } from './memopet-geometria.js'
 import { centroPanel, rescatarEncuadre, rectanguloOriginal, extenderBordes, extensionValida } from './memopet-rescate.js'
 import { cuidarResolucion, medirRetrato, revisarEncuadre } from './memopet-calidad.js'
+import { encuadrarEntera, fondoDifuso, quitarFranjas } from './memopet-entera.js'
 import { medirCabeza, ajustarCabeza } from './memopet-contorno.js'
 import { corregirNitidez } from './memopet-nitidez.js'
 import { corregirIluminacion, informeIluminacion } from './memopet-iluminacion.js'
@@ -13,18 +14,18 @@ import { imprimirMemopet } from './pdf-plantillas/memopet.js'
 export { reglasRetrato as reglasMemopet } from './studio-retrato.js'
 export { imprimirLoteMemopets } from './pdf-plantillas/memopet.js'
 
-export function fuenteMemopet(r, {equipo, humana}) {
+export function fuenteMemopet(r, {equipo, humana}, encuadre = 'encuadre-auto-v4') {
   return createHash('sha256').update(JSON.stringify([
     'memopet-v'+VERSION_MOLDE,'calidad-v4',r.id,r.servicio,r.mascota,r.nombre,r.contacto,r.cantidad,
     r.fotos,r.oferta,r.reutilizada,equipo,humana,
-    ...(['manual','completa'].includes(r.ajustes?.modo) ? [] : ['encuadre-auto-v3']),
+    ...(r.ajustes?.modo==='manual' ? [] : [encuadre]),
   ])).digest('hex')
 }
 
 export function ajustesMemopetValidos(a) {
   return !!a && typeof a === 'object' && !Array.isArray(a) &&
     Object.keys(a).every(k => ['modo','x','y','zoom'].includes(k)) &&
-    ['auto','completa','manual'].includes(a.modo) &&
+    ['auto','completa','rostro','manual'].includes(a.modo) &&
     [a.x,a.y].every(Number.isFinite) &&
     Number.isFinite(a.zoom) && a.zoom>=ZOOM_MIN && a.zoom<=ZOOM_MAX
 }
@@ -39,7 +40,7 @@ export function validarMemopet(r) {
   if (r.ajustes) {
     const {extension,...ajustes}=r.ajustes
     if (!ajustesMemopetValidos(ajustes) || (extension!==undefined &&
-        (ajustes.modo==='auto' || !extensionValida(extension)))) return 'Revisa el ajuste de la foto.'
+        (['auto','rostro'].includes(ajustes.modo) || !extensionValida(extension)))) return 'Revisa el ajuste de la foto.'
   }
   return null
 }
@@ -47,8 +48,9 @@ export function validarMemopet(r) {
 export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const motivo = validarMemopet(r)
   if (motivo) return {estado:'BLOQUEADO', motivo}
-  const imagen = await leerRetrato(r, deps)
-  if (!imagen) return {estado:'BLOQUEADO', motivo:'Reemplaza la imagen por un JPG, PNG o WebP válido en Producción.'}
+  const recibida = await leerRetrato(r, deps)
+  if (!recibida) return {estado:'BLOQUEADO', motivo:'Reemplaza la imagen por un JPG, PNG o WebP válido en Producción.'}
+  const imagen = await quitarFranjas(recibida)
   const preparada = await prepararFoto(imagen,false)
   const {width,height} = await sharp(preparada.imagen).metadata()
   const aspecto = width/height
@@ -62,20 +64,24 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const minimo = 150 + Math.round(equipo.revisor.dial*1.5)
   // Un ajuste humano se aplica sobre la misma imagen que se vio en Studio.
   // Volver a automático siempre parte de la foto de la familia.
-  const margen=r.ajustes?.extension
+  const margen=r.ajustes?.modo==='manual' ? r.ajustes.extension : undefined
   if (margen && (margen.width!==width || margen.height!==height))
     return {estado:'BLOQUEADO',motivo:'Cambió la foto. Restablece el encuadre automático.'}
   const relacion=margen ? (width+margen.left+margen.right)/(height+margen.top+margen.bottom) : aspecto
   const objetivo=equipo.maquetador.activo ? sujeto : null
-  const {encuadre:propuesta,modo} = encuadrarMemopet(relacion, objetivo, r.ajustes)
+  // La mascota entera es el resultado normal. Acercar a la cara o mover la
+  // foto son decisiones de una persona.
+  const entera=!['manual','rostro'].includes(r.ajustes?.modo) &&
+    await encuadrarEntera(preparada.imagen,objetivo,r.ajustes?.modo==='completa',minimo)
+  const {encuadre:propuesta,modo} = entera || encuadrarMemopet(relacion, objetivo, r.ajustes)
   const centro=modo==='silueta' ? await centroPanel(preparada.imagen,objetivo) : undefined
-  const rescate=rescatarEncuadre(objetivo,width,height,modo,propuesta,centro)
+  const rescate=entera ? undefined : rescatarEncuadre(objetivo,width,height,modo,propuesta,centro)
   const optimizar=!rescate && modo==='rostro' && equipo.revisor.activo
   let encuadre = rescate ?? (optimizar ? cuidarResolucion(propuesta,sujeto.cabeza,width,minimo) : propuesta)
   if (margen) encuadre.extension=margen
   const inicial = cabezaValida(sujeto?.cabeza) ? sujeto.cabeza : null
   let verificada
-  if (objetivo?.vision && !['manual','completa'].includes(modo) &&
+  if (!entera && objetivo?.vision && !['manual','completa'].includes(modo) &&
       (!inicial || inicial.tocaBorde || modo==='aproximado' || !cabezaEnMarco(rectanguloOriginal(encuadre),inicial))) {
     const contorno=await medirCabeza(preparada.imagen,objetivo.vision,aspecto)
     const nuevo=contorno && ajustarCabeza(contorno,encuadre,width,height,equipo.revisor.activo?minimo:150)
@@ -87,7 +93,8 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const rect = rectanguloOriginal(encuadre)
   const cabeza = inicial || verificada || null
   const medida = await medirRetrato(preparada.imagen,rect,cabeza)
-  const referencia=await extenderBordes(preparada.imagen,encuadre.extension)
+  const referencia=encuadre.extension?.relleno ? await fondoDifuso(preparada.imagen,encuadre.extension)
+    : await extenderBordes(preparada.imagen,encuadre.extension)
   const correccion=equipo.director.activo
     ? await corregirIluminacion(referencia,medida,rect,cabeza,encuadre.extension) : null
   const exigencia=10+equipo.curador.dial*.5
@@ -142,7 +149,9 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
     accion=centro===undefined ? 'Reencuadré la parte superior de la silueta. ' : 'Aislé el retrato central. '
     aviso='Confirma la cara y las orejas. No pude localizar ambos ojos con certeza.'
   }
-  evaluar('maquetador',accion+(aviso || 'La cabeza queda dentro del corazón con 1,5 mm de margen.'),!!aviso)
+  const conforme = modo==='entera' ? 'La mascota completa queda dentro del corazón con 1,5 mm de margen.'
+    : 'La cabeza queda dentro del corazón con 1,5 mm de margen.'
+  evaluar('maquetador',accion+(aviso || conforme),!!aviso)
   evaluar('redactor','Nombre y teléfono de la ficha fuera del área de corte.')
   const resolucion = ppp+' ppp efectivos · mínimo '+minimo+' ppp.'
   const ajuste = optimizar && encuadre!==propuesta ? ' Se redujo la ampliación para conservar el detalle.' : ''

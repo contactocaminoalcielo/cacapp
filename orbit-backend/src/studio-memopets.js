@@ -93,7 +93,9 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManua
     const clave = createHash('sha256').update(JSON.stringify([VERSION_MOLDE,r.fotos])).digest('hex')
     if (r.foto_clave !== clave) r.ajustes = null
     r.foto_clave = clave
-    const vigente = r.fuente === fuenteMemopet(r,reglas)
+    // Lo que el equipo ya aprobó con el encuadre anterior sigue aprobado.
+    const vigente = r.fuente === fuenteMemopet(r,reglas) ||
+      (r.estado==='APROBADO' && r.fuente === fuenteMemopet(r,reglas,'encuadre-auto-v3'))
     if (r.interrumpido) {
       r.estado = 'ERROR'
       r.motivo = 'La generación anterior se interrumpió.'
@@ -236,9 +238,9 @@ export function rutasMemopets(app, auth, rol, db = pool) {
       if ((!restablecer && p.estado !== 'REVISION') || !ajustesMemopetValidos(ajustes))
         return res.status(400).json({error:'Revisa los ajustes y la versión de la prueba.'})
       // El editor trabaja sobre la foto de la prueba vigente. Solo el servidor
-      // conoce los bordes añadidos y el modo automático vuelve a calcularlos.
+      // conoce los bordes añadidos y los demás modos vuelven a calcularlos.
       const extension = p.vigente && p.r.encuadre?.extension
-      p.r.ajustes = extension && ['manual','completa'].includes(ajustes.modo) ? {...ajustes,extension} : ajustes
+      p.r.ajustes = extension && ajustes.modo==='manual' ? {...ajustes,extension} : ajustes
     } else if (p.estado === 'BLOQUEADO' && p.r.ajustes?.modo === 'manual') {
       // Una foto fuera de la abertura no tiene prueba editable. El reintento
       // debe volver al encuadre automático para que se pueda corregir.
