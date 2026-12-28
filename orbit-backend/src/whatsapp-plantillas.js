@@ -39,6 +39,7 @@
 //   WHATSAPP_WABA_ID      — la cuenta de WhatsApp donde viven las plantillas
 //   WHATSAPP_APP_ID       — opcional: si falta se deduce del propio token
 import { pool, log } from './db.js'
+import { vistaDePlantilla } from './plantilla-vista.js'
 import { construirEnlace } from './reglas-imagenes.js'
 // El archivo de una cabecera se guarda en el MISMO catálogo que el brochure y
 // el tarifario (migración 101). No hay un segundo almacén de archivos: el que
@@ -1641,6 +1642,9 @@ export async function mandarPlantilla({
     }
   }
 
+  // El mensaje tal como lo ve quien lo recibe, para pintarlo en la bandeja.
+  const payload = JSON.stringify({ vista: vistaDePlantilla(plantilla, dados) })
+
   const r = await meta(`${desde}/messages`, {
     metodo: 'POST', token,
     cuerpo: {
@@ -1663,9 +1667,9 @@ export async function mandarPlantilla({
     // desaparezca sin dejar huella.
     await db.query(
       `INSERT INTO public.whatsapp_mensajes
-         (phone_number_id, contacto, direccion, tipo, texto, estado, estado_en, error, enviado_por)
-       VALUES ($1,$2,'OUT','template',$3,'failed',now(),$4,$5)`,
-      [desde, num, `[plantilla ${nombre}]`, r.error, personalId]
+         (phone_number_id, contacto, direccion, tipo, texto, estado, estado_en, error, enviado_por, payload)
+       VALUES ($1,$2,'OUT','template',$3,'failed',now(),$4,$5,$6::jsonb)`,
+      [desde, num, `[plantilla ${nombre}]`, r.error, personalId, payload]
     ).catch(e => log(MOD, 'no se pudo registrar el fallo —', e.message))
     // El código de Meta viaja con el error: un envío masivo lo necesita para
     // distinguir "ese número no existe" (seguir con el siguiente) de "cupo
@@ -1680,11 +1684,11 @@ export async function mandarPlantilla({
 
   const { rows } = await db.query(
     `INSERT INTO public.whatsapp_mensajes
-       (phone_number_id, contacto, direccion, wa_message_id, tipo, texto, estado, estado_en, enviado_por)
-     VALUES ($1,$2,'OUT',$3,'template',$4,'sent',now(),$5)
+       (phone_number_id, contacto, direccion, wa_message_id, tipo, texto, estado, estado_en, enviado_por, payload)
+     VALUES ($1,$2,'OUT',$3,'template',$4,'sent',now(),$5,$6::jsonb)
      ON CONFLICT DO NOTHING
-     RETURNING id, direccion, tipo, texto, estado, ocurrido_en, wa_message_id`,
-    [desde, num, wamid, resumen, personalId]
+     RETURNING id, direccion, tipo, texto, estado, ocurrido_en, wa_message_id, payload->'vista' AS vista`,
+    [desde, num, wamid, resumen, personalId, payload]
   )
 
   // La copia del adjunto que acaba de salir, para que el hilo lo muestre igual

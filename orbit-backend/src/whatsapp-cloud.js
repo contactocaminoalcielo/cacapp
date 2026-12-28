@@ -493,6 +493,8 @@ export async function hilo({ contacto, linea = null, limite = MAX_HILO }) {
       // vuelta serían megabytes por refresco. La pantalla las pide una a una.
       `SELECT m.id, m.direccion, m.tipo, m.texto, m.estado, m.estado_en, m.error,
               m.ocurrido_en, m.wa_message_id,
+              -- Texto y botones de una plantilla, como los vio quien la recibió.
+              m.payload->'vista' AS vista,
               -- El id crudo ADEMAS del nombre: es lo que distingue una respuesta
               -- del AGENTE (NULL) de una escrita por una persona, y de eso
               -- depende cual se puede valorar (migracion 099). Deducirlo de la

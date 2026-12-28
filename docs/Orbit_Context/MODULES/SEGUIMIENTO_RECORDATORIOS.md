@@ -69,3 +69,7 @@ mediana, y el aviso «en camino» no habría servido. Sirve aunque el flujo est�
 6. Encender en `/automatizaciones`.
 
 Pruebas: `tests/seguimiento-recordatorios.test.mjs` y `tests/integracion/seguimiento-recordatorios/prueba.mjs`.
+
+## En la bandeja
+
+Desde el 28-dic-2026 toda plantilla guarda en `whatsapp_mensajes.payload.vista` el texto completo y sus botones (`orbit-backend/src/plantilla-vista.js`), y la bandeja los muestra como los vio la familia. Los mensajes anteriores de otras plantillas siguen con el resumen viejo.

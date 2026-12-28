@@ -34,6 +34,7 @@ import {
   Search, Send, ArrowLeft, MessageCircle, Building2, User, AlertTriangle,
   Loader2, RefreshCw, Inbox, Tag, X, Plus, Download, Paperclip, Mic, Video, FileText,
   Bot, BotOff, Ban, Square, Trash2, ChevronDown, Check, LayoutTemplate, MessageSquarePlus,
+  ExternalLink, Phone, Copy, Reply,
 } from 'lucide-react'
 
 /** Cada cuánto se relee la bandeja. La tabla no está en Realtime (es del backend). */
@@ -1272,6 +1273,39 @@ function partirPlantilla(texto) {
   return { plantilla: m[1].replace(/_/g, ' '), cuerpo: (texto || '').slice(m[0].length) }
 }
 
+/**
+ * La plantilla como la vio quien la recibió: texto completo y botones. El enlace es
+ * el mismo que tiene la persona; los demás botones se muestran, pero no hacen nada aquí.
+ */
+function VistaPlantilla({ v, claro }) {
+  const linea = claro ? 'border-white/25' : 'border-gray-200'
+  const tono = claro ? 'text-white' : 'text-gray-900'
+  const boton = `flex items-center justify-center gap-1.5 min-h-9 px-2 py-1.5 text-[12.5px] font-semibold border-t ${linea} ${claro ? 'text-white' : 'text-[#1A5CD8]'}`
+  const icono = { enlace: ExternalLink, llamada: Phone, codigo: Copy, respuesta: Reply }
+  return (
+    <div>
+      {v.cabecera && <p className={`text-[13px] font-bold break-words mb-1 ${tono}`}>{v.cabecera}</p>}
+      {v.cuerpo && <p className={`text-[13px] whitespace-pre-wrap break-words leading-snug ${tono}`}>{v.cuerpo}</p>}
+      {v.pie && <p className={`text-[11px] mt-1 ${claro ? 'text-white/85' : 'text-gray-500'}`}>{v.pie}</p>}
+      {(v.tarjetas || []).map((t, i) => (
+        <div key={i} className={`mt-2 p-2 rounded-xl border ${linea}`}><VistaPlantilla v={t} claro={claro} /></div>
+      ))}
+      {v.botones?.length > 0 && (
+        <div className="-mx-3 mt-2">
+          {v.botones.map((b, i) => {
+            const Icono = icono[b.tipo]
+            const dentro = <>{Icono && <Icono size={13} aria-hidden="true" />}<span className="break-words">{b.texto}</span></>
+            return /^https?:\/\//i.test(b.url || '')
+              ? <a key={i} href={b.url} target="_blank" rel="noopener noreferrer" title="Abrir el mismo enlace que recibió esta persona"
+                   className={`${boton} hover:underline focus-visible:underline`}>{dentro}</a>
+              : <div key={i} className={boton}>{dentro}</div>
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Burbuja({ m }) {
   const mio = m.direccion === 'OUT'
   const est = mio ? ESTADO_ENVIO[m.estado] : null
@@ -1302,10 +1336,12 @@ function Burbuja({ m }) {
           </span>
         )}
 
-        <p className={`text-[13px] whitespace-pre-wrap break-words leading-snug
-                       ${mio && !fallo ? 'text-white' : 'text-gray-900'}`}>
-          {cuerpo || <span className="italic opacity-70">[sin texto]</span>}
-        </p>
+        {m.vista ? <VistaPlantilla v={m.vista} claro={mio && !fallo} /> : (
+          <p className={`text-[13px] whitespace-pre-wrap break-words leading-snug
+                         ${mio && !fallo ? 'text-white' : 'text-gray-900'}`}>
+            {cuerpo || <span className="italic opacity-70">[sin texto]</span>}
+          </p>
+        )}
 
         <div className={`flex items-center gap-1.5 mt-1 justify-end`}>
           {/* Lo que salió del AGENTE se puede corregir aquí mismo: `enviado_por`
