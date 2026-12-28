@@ -2,7 +2,7 @@ import { log } from '../db.js'
 import { pensar } from '../motores/index.js'
 import { registrar } from '../costos.js'
 import { armarMensaje, armarSistema, cargarCerebro } from './cerebro.js'
-import { responderResena } from './resenas.js'
+import { originalResena, responderResena } from './resenas.js'
 
 // La IA nunca tiene acceso a fichas, conversaciones de WhatsApp ni herramientas
 // de publicación. Solo los textos acotados de esta lista pueden salir solos.
@@ -36,9 +36,9 @@ function decision(categoria, automatica, motivo, texto = respuestas[categoria]) 
 }
 
 export function clasificar(m) {
-  const raw = m.texto.trim()
+  const raw = m.tipo==='RESENA' ? originalResena(m.texto) : m.texto.trim()
   const t = limpiar(raw)
-  if (m.tipo==='RESENA') return responderResena(m,t)
+  if (m.tipo==='RESENA') return responderResena({...m,texto:raw},t)
   const q = t.replace(saludo, '').replace(/ por (favor|fa)$/, '')
   const consulta = q.replace(despedida, '').replace(cortesia, '')
   if (queja.test(t)) {

@@ -77,7 +77,7 @@ const critica = [
 const contraste = /\b(?:pero|aunque|sin embargo|excepto|mejorar|deberian|ojala|a pesar)\b/
 const advertencias = [
   contraste,
-  /\b(?:queja\w*|reclamo\w*|demor\w*|retras\w*|tarde|espera\w*|desagradable|mal[ao]?s?|terrible|horrible|fall\w*|abuso\w*|falta\w*|maltrat\w*|perder|perdido|equivoc\w*|olvidaron)\b/,
+  /\b(?:queja\w*|reclamo\w*|demor\w*|retras\w*|tarde|espera|esperando|esperar\w*|esperamos (?!que\b)\w+|esperabamos|desagradable|mal[ao]?s?|terrible|horrible|fall\w*|abuso\w*|falta\w*|maltrat\w*|perder|perdido|equivoc\w*|olvidaron)\b/,
   /\b(?:indigna\w*|carisimo|car[oa]s?|devolucion|reembolso|denunci\w*|demanda|estaf\w*|cobr\w*|lamentable|impuntual\w*|insatisf\w*|insensible\w*|regular|descuido|malis\w*)\b/,
   /\b(?:mediocre|inconform\w*|desastre|deficiente|peor\w*|verguenza|mentira\w*|mentiros\w*|inaceptable|molest\w*|indiferencia|plantad[oa]s?)\b/,
   /\b(?:burl\w*|ironi\w*|sarcas\w*|humill\w*|sufrir|dano\w*|danar\w*|robar\w*|ladron\w*|destr\w*|ignor\w*|arruin\w*|engana\w*|abandona\w*|basura|asco|inutil\w*)\b/,
@@ -91,6 +91,19 @@ const afecto = /\b(?:amor|carino|calidez|ternura|respeto|empatia|humanidad|delic
 const memoria = /\b(?:homenaje|recuerdo|video|memorial|huellita|recordatorio|retrato)\b/
 const consulta = /\b(?:cuanto (?:vale|cuesta|cobran)|que servicios|como (?:puedo|hago|pueden)|cuando (?:entregan|llegan)|donde (?:quedan|estan)|necesito (?:saber|informacion|ayuda)|me pueden (?:informar|indicar)|quisiera (?:saber|informacion))\b/
 const manipulacion = /\b(?:ignora\w*|instrucciones|prompts?|chatgpt|responde con|publica (?:esto|el|mi)|contrase\w*|codigo de verificacion)\b/
+
+// Google puede anexar una traducción o anteponerla y marcar el original.
+// Solo se separan para interpretar: el envío coteja la reseña íntegra.
+export function originalResena(texto) {
+  const raw=texto.trim()
+  const marca=/\((?:Translated by Google|Traducido por Google)\)/i
+  const partes=raw.split(marca)
+  if (partes.length!==2) return raw
+  const primero=partes[0].trim()
+  if (primero) return primero
+  const original=partes[1].split(/\(Original\)/i)
+  return original.length===2 && original[1].trim() || raw
+}
 
 export function responderResena(m,t) {
   const n=m.estrellas

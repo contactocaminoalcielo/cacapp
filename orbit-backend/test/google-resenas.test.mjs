@@ -88,6 +88,16 @@ const casos=[
   [5,"¡Qué tristeza! 💔",'NO_ELOGIO'],
   [5,"¡Les doy 1000 estrellas! Gracias por todo.",'POSITIVA'],
   [5,"Recomiendo a todo el equipo por su amabilidad y empatía.",'POSITIVA'],
+  [5,'Gracias por todo. Esperamos que sigan así.','POSITIVA'],
+  [5,'Gracias, esperamos cuatro horas a que llegaran.','NO_ELOGIO'],
+  [5,'Gracias, esperamos más de un día.','NO_ELOGIO'],
+  [5,'Gracias, nos hicieron esperar dos horas.','NO_ELOGIO'],
+  [5,'No tengo quejas. Gracias.\n\n(Translated by Google) No complaints. Thank you.','POSITIVA'],
+  [5,'No los recomiendo.\n\n(Translated by Google) Excellent service, thank you.','QUEJA'],
+  [5,'(Translated by Google) No complaints.\n\n(Original) Muy buen servicio, gracias.','POSITIVA'],
+  [5,'Excelente servicio.\n\n(Traducido por Google) No complaints.','POSITIVA'],
+  [5,'No recomiendo esta empresa.\n\n(Translated by Google) Gracias por todo','QUEJA'],
+  [5,'Camino al Cielo, gracias por el amor. (Translated by Google) Thank you for the love.','POSITIVA'],
 ]
 test('Reseñas de Google: tono, negaciones y contradicciones en '+casos.length+' ejemplos',()=>{
   for(const [estrellas,texto,esperado] of casos) {
