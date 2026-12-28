@@ -2,6 +2,7 @@ import { log } from '../db.js'
 import { pensar } from '../motores/index.js'
 import { registrar } from '../costos.js'
 import { armarMensaje, armarSistema, cargarCerebro } from './cerebro.js'
+import { responderResena } from './resenas.js'
 
 // La IA nunca tiene acceso a fichas, conversaciones de WhatsApp ni herramientas
 // de publicación. Solo los textos acotados de esta lista pueden salir solos.
@@ -9,7 +10,6 @@ export const contacto = 'https://wa.me/573193585508'
 const respuestas = {
   SALUDO: 'Hola, soy Valeria, la asistente virtual de Camino al Cielo. ¿Cómo puedo ayudarle?',
   GRACIAS: 'Gracias por sus palabras. Para nosotros es muy valioso poder acompañarle.',
-  POSITIVA: 'Muchas gracias por su valoración y por confiar en Camino al Cielo. Reciba un abrazo de nuestro equipo.',
   INFORMACION: 'Ofrecemos cremación y compostaje para mascotas, con opciones individuales y grupales. Podemos orientarle según lo que su familia prefiera.',
   PRECIO: 'El valor depende del servicio que elija. Para darle una cotización, puede escribirnos por WhatsApp a nuestra línea de atención ' + contacto,
   URGENCIA: 'Siento mucho su pérdida. Para solicitar la recogida y recibir orientación, escriba ahora a nuestro equipo por WhatsApp ' + contacto,
@@ -38,11 +38,11 @@ function decision(categoria, automatica, motivo, texto = respuestas[categoria]) 
 export function clasificar(m) {
   const raw = m.texto.trim()
   const t = limpiar(raw)
+  if (m.tipo==='RESENA') return responderResena(m,t)
   const q = t.replace(saludo, '').replace(/ por (favor|fa)$/, '')
   const consulta = q.replace(despedida, '').replace(cortesia, '')
-  const esGoogle = m.tipo === 'RESENA'
-  if ((esGoogle && m.estrellas <= 3) || queja.test(t)) {
-    return decision('QUEJA', false, 'Queja o valoración de 1 a 3 estrellas')
+  if (queja.test(t)) {
+    return decision('QUEJA', false, 'Posible queja')
   }
   if (m.canal==='YOUTUBE' && m.adjunto) {
     return decision('OTRO', false, 'Revise el hilo y si admite respuestas en YouTube Studio')
@@ -50,12 +50,6 @@ export function clasificar(m) {
   if (m.adjunto || riesgo.test(raw) || riesgo.test(t) || raw.length > 240 || /\d/.test(t) ||
       (t && /[\p{Extended_Pictographic}]/u.test(raw.replace(/[❤️💙🤍💚💜🫶🙏👏🌹🕊️🥰😍✨👋😊]/gu,'')))) {
     return decision(perdida.test(t) ? 'URGENCIA' : 'OTRO', false, 'Adjunto, datos o contenido delicado')
-  }
-  if (esGoogle) {
-    if ([4,5].includes(m.estrellas) && (!raw || elogio.test(t))) {
-      return decision('POSITIVA', true, 'Valoración favorable sin objeciones')
-    }
-    return decision('OTRO', false, 'Revisar el texto de la reseña')
   }
   if (urgent.test(q)) return decision('URGENCIA', true, 'Contacto inmediato con atención')
   if (perdida.test(t)) return decision('URGENCIA', false, 'Revisar el contexto de la pérdida')
@@ -101,6 +95,14 @@ export function textoValido(tipo, texto) {
 
 function limpiarPublico(s) {
   return s.normalize('NFD').replace(/\p{M}/gu, '')
+}
+
+// Una decisión de Google no concede permisos a mensajes o comentarios de otras
+// redes. Se coteja el texto antes de encolarlo, en el simulador y antes del PUT.
+export function resenaAutorizada(m,categoria,texto) {
+  if (m.canal!=='GOOGLE' || m.tipo!=='RESENA' || !textoValido(m.tipo,texto)) return false
+  const d=clasificar(m)
+  return d.automatica && categoria===d.categoria && texto===d.texto
 }
 
 // La IA solo redacta lo que revisará una persona. Las respuestas automáticas

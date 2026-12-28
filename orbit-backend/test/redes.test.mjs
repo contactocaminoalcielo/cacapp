@@ -45,9 +45,9 @@ test('Valeria usa el número autorizado y reserva quejas, ambigüedad, datos y a
   assert.equal(textoValido('RESENA','Visite https://otro.ejemplo'),false)
   assert.equal(textoValido('DM','Su referencia 123'),true)
   for(let estrellas=1;estrellas<=5;estrellas++) {
-    assert.equal(clasificar({...resena,estrellas,texto:''}).automatica,estrellas>=4)
+    assert.equal(clasificar({...resena,estrellas,texto:''}).automatica,true)
   }
-  assert.equal(clasificar({...resena,texto:'Excelente servicio pero llegaron tarde'}).automatica,false)
+  assert.equal(clasificar({...resena,texto:'Excelente servicio pero llegaron tarde'}).categoria,'OTRO')
 })
 
 test('Meta exige firma válida, cuenta autorizada y emisor externo',()=>{
@@ -150,6 +150,10 @@ test('PostgreSQL: deduplicar, supervisar, entregar y recuperar sin reenvíos',{s
   await db.query(`CREATE TABLE public.roles_personal(id int, nombre text);
     CREATE TABLE public.personal(id uuid,rol_principal_id int,activo boolean);
     CREATE TABLE public.notificaciones(para_personal_id uuid,tipo text,titulo text,mensaje text,datos jsonb);
+    CREATE TABLE public.agente_wa(id int, clave text);
+    CREATE TABLE public.agente_wa_valoraciones(redes_mensaje_id bigint UNIQUE, agente_id int, buena boolean,
+      correccion text, personal_id uuid, estado text, creado_en timestamptz, resuelto_en timestamptz);
+    INSERT INTO public.agente_wa VALUES(1,'REDES');
     INSERT INTO public.roles_personal VALUES(1,'PRODUCTOR');
     INSERT INTO public.personal VALUES(gen_random_uuid(),1,true);`)
   const entregas=[]
@@ -162,7 +166,13 @@ test('PostgreSQL: deduplicar, supervisar, entregar y recuperar sin reenvíos',{s
   await procesar()
   assert.equal((await estado()).estado,'ENVIADO')
   assert.equal(entregas.length,1)
-  await guardar(db,{...resena,estrellas:1})
+  await guardar(db,{...resena,estrellas:1,texto:'Pésimo servicio'})
+  await procesar()
+  assert.equal((await estado()).estado,'LISTO')
+  await procesar()
+  assert.equal((await estado()).estado,'ENVIADO')
+  assert.equal(entregas.length,2)
+  await guardar(db,{...base,externo:'101_101',texto:'Pésimo servicio'})
   await procesar()
   const queja=await estado()
   assert.equal(queja.estado,'REVISION')
@@ -170,15 +180,16 @@ test('PostgreSQL: deduplicar, supervisar, entregar y recuperar sin reenvíos',{s
   const actor='16f0ec2f-6657-4dcc-b552-bcc8d0f86b8e'
   assert.ok(await revisar(db,queja.id,actor,'enviar','Llámenos 3333333333',config))
   assert.equal(await revisar(db,queja.id,actor,'enviar','Vamos a revisar lo ocurrido.',config),null)
+  assert.equal((await db.query('SELECT * FROM public.agente_wa_valoraciones WHERE redes_mensaje_id=$1',[queja.id])).rowCount,1)
   assert.ok(await revisar(db,queja.id,actor,'enviar','Duplicado',config))
   await procesar()
-  assert.equal(entregas.length,2)
+  assert.equal(entregas.length,3)
   const dm={...base,tipo:'DM',externo:'m-222'}
   await guardar(db,dm)
   await db.query("UPDATE public.redes_mensajes SET creado=now()-interval '5 seconds' WHERE tipo='DM'")
   await procesar()
   await procesar()
-  assert.equal(entregas.length,3)
+  assert.equal(entregas.length,4)
   await guardar(db,{...dm,externo:'m-223'})
   await db.query("UPDATE public.redes_mensajes SET creado=now()-interval '5 seconds' WHERE tipo='DM'")
   await procesar()
@@ -187,5 +198,5 @@ test('PostgreSQL: deduplicar, supervisar, entregar y recuperar sin reenvíos',{s
   await recuperar(db)
   assert.equal((await estado()).estado,'VERIFICAR')
   assert.equal(await procesar(),false)
-  assert.equal(entregas.length,3)
+  assert.equal(entregas.length,4)
 })

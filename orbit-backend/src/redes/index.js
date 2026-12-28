@@ -2,7 +2,7 @@ import { pool, log } from '../db.js'
 import { requireAuth, requireRol, tokenIgual } from '../auth.js'
 import { cuentas, eventosMeta, firmaValida, vencido } from './canales.js'
 import { anteriores, guardar, pendientes, revisar } from './cola.js'
-import { proponer } from './valeria.js'
+import { proponer, resenaAutorizada } from './valeria.js'
 
 const ruta = '/webhook/meta-redes'
 const roles = requireRol('ADMIN','COORDINADOR','PRODUCTOR')
@@ -48,7 +48,12 @@ export function rutasRedes(app,db=pool) {
         motivo,borrador,respuesta,revisado_por IS NOT NULL AS manual,publicado,error
       FROM public.redes_mensajes WHERE ${filtro[vista]} AND ($1::text IS NULL OR cuenta=$1)
         AND ($2::bigint IS NULL OR id<$2) ORDER BY id DESC LIMIT 31`,[cuenta,antes])
-    const {rows:control}=await db.query('SELECT * FROM public.redes_control')
+    const {rows:control}=await db.query(`SELECT c.*, r.por_revisar, r.ultima_publicacion
+      FROM public.redes_control c LEFT JOIN (
+        SELECT cuenta, count(*) FILTER (WHERE estado IN ${pendientes})::int AS por_revisar,
+          max(publicado) FILTER (WHERE estado='ENVIADO' AND revisado_por IS NULL) AS ultima_publicacion
+        FROM public.redes_mensajes WHERE canal='GOOGLE' GROUP BY cuenta
+      ) r USING (cuenta)`)
     const {rows:categorias}=await db.query('SELECT clave,automatica FROM public.redes_categorias ORDER BY clave')
     const {rows:[totales]}=await db.query(`SELECT count(*) FILTER(WHERE estado IN ${pendientes})::int revision,
       count(*) FILTER(WHERE estado IN ('PENDIENTE','PROCESANDO','LISTO','ENVIANDO'))::int cola,
@@ -84,7 +89,9 @@ export function rutasRedes(app,db=pool) {
     const {tipo,estrellas,texto}=req.body || {}
     if (!['DM','COMENTARIO','RESENA'].includes(tipo) || typeof texto!=='string' || texto.length>2000 ||
         (tipo==='RESENA' ? ![1,2,3,4,5].includes(estrellas) : !texto.trim())) return res.sendStatus(400)
-    const d=await proponer({tipo,texto,canal:tipo==='RESENA'?'GOOGLE':'INSTAGRAM',estrellas:tipo==='RESENA'?estrellas:null})
+    const m={tipo,texto,canal:tipo==='RESENA'?'GOOGLE':'INSTAGRAM',estrellas:tipo==='RESENA'?estrellas:null}
+    const d=await proponer(m)
+    if (tipo==='RESENA') return res.json({...d,automatica:resenaAutorizada(m,d.categoria,d.texto)})
     const {rows:[r]}=await db.query('SELECT automatica FROM public.redes_categorias WHERE clave=$1',[d.categoria])
     res.json({...d,automatica:d.automatica && !!r?.automatica})
   }))

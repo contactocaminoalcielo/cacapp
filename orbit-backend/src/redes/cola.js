@@ -1,7 +1,7 @@
 import { consultarYoutube } from './youtube.js'
 import { log } from '../db.js'
 import { cuentas, enviar, consultarGoogle, vencido, FalloCanal, comprobarMeta, leerComentarioFacebook } from './canales.js'
-import { proponer, textoValido } from './valeria.js'
+import { proponer, textoValido, resenaAutorizada } from './valeria.js'
 
 export const pendientes = "('REVISION','FALLIDO','VERIFICAR')"
 
@@ -92,10 +92,11 @@ async function preparar(db,m,c,agente) {
   const motivo = vencido(m) ? 'Venció la ventana de 24 horas' :
     contexto ? 'Revise la conversación antes de responder' : d.motivo
   const {rows:[nuevo]} = await db.query(`UPDATE public.redes_mensajes m
-    SET estado=CASE WHEN $2 AND c.automatica THEN 'LISTO' ELSE 'REVISION' END,
+    SET estado=CASE WHEN $2 AND (CASE WHEN m.canal='GOOGLE' THEN $6 ELSE c.automatica END)
+      THEN 'LISTO' ELSE 'REVISION' END,
       categoria=c.clave,motivo=$3,borrador=$4,respuesta=$4,actualizado=now()
     FROM public.redes_categorias c WHERE m.id=$1 AND m.estado='PROCESANDO' AND c.clave=$5
-    RETURNING m.*`,[m.id,permite,motivo,d.texto,d.categoria])
+    RETURNING m.*`,[m.id,permite,motivo,d.texto,d.categoria,resenaAutorizada(m,d.categoria,d.texto)])
   if (nuevo && (nuevo.estado==='REVISION' || d.categoria==='URGENCIA')) await avisar(db,nuevo)
 }
 
@@ -115,7 +116,8 @@ async function publicar(db,m,c,publicador) {
           AND (fecha>$4 OR (fecha=$4 AND id>$3) OR
             (fecha>$4::timestamptz-interval '24 hours' AND estado IN ('REVISION','VERIFICAR','FALLIDO')))
         LIMIT 1`,[m.cuenta,m.autor,m.id,m.fecha]) : {rowCount:0}
-      if (!regla?.automatica || rowCount || m.estrellas && m.estrellas<=3 || !c?.enviar) {
+      const permitida=m.canal==='GOOGLE' ? resenaAutorizada(m,m.categoria,m.respuesta) : regla?.automatica
+      if (!permitida || rowCount || !c?.enviar) {
         throw new FalloCanal('Se necesita revisión antes de responder.', 'REVISION')
       }
     }

@@ -9,7 +9,8 @@ import { orbitApi } from '@/lib/orbitApi'
 const entrenable = m=>['FACEBOOK','INSTAGRAM'].includes(m.canal) && ['QUEJA','URGENCIA','OTRO'].includes(m.categoria)
 const categorias = { SALUDO:'Saludos', GRACIAS:'Agradecimientos', POSITIVA:'Reseñas positivas',
   INFORMACION:'Servicios y cobertura', PRECIO:'Cotizaciones', URGENCIA:'Fallecimiento reciente',
-  SEGUIMIENTO:'Seguimiento', QUEJA:'Quejas y reseñas de 1 a 3 estrellas', OTRO:'Consultas por aclarar' }
+  SEGUIMIENTO:'Seguimiento', QUEJA:'Inconformidad', OTRO:'Otras consultas' }
+const categoriaVisible=m=>m.tipo==='RESENA' && m.categoria==='OTRO' ? 'Respuesta neutral' : categorias[m.categoria]
 const tipos = { DM:'Mensaje privado', COMENTARIO:'Comentario público', RESENA:'Reseña de Google' }
 const canales = {INSTAGRAM:['Instagram',Instagram], FACEBOOK:['Facebook',Facebook], GOOGLE:['Google',MapPin], YOUTUBE:['YouTube',Youtube]}
 const estados = {REVISION:'Por revisar', ENVIADO:'Enviado', FALLIDO:'Falló el envío', VERIFICAR:'Comprobar entrega',
@@ -49,7 +50,7 @@ function Mensaje({m,cuenta,recargar}) {
       <span className="text-xs text-slate-600">{hora(m.fecha)} · {estados[m.estado]}</span>
     </header>
     <div className="text-sm text-slate-600">{tipos[m.tipo]} {m.estrellas && '· '+m.estrellas+' de 5 estrellas'}
-      {m.categoria && <span className={['QUEJA','URGENCIA'].includes(m.categoria)?'text-red-800 font-semibold':''}> · {categorias[m.categoria]}</span>}</div>
+      {m.categoria && <span className={['QUEJA','URGENCIA'].includes(m.categoria)?'text-red-800 font-semibold':''}> · {categoriaVisible(m)}</span>}</div>
     {m.tipo==='DM' && (historia===null ? <Button variant="secondary" disabled={ocupado} onClick={()=>accion('contexto')}>Ver contexto de las últimas 24 h</Button> :
       <div className="border-l-2 border-slate-200 pl-3 text-sm space-y-2">
         {!historia.length && <p>Sin mensajes anteriores en este periodo.</p>}
@@ -91,7 +92,7 @@ function Simulador({resena=false}) {
   const [copiado,copiar]=useState('')
   const [resultado,mostrar]=useState(null),[ocupado,esperar]=useState(false)
   async function copiarRespuesta() {
-    try { await navigator.clipboard.writeText(resultado.texto); copiar('Texto copiado. Revíselo antes de publicarlo.') }
+    try { await navigator.clipboard.writeText(resultado.texto); copiar('Ejemplo copiado.') }
     catch { copiar('Seleccione la respuesta y cópiela manualmente.') }
   }
   async function probar(e){
@@ -101,8 +102,8 @@ function Simulador({resena=false}) {
     finally { esperar(false) }
   }
   return <form onSubmit={probar} onChange={()=>mostrar(null)} className={tarjeta+' space-y-4'}>
-    <h2 className="font-semibold">{resena?'Preparar una respuesta para Google':'Probar a Valeria'}</h2>
-    <p className="text-sm text-slate-600">{resena?'Seleccione las estrellas e indique el contenido de la reseña sin nombres ni datos personales. Copie la sugerencia, revísela y publíquela en la ficha correspondiente. Orbit no guarda el texto ni publica desde aquí.':'Pruebe las reglas con un ejemplo ficticio. Esta prueba no envía mensajes, no guarda el texto y no llama al modelo de IA.'}</p>
+    <h2 className="font-semibold">{resena?'Simular una reseña de Google':'Probar a Valeria'}</h2>
+    <p className="text-sm text-slate-600">{tipo==='RESENA'?'Seleccione las estrellas y use un ejemplo sin datos personales. La simulación no guarda ni publica. La redacción puede variar entre reseñas.':'Use un mensaje ficticio. Esta prueba no guarda ni envía mensajes al cliente.'}</p>
     <fieldset disabled={ocupado} className="space-y-3">
       <div className="flex flex-wrap gap-2">
         {!resena && <select aria-label="Tipo de mensaje" className={campo} value={tipo} onChange={e=>tipoA(e.target.value)}>
@@ -111,12 +112,12 @@ function Simulador({resena=false}) {
           {[5,4,3,2,1].map(n=><option key={n} value={n}>{n} de 5 estrellas</option>)}</select>}
       </div>
       <textarea aria-label={resena?'Texto de la reseña':'Mensaje de prueba'} placeholder={resena?'Puede dejar el campo vacío si solo hay estrellas.':''} className={campo+' w-full min-h-24'} value={texto} maxLength={2000} onChange={e=>textoA(e.target.value)}/>
-      <Button disabled={ocupado || (tipo!=='RESENA' && !texto.trim())}><MessageCircle size={16}/>{resena?'Preparar borrador':'Simular respuesta'}</Button>
+      <Button disabled={ocupado || (tipo!=='RESENA' && !texto.trim())}><MessageCircle size={16}/>Simular respuesta</Button>
     </fieldset>
     <div aria-live="polite">{resultado && (resultado.error ? <p className="text-red-800">{resultado.error}</p> :
-      <div className="rounded-lg bg-blue-50 p-4 space-y-2"><p className="text-sm font-semibold text-blue-900">{categorias[resultado.categoria]} · {!resena && resultado.automatica?'Automática si el canal está activo':'Revisión humana'}</p>
+      <div className="rounded-lg bg-blue-50 p-4 space-y-2"><p className="text-sm font-semibold text-blue-900">{categoriaVisible({...resultado,tipo})} · {resultado.automatica?'Automática con envío habilitado':'Revisión humana'}</p>
         <p className="break-words whitespace-pre-wrap">{resultado.texto}</p>
-        {!resena && <p className="text-sm text-slate-700">{resultado.ia?'Redactada por la IA con lo que se le ha enseñado.':
+        {tipo==='RESENA' ? <p className="text-sm text-slate-700">{resultado.motivo} · Ejemplo sin publicar</p> : <p className="text-sm text-slate-700">{resultado.ia?'Redactada por la IA con lo que se le ha enseñado.':
           resultado.motivo.replace(/\.$/,'')+'. Es un texto fijo. Las reglas solo cambian lo que redacta la IA.'}</p>}
         {resena && <div className="flex flex-wrap items-center gap-3 text-sm">
           <Button type="button" variant="secondary" onClick={copiarRespuesta}>Copiar respuesta</Button>
@@ -129,7 +130,7 @@ export default function Redes(){
   const {personalData}=useAuth()
   const [params]=useSearchParams()
   const entrena=['ADMIN','COORDINADOR'].includes(personalData?.rol)
-  const [vista,ver]=useState(params.get('vista')==='prueba'?'prueba':'revision'),[cuenta,elegir]=useState(''),[paginas,paginar]=useState([])
+  const [vista,ver]=useState(['prueba','google'].includes(params.get('vista'))?params.get('vista'):'revision'),[cuenta,elegir]=useState(''),[paginas,paginar]=useState([])
   const [datos,mostrar]=useState(null),[error,avisar]=useState(''),[ocupado,esperar]=useState(false)
   const secuencia=useRef(0)
   const cargar=useCallback(async()=>{
@@ -176,7 +177,26 @@ export default function Redes(){
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{error}</p>}
       {!datos && !error && <p role="status">Cargando bandeja…</p>}
       {vista==='prueba' && <Simulador/>}
-      {vista==='google' && <Simulador resena/>}
+      {vista==='google' && <>
+        <section className={tarjeta+' space-y-3'}>
+          <h2 className="font-semibold">Publicación automática en Google</h2>
+          <p className="text-sm text-slate-600">Valeria consulta cada sede aproximadamente cada diez minutos. Responde a las reseñas nuevas de una a cinco estrellas sin pedir aprobación. Si la reseña cambió o ya tiene respuesta, detiene el envío.</p>
+          {datos?.cuentas.filter(c=>c.canal==='GOOGLE').map(c=><article key={c.clave} className="border-t border-slate-200 pt-3 flex flex-wrap gap-3 items-center justify-between">
+            <div className="space-y-1 text-sm">
+              <Canal cuenta={c}/>
+              <p className={c.enviar&&!c.error?'text-teal-800 font-semibold':'text-amber-900'}>{c.error?'Revisar conexión':c.enviar?'Envío automático habilitado':'Envío en pausa'}</p>
+              {c.consulta && <p>Última consulta · {hora(c.consulta)}</p>}
+              {c.ultima_publicacion && <p>Última respuesta automática · {hora(c.ultima_publicacion)}</p>}
+              {c.consulta && !c.error && !c.por_revisar && <p className="text-slate-600">Sin reseñas por revisar</p>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {c.por_revisar>0 && <Button variant="secondary" onClick={()=>cambiar(()=>{elegir(c.clave);ver('revision')})}>Por revisar · {c.por_revisar}</Button>}
+              <Button variant="secondary" onClick={()=>cambiar(()=>{elegir(c.clave);ver('historial')})}>Ver historial</Button>
+            </div>
+          </article>)}
+        </section>
+        <Simulador resena/>
+      </>}
       {datos && cola && <>
         <select className={campo+' w-full sm:w-auto'} aria-label="Filtrar por cuenta" value={cuenta} onChange={e=>cambiar(()=>elegir(e.target.value))}>
           <option value="">Todas las cuentas</option>
@@ -201,8 +221,8 @@ export default function Redes(){
       </div>}
       {datos && vista==='reglas' && <section className={tarjeta}>
         <h2 className="font-semibold">Quién responde</h2>
-        <p className="mt-2 mb-4 text-sm text-slate-600">Solo los casos claros de una cuenta habilitada pueden salir automáticamente. Los borradores libres siempre requieren revisión.</p>
-        {datos.categorias.map(c=>{
+        <p className="mt-2 mb-4 text-sm text-slate-600">Estas reglas aplican a los mensajes y comentarios de Facebook, Instagram y YouTube. Google usa respuestas automáticas de una a cinco estrellas en las sedes habilitadas. Consulte su estado en Reseñas de Google.</p>
+        {datos.categorias.filter(c=>c.clave!=='POSITIVA').map(c=>{
           const bloqueada=['QUEJA','OTRO'].includes(c.clave)
           return <div key={c.clave} className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-3 text-sm">
             <p className="flex-1 min-w-36 font-medium">{categorias[c.clave]}</p>
