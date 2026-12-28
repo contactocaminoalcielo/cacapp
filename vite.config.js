@@ -44,8 +44,10 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // El retorno de Google lo procesa el servidor de Videos, incluso con la PWA instalada.
-        navigateFallbackDenylist: [/^\/orbit(?:-privacidad)?\.html(?:\?|$)/, /^\/api\/digitales\/shorts\//, /^\/api\/digitales\/cine\/google\/callback\/?(?:\?|$)/],
+        // Lo que cuelga de /api/ lo responde SIEMPRE el servidor (botones de WhatsApp que
+        // redirigen, retorno de Google…). Sin esto, a quien ya tiene Orbit en el navegador
+        // el service worker le abría el Dashboard en lugar del enlace.
+        navigateFallbackDenylist: [/^\/orbit(?:-privacidad)?\.html(?:\?|$)/, /^\/api\//],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         cleanupOutdatedCaches: true,
         // skipWaiting NO: el SW nuevo espera en cola hasta que el usuario acepta
