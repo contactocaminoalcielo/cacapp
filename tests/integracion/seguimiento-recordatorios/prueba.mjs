@@ -45,7 +45,7 @@ CREATE TABLE planes(id uuid primary key default gen_random_uuid(), codigo text, 
 CREATE TABLE servicios(id uuid primary key default gen_random_uuid(), mascota_id uuid, plan_id uuid, estado varchar,
   recordatorios_anticipados boolean, fecha_imagenes_recibidas date, fecha_listo timestamptz, fecha_entrega_real date,
   updated_at timestamptz default now() - interval '1 day');
-CREATE TABLE recordatorios(id uuid primary key default gen_random_uuid(), nombre text, categoria varchar, recolecta_tecnico boolean, nombre_cliente text);
+CREATE TABLE recordatorios(id uuid primary key default gen_random_uuid(), nombre text, categoria varchar, recolecta_tecnico boolean, nombre_cliente text, requiere_imagen boolean);
 CREATE TABLE servicio_recordatorios(id uuid primary key default gen_random_uuid(), servicio_id uuid, recordatorio_id uuid, origen varchar default 'PLAN', estado varchar default 'PENDIENTE',
   cantidad int default 1, entregado_anticipado boolean, imagen_cliente_url text, imagenes_cliente_urls text[]);
 CREATE TABLE entregas(id uuid primary key default gen_random_uuid(), servicio_id uuid unique, estado varchar, tomada_en timestamptz,
@@ -54,7 +54,7 @@ CREATE TABLE festivos(fecha date primary key, nombre text, ausencia_id uuid);
 INSERT INTO festivos SELECT d, 'Receso', '00000000-0000-0000-0000-000000000001' FROM generate_series((now() AT TIME ZONE 'America/Bogota')::date + 3, (now() AT TIME ZONE 'America/Bogota')::date + 5, '1 day') d;
 CREATE FUNCTION fn_hoy_bogota() RETURNS date LANGUAGE sql AS $$ SELECT (now() AT TIME ZONE 'America/Bogota')::date $$;
 INSERT INTO planes(codigo,tipo_proceso) VALUES ('BASICO','CREMACION_GRUPAL'),('COMPETS','COMPOSTAJE_INDIVIDUAL');
-INSERT INTO recordatorios(nombre,categoria,recolecta_tecnico) VALUES ('Retablo','fisico',false),('Memorial','digital',null),('Huella','fisico',true);
+INSERT INTO recordatorios(nombre,categoria,recolecta_tecnico,requiere_imagen) VALUES ('Retablo','fisico',false,true),('Memorial','digital',null,true),('Huella','fisico',true,false),('Planta compostaje','fisico',false,false);
 `)
 const MIGR = fs.readFileSync(new URL('migrations/268_seguimiento_recordatorios.sql', RAIZ), 'utf8')
 await pg.exec(MIGR); await pg.exec(MIGR)   // se puede repetir sin romper nada
@@ -228,6 +228,20 @@ await prueba('fecha estimada con el receso, y la foto de la entrega solo si est�
     const f = await pagina(s); assert.equal(f.fotoEntrega, true); assert.equal(f.conHora, true)
     assert.equal((await fotoEntregaSeguimiento({ codigo: await codigo(s) })).status, 200)
   } finally { globalThis.fetch = real; await cfg('foto_entrega', false) }
+})
+await prueba('solo la planta: ni fotos ni diseño; avisa con su propio texto y solo con su plantilla', async () => {
+  const s = await nuevo({ items: ['Planta compostaje'], plan: 'COMPETS', estado: 'EN_PROCESO', mascota: 'NEGRA' })
+  assert.equal(await iniciarSeguimiento({ servicioId: s, plazo: null }), false)
+  await job()
+  assert.equal((await pagina(s)).planta, true); assert.deepEqual((await pagina(s)).etapas.map(e => e.n), [1, 4, 5, 6, 7])
+  await q(`UPDATE servicio_recordatorios SET estado='EN_PROCESO' WHERE servicio_id=$1`, [s]); await job()
+  assert.equal(t.envios.length, 0)
+  await serv(s, 'LISTO'); await job()
+  assert.equal(t.envios.length, 0)                                  // Meta no la ha aprobado: espera
+  await cfg('plantilla', { ...PLANTILLAS, planta: { 4: { nombre: 'seguimiento_planta_4_lista' } } }); await job(); await job()
+  assert.deepEqual(t.envios.map(e => e.plantillaNombre), ['seguimiento_planta_4_lista'])
+  assert.match(t.envios[0].mensaje, /compostaje de Negra[^]*su planta ya está lista/)
+  await cfg('plantilla', PLANTILLAS)
 })
 await prueba('la lista de /automatizaciones: consulta válida, sin las etapas saltadas', async () => {
   const s = await nuevo(); await abrir(s); await serv(s, 'LISTO'); await espera(s); await job()

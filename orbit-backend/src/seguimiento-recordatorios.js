@@ -21,7 +21,7 @@ import { pool, log } from './db.js'
 import { enviarPlantillaGenerica } from './whatsapp.js'
 import { LINEA_WA_ID, LINEA_WA_NUMERO } from './linea-wa.js'
 import {
-  CONFIG_DEFAULTS, ETAPAS, reglas, plantillaDe, llevaSeguimiento, etapasCumplidas, etapaActual,
+  CONFIG_DEFAULTS, ETAPAS, reglas, plantillaDe, llevaSeguimiento, soloPlanta, etapasCumplidas, etapaActual,
   decidirAviso, variablesDe, mensajeDe, nombreMascota, vistaPublica, diaBogota,
 } from './seguimiento-recordatorios-reglas.js'
 
@@ -54,7 +54,8 @@ const LECTURA = `
          sg.codigo, sg.plazo, sg.recibidas_en, sg.diseno_en, sg.casi_listos_en, sg.listos_en,
          sg.con_mensajero_en, sg.en_ruta_en, sg.entregados_en,
          (SELECT COALESCE(json_agg(json_build_object('estado', sr.estado, 'origen', sr.origen,
-                   'categoria', r.categoria, 'recolecta_tecnico', COALESCE(r.recolecta_tecnico, false))), '[]'::json)
+                   'categoria', r.categoria, 'recolecta_tecnico', COALESCE(r.recolecta_tecnico, false),
+                  'requiere_imagen', COALESCE(r.requiere_imagen, false), 'planta', r.nombre ILIKE 'planta compostaje%')), '[]'::json)
             FROM public.servicio_recordatorios sr
             JOIN public.recordatorios r ON r.id = sr.recordatorio_id
            WHERE sr.servicio_id = s.id) AS items,
@@ -126,7 +127,8 @@ async function omitir(servicioId, etapas, motivo) {
 
 /** Manda UN aviso. Reclama la fila antes de la red; nunca marca ENVIADO lo que no salió. */
 async function enviar(d, n, cfg, personalId = null) {
-  const plantilla = plantillaDe(cfg, n)
+  const planta = soloPlanta(d)
+  const plantilla = plantillaDe(cfg, n, planta)
   if (!plantilla) return { enviado: false, motivo: 'sin_plantilla' }
   const destino = validoWa(d.whatsapp)
   if (!destino) {
@@ -141,7 +143,7 @@ async function enviar(d, n, cfg, personalId = null) {
      RETURNING id`, [d.servicio_id, n])
   if (!k) return { enviado: false, motivo: 'ya_enviado' }
 
-  const datos = { mascota: nombreMascota(d.mascota), plazo: d.plazo }
+  const datos = { mascota: nombreMascota(d.mascota), plazo: d.plazo, planta }
   const mensaje = mensajeDe(n, datos)
   let res
   try {
@@ -214,6 +216,8 @@ export async function iniciarSeguimiento({ servicioId, plazo = null }) {
   if (!r.activo || !plantillaDe(cfg, 1)) return false
   const [previo] = await leer('WHERE s.id = $1', [servicioId])
   if (!previo || previo.estado === 'CANCELADO' || !llevaSeguimiento(previo.items) || !validoWa(previo.whatsapp)) return false
+  // Solo la planta: no hubo fotos que confirmar. El job le abre su línea de tiempo.
+  if (soloPlanta(previo)) return false
   // Sin plazo solo hay una frase cierta: la del compostaje que recibe al final.
   if (!plazo && previo.tipo_proceso !== 'COMPOSTAJE_INDIVIDUAL') return false
 
@@ -303,12 +307,13 @@ async function ensayo(cfg, r) {
     `WHERE s.fecha_imagenes_recibidas > public.fn_hoy_bogota() - 15 AND s.estado <> 'CANCELADO'
      ORDER BY s.fecha_imagenes_recibidas DESC LIMIT 100`, [])
   const muestra = filas.filter(d => llevaSeguimiento(d.items)).map(d => {
+    const planta = soloPlanta(d)
     const n = etapaActual(etapasCumplidas(d, r))
     return {
       servicio_id: d.servicio_id, estado: d.estado, etapa: n,
-      whatsapp_valido: !!validoWa(d.whatsapp), plantilla: plantillaDe(cfg, n)?.nombre || null,
+      whatsapp_valido: !!validoWa(d.whatsapp), plantilla: plantillaDe(cfg, n, planta)?.nombre || null,
       // El plazo se fija al recibir las fotos; sin él la etapa 1 no se puede redactar aquí.
-      mensaje: n === 1 && !d.plazo ? null : mensajeDe(n, { mascota: nombreMascota(d.mascota), plazo: d.plazo }),
+      mensaje: n === 1 && !d.plazo ? null : mensajeDe(n, { mascota: nombreMascota(d.mascota), plazo: d.plazo, planta }),
     }
   })
   return { activo: r.activo, dry_run: true, servicios: muestra.length, muestra }
@@ -327,7 +332,7 @@ export async function relanzarAvisoSeguimiento({ servicioId, etapa, personalId }
   if (!d) return { enviado: false, motivo: 'sin_servicio' }
   if (d.estado === 'CANCELADO') return { enviado: false, motivo: 'cancelado' }
   if (etapaActual(etapasCumplidas(d, r)) !== Number(etapa)) return { enviado: false, motivo: 'etapa_superada' }
-  if (!plantillaDe(cfg, etapa)) return { enviado: false, motivo: 'sin_plantilla' }
+  if (!plantillaDe(cfg, etapa, soloPlanta(d))) return { enviado: false, motivo: 'sin_plantilla' }
   await pool.query(
     `UPDATE public.seguimiento_avisos
         SET estado = 'ERROR', error = COALESCE(error, 'No entregado: se relanza a mano'), updated_at = now()
@@ -340,6 +345,7 @@ export async function relanzarAvisoSeguimiento({ servicioId, etapa, personalId }
 const itemsDe = async servicioId => (await pool.query(
   `SELECT sr.estado, sr.origen, sr.cantidad, sr.entregado_anticipado, r.categoria,
           COALESCE(r.recolecta_tecnico, false) AS recolecta_tecnico,
+          COALESCE(r.requiere_imagen, false) AS requiere_imagen, r.nombre ILIKE 'planta compostaje%' AS planta,
           COALESCE(NULLIF(trim(r.nombre_cliente), ''), r.nombre) AS nombre,
           COALESCE(sr.imagen_cliente_url, sr.imagenes_cliente_urls[1]) AS imagen
      FROM public.servicio_recordatorios sr
@@ -419,7 +425,7 @@ export async function datosSeguimiento({ codigo }) {
     itemsDe(d.servicio_id), festivosDesde(diaBogota(d.recibidas_en)), entregaDe(d.servicio_id)])
   return { status: 200, body: { ok: true, ...vistaPublica({
     mascota: d.mascota, estado: d.estado, plazo: d.plazo, cumplidas, fechas, items, foto: !!fotoDe(items),
-    tipo: d.tipo_proceso, festivos, entrega: { foto: r.fotoEntrega && entrega.foto, conHora: entrega.conHora },
+    tipo: d.tipo_proceso, anticipados: d.recordatorios_anticipados, festivos, entrega: { foto: r.fotoEntrega && entrega.foto, conHora: entrega.conHora },
   }) } }
 }
 

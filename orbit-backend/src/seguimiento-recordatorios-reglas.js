@@ -70,8 +70,42 @@ export const ETAPAS = [
   },
 ]
 
+// Compostaje individual que solo entrega la planta («Compets sin recordatorios»): no
+// hay fotografías ni diseño. Mismos números de etapa, sin la 2 ni la 3. La 1 no se
+// avisa: esa familia no envió nada y ya recibió los tiempos de su proceso.
+export const ETAPAS_PLANTA = [
+  { n: 1, titulo: 'Compostaje en proceso', cumplida: 'Compostaje finalizado', detalle: 'Al finalizar, te entregaremos su planta.' },
+  {
+    n: 4, titulo: 'Su planta está lista', detalle: 'Espera turno en nuestra ruta de entrega.',
+    plantilla: 'seguimiento_planta_4_lista',
+    cuerpo: 'Actualización del compostaje de {{1}} 🤍\n\n'
+      + 'El proceso finalizó y su planta ya está lista para la entrega. Te avisaremos cuando nuestro mensajero la tenga asignada.\n\n'
+      + 'En el botón de abajo puedes consultar el estado de la entrega. — Camino al Cielo',
+  },
+  {
+    n: 5, titulo: 'Con nuestro mensajero', detalle: 'El mensajero ya la tiene asignada para su ruta.',
+    plantilla: 'seguimiento_planta_5_con_mensajero',
+    cuerpo: 'Nuestro mensajero ya tiene asignada la planta de {{1}} para su ruta de entrega 🤍\n\n'
+      + 'Te avisaremos cuando salga hacia su destino. — Camino al Cielo',
+  },
+  {
+    n: 6, titulo: 'En camino', detalle: 'El mensajero inició su ruta de entrega.',
+    plantilla: 'seguimiento_planta_6_en_camino',
+    cuerpo: 'La planta de {{1}} va en camino 🤍\n\n'
+      + 'Nuestro mensajero ya inició su ruta de entrega. Te agradecemos estar pendiente '
+      + 'del teléfono durante el recorrido. — Camino al Cielo',
+  },
+  {
+    n: 7, titulo: 'Planta entregada', detalle: 'Esperamos que acompañe a tu familia por mucho tiempo.',
+    plantilla: 'seguimiento_planta_7_entregada',
+    cuerpo: 'La planta de {{1}} fue entregada 🤍\n\n'
+      + 'Con esto finaliza tu pedido. Si algo no llegó como esperabas, responde a este mensaje y te ayudamos.\n\n'
+      + 'Gracias por confiar en nosotros. — Camino al Cielo',
+  },
+]
+
 export const TEXTO_BOTON = 'Ver el avance'
-export const etapa = n => ETAPAS.find(e => e.n === Number(n)) || null
+export const etapa = (n, planta = false) => (planta ? ETAPAS_PLANTA : ETAPAS).find(e => e.n === Number(n)) || null
 
 export const CONFIG_DEFAULTS = {
   activo:                 false,
@@ -106,10 +140,10 @@ export function reglas(cfg = {}) {
 }
 
 /** La plantilla aprobada de una etapa, o null (sin ella esa etapa no se envía). */
-export function plantillaDe(cfg, n) {
+export function plantillaDe(cfg, n, planta = false) {
   let p = cfg?.plantilla
   if (typeof p === 'string') { try { p = JSON.parse(p) } catch { return null } }
-  const x = p?.etapas?.[String(n)]
+  const x = p?.[planta ? 'planta' : 'etapas']?.[String(n)]
   return x?.nombre ? { nombre: x.nombre, idioma: x.idioma || 'es_MX', categoria: x.categoria || 'UTILITY' } : null
 }
 
@@ -127,6 +161,12 @@ export function piezas(items) {
 
 /** ¿Tiene al menos un recordatorio físico que elaborar? Sin eso no hay seguimiento. */
 export const llevaSeguimiento = items => piezas(items).some(i => i.categoria === 'fisico')
+
+/** ¿Es un compostaje individual que solo espera su planta, sin nada que lleve fotos? */
+export function soloPlanta({ tipo_proceso: tipo, items }) {
+  const p = piezas(items)
+  return tipo === 'COMPOSTAJE_INDIVIDUAL' && p.some(i => i.planta) && !p.some(i => i.requiere_imagen)
+}
 
 /**
  * Regla del 70 %: el 70 % de TODAS las piezas terminadas, o todos los físicos
@@ -154,6 +194,7 @@ export function casiListos(items, { porcentaje = 70, alFinal = false } = {}) {
  */
 export function etapasCumplidas(d, r = reglas()) {
   const p = piezas(d.items)
+  const planta = soloPlanta(d)
   const entregado = d.estado === 'ENTREGADO'
   // Con el servicio ya entregado, las etapas del mensajero solo existieron si
   // quedó su hora: muchas entregas se cierran desde el Tablero, sin mensajero.
@@ -165,7 +206,7 @@ export function etapasCumplidas(d, r = reglas()) {
   const diseno  = listo || fisicoEmpezado || digitalEnCurso
   const alFinal = d.tipo_proceso === 'COMPOSTAJE_INDIVIDUAL' && d.recordatorios_anticipados !== true
   const casi    = listo || (diseno && casiListos(d.items, { porcentaje: r.porcentaje, alFinal }))
-  return { 1: true, 2: diseno, 3: casi, 4: listo, 5: mens, 6: ruta, 7: entregado }
+  return { 1: true, 2: !planta && diseno, 3: !planta && casi, 4: listo, 5: mens, 6: ruta, 7: entregado }
 }
 
 /** La etapa más avanzada que se cumple. */
@@ -218,7 +259,7 @@ export function variablesDe(n, { mascota, plazo }) {
 
 export function mensajeDe(n, datos) {
   const v = variablesDe(n, datos)
-  return etapa(n).cuerpo.replace(/\{\{(\d)\}\}/g, (_, i) => v[i - 1] ?? '')
+  return etapa(n, datos.planta).cuerpo.replace(/\{\{(\d)\}\}/g, (_, i) => v[i - 1] ?? '')
 }
 
 // ─── Fechas ─────────────────────────────────────────────────────────────────
@@ -277,6 +318,7 @@ export function estadoPieza(i, actual) {
   if (actual === 7 || i.entregado_anticipado || i.estado === 'ENTREGADO') return 'entregado'
   if (actual === 6) return 'en_camino'
   if (actual >= 4 || i.estado === 'LISTO') return 'listo'
+  if (i.planta) return 'en_proceso'
   return actual === 1 || i.estado === 'PENDIENTE' ? 'por_comenzar' : 'en_elaboracion'
 }
 
@@ -295,13 +337,14 @@ const recordatoriosDe = (items, actual) => piezas(items)
  * una: la imagen se pide aparte con el mismo código y nunca se expone su URL.
  */
 export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas, items = [], foto = false,
-  tipo = null, festivos = [], hoy = diaBogota(Date.now()), entrega = {} }) {
+  tipo = null, anticipados = null, festivos = [], hoy = diaBogota(Date.now()), entrega = {} }) {
   if (estado === 'CANCELADO') return { mascota: nombreMascota(mascota), activo: false, etapas: [] }
   const actual = etapaActual(cumplidas)
+  const planta = soloPlanta({ tipo_proceso: tipo, items })
   const noHabiles = new Set(festivos.map(f => f.fecha))
   const est = actual < 4 && fechas?.[1]
     ? estimado({ plazo, recibidas: diaBogota(fechas[1]), hoy, noHabiles }) : null
-  const visibles = ETAPAS.filter(e =>
+  const visibles = (planta ? ETAPAS_PLANTA : ETAPAS).filter(e =>
     // Entregado sin mensajero: esas dos etapas no existieron, no se inventan.
     !(cumplidas[7] && (e.n === 5 || e.n === 6) && !cumplidas[e.n]))
   return {
@@ -310,6 +353,9 @@ export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas, items 
     actual,
     plazo:   actual < 4 ? (plazo || null) : null,
     estimado: est,
+    planta,
+    // Lo recibe todo junto con su planta: no hay una fecha, y se dice.
+    alFinal: actual < 4 && !plazo && tipo === 'COMPOSTAJE_INDIVIDUAL' && anticipados !== true,
     espera:  actual === 4 ? esperaEntrega(tipo) : null,
     receso:  actual < 6 ? recesoDe(festivos, { hoy, hasta: est?.memopet || est?.hasta || masDias(hoy, 14) }) : null,
     foto:    !!foto,
@@ -317,9 +363,10 @@ export function vistaPublica({ mascota, estado, plazo, cumplidas, fechas, items 
     conHora: actual === 7 && !!entrega.conHora,
     recordatorios: recordatoriosDe(items, actual),
     etapas:  visibles.map(e => ({
-      n: e.n, titulo: e.titulo, detalle: e.detalle,
+      n: e.n, titulo: (e.n < actual && e.cumplida) || e.titulo, detalle: e.detalle,
       estado: e.n === actual ? 'actual' : e.n < actual ? 'hecha' : 'pendiente',
-      fecha:  e.n <= actual ? (fechas?.[e.n] || null) : null,
+      // La fecha guardada de la etapa 1 es la de las fotos: aquí no hubo.
+      fecha:  e.n <= actual && !(planta && e.n === 1) ? (fechas?.[e.n] || null) : null,
     })),
   }
 }

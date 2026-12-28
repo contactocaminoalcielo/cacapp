@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ETAPAS, reglas, plantillaDe, llevaSeguimiento, casiListos, etapasCumplidas, etapaActual,
+  ETAPAS, ETAPAS_PLANTA, soloPlanta, reglas, plantillaDe, llevaSeguimiento, casiListos, etapasCumplidas, etapaActual,
   decidirAviso, estadoPieza, mensajeDe, sumarHabiles, estimado, recesoDe, diaBogota, variablesDe, vistaPublica,
 } from '../orbit-backend/src/seguimiento-recordatorios-reglas.js'
 
@@ -104,7 +104,7 @@ test('textos: válidos para Meta y sin huecos', () => {
 test('la página solo entrega lo permitido', () => {
   const d = { estado: 'ENTREGADO', items: [], tomada_en: null, aceptada_en: null }
   const v = vistaPublica({ mascota: 'LUNA', estado: 'ENTREGADO', plazo: '8 a 10', cumplidas: etapasCumplidas(d), fechas: { 1: 'x', 7: 'y' } })
-  assert.deepEqual(Object.keys(v).sort(), ['activo', 'actual', 'conHora', 'espera', 'estimado', 'etapas', 'foto', 'fotoEntrega', 'mascota', 'plazo', 'receso', 'recordatorios'])
+  assert.deepEqual(Object.keys(v).sort(), ['activo', 'actual', 'alFinal', 'conHora', 'espera', 'estimado', 'etapas', 'foto', 'fotoEntrega', 'mascota', 'planta', 'plazo', 'receso', 'recordatorios'])
   assert.deepEqual(Object.keys(v.etapas[0]).sort(), ['detalle', 'estado', 'fecha', 'n', 'titulo'])
   assert.equal(v.mascota, 'Luna')
   assert.deepEqual(v.etapas.map(e => e.n), [1, 2, 3, 4, 7])   // sin mensajero no se inventan 5 y 6
@@ -168,6 +168,39 @@ test('listos: dice cuánto suele tardar la entrega; dos postales son dos; la fot
   const postal = { categoria: 'fisico', estado: 'LISTO', cantidad: 2 }
   assert.deepEqual(v(4, { items: [{ ...postal, nombre: 'Dos postales personalizadas' }, { ...postal, nombre: 'Llavero' }] })
     .recordatorios.map(r => r.cantidad), [1, 2])
+})
+
+test('solo la planta: sin fotografías ni diseño, en la página y en los mensajes', () => {
+  const pl = (estado = 'PENDIENTE') => ({ categoria: 'fisico', origen: 'PLAN', nombre: 'Planta compostaje', planta: true, requiere_imagen: false, estado })
+  const foto = { categoria: 'fisico', origen: 'PLAN', nombre: 'Altar', requiere_imagen: true, estado: 'PENDIENTE' }
+  const d = (mas = {}) => ({ estado: 'EN_PROCESO', tipo_proceso: 'COMPOSTAJE_INDIVIDUAL', items: [pl()], ...mas })
+  assert.equal(soloPlanta(d()), true)
+  assert.equal(soloPlanta(d({ items: [pl(), foto] })), false)                       // agregó algo con fotos
+  assert.equal(soloPlanta(d({ items: [pl(), { ...foto, origen: 'REMOVIDO' }] })), true)
+  assert.equal(soloPlanta(d({ tipo_proceso: 'CREMACION_GRUPAL' })), false)
+  assert.equal(etapaActual(etapasCumplidas(d({ items: [pl('EN_PROCESO')] }))), 1)   // nunca «diseño» ni «pronto a finalizar»
+  assert.equal(etapaActual(etapasCumplidas(d({ items: [pl('LISTO')] }))), 1)
+  assert.equal(etapaActual(etapasCumplidas(d({ estado: 'LISTO' }))), 4)
+  const ver = x => vistaPublica({ mascota: 'NEGRA', plazo: null, tipo: x.tipo_proceso, cumplidas: etapasCumplidas(x),
+    fechas: { 1: '2026-12-28T17:00:00Z', 4: '2027-02-20T17:00:00Z' }, hoy: '2027-02-20', ...x })
+  const v = ver(d())
+  assert.deepEqual(v.etapas.map(e => e.n), [1, 4, 5, 6, 7])
+  assert.equal(v.etapas[0].fecha, null)
+  assert.equal(v.alFinal, true); assert.equal(v.recordatorios[0].estado, 'en_proceso')
+  assert.doesNotMatch(JSON.stringify(v), /fotograf|diseño|recordatorios de/i)
+  assert.equal(ver(d({ estado: 'LISTO' })).alFinal, false)
+  assert.equal(ver(d({ estado: 'LISTO' })).etapas[0].titulo, 'Compostaje finalizado')
+  // Con recordatorios además de la planta: recorrido de siempre, y dice cuándo los recibe.
+  const mixto = ver(d({ items: [pl(), foto] }))
+  assert.equal(mixto.etapas.length, 7); assert.equal(mixto.alFinal, true)
+  for (const e of ETAPAS_PLANTA.filter(x => x.plantilla)) {
+    const m = mensajeDe(e.n, { mascota: 'Negra', planta: true })
+    assert.match(m, /Negra/); assert.match(m, /planta/); assert.doesNotMatch(m, /recordatorio|fotograf|\{\{/i)
+    assert.match(e.plantilla, /^[a-z0-9_]+$/)
+  }
+  const cfg = { plantilla: { etapas: { 4: { nombre: 'a' } } } }
+  assert.equal(plantillaDe(cfg, 4, true), null)                                     // sin aprobar no sale la otra
+  assert.equal(plantillaDe({ plantilla: { ...cfg.plantilla, planta: { 4: { nombre: 'b' } } } }, 4, true).nombre, 'b')
 })
 
 test('config: apagada por defecto y acotada', () => {

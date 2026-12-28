@@ -86,7 +86,7 @@ export const ESTILOS_SEGUIMIENTO = `
 .sg-mini img { width:100%; height:100%; object-fit:cover; }
 .sg-fila h3 { font-size:16px; font-weight:600; line-height:1.25; overflow-wrap:anywhere; }
 .sg-por_comenzar { color:var(--gris); } .sg-en_elaboracion { color:#7A5500; }
-.sg-listo,.sg-entregado { color:#0A6A48; } .sg-en_camino { color:#0B5C8A; }
+.sg-listo,.sg-entregado,.sg-en_proceso { color:#0A6A48; } .sg-en_camino { color:#0B5C8A; }
 
 .sg-ruta { background:var(--tarjeta); border-radius:28px; padding:22px 20px 4px; }
 .sg-ruta li { position:relative; display:flex; gap:14px; padding-bottom:16px; }
@@ -187,6 +187,28 @@ export function Retrato({ foto }) {
  * La caja de recuerdos. Abierta con su retrato mientras se elabora y cuando ya llegó
  * a casa; cerrada y con su cinta cuando está lista y viaja.
  */
+export function PlantaMemoria() {
+  const hojas = [[100, 96, -52], [100, 96, 52], [100, 72, -38], [100, 72, 38], [100, 50, 0]]
+  return (
+    <svg viewBox="0 0 200 196" className="sg-caja" aria-hidden="true">
+      <defs>
+        <linearGradient id="sg-maceta" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#DDB584" /><stop offset="1" stopColor="#B98A55" /></linearGradient>
+      </defs>
+      <ellipse cx="100" cy="180" rx="74" ry="13" fill={PETROLEO} opacity=".12" />
+      <path d="M100 120V46" stroke={PETROLEO} strokeWidth="4" strokeLinecap="round" />
+      {hojas.map(([x, y, g], i) => (
+        <g key={i} transform={`translate(${x} ${y}) rotate(${g})`}>
+          <path d="M0 0C-17-13-15-36 0-48 15-36 17-13 0 0Z" fill={i % 2 ? '#2F7A5B' : '#0E5A4B'} />
+          <path d="M0-3V-36" stroke="#fff" strokeWidth="1.4" opacity=".35" strokeLinecap="round" />
+        </g>
+      ))}
+      <path d="M52 117 62 174a38 8 0 0 0 76 0L148 117Z" fill="url(#sg-maceta)" />
+      <ellipse cx="100" cy="117" rx="48" ry="9.5" fill="#5B3F22" />
+      <Huella color={PETROLEO} opacity=".82" transform="translate(82 134) scale(1.5)" />
+    </svg>
+  )
+}
+
 export function CajaRecuerdos({ foto, cerrada }) {
   return (
     <svg viewBox="0 0 200 196" className="sg-caja" aria-hidden="true">

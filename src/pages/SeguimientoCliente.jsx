@@ -9,14 +9,16 @@
 // En el celular son tres pestañas (barra de abajo) y abre en el RECORRIDO; en
 // computador se ve todo junto en una sola pantalla, sin bajar.
 import { useState, useEffect, useCallback } from 'react'
-import { Camera, Brush, Sparkles, Gift, UserCheck, House, Check, CalendarDays, MessageCircle, PawPrint, Route } from 'lucide-react'
+import { Camera, Brush, Sparkles, Gift, UserCheck, House, Check, CalendarDays, MessageCircle, PawPrint, Route, Sprout } from 'lucide-react'
 import {
-  ESTILOS_SEGUIMIENTO, PETROLEO, useFuentesSeguimiento, Retrato, CajaRecuerdos, MiniRecordatorio, Huella, Moto,
+  ESTILOS_SEGUIMIENTO, PETROLEO, useFuentesSeguimiento, Retrato, CajaRecuerdos, PlantaMemoria, MiniRecordatorio, Huella, Moto,
 } from '@/components/portal/Seguimiento'
 
 const API_BASE = import.meta.env.VITE_ORBIT_API_URL || 'https://orbit.orbitacac.com/api'
 const ICONOS = { 1: Camera, 2: Brush, 3: Sparkles, 4: Gift, 5: UserCheck, 6: Moto, 7: House }
+const iconoDe = (n, planta) => (planta && (n === 1 || n === 4) ? Sprout : ICONOS[n])
 const PIEZA = {
+  en_proceso: 'En proceso',
   por_comenzar: 'Por comenzar', en_elaboracion: 'En elaboración', listo: 'Listo',
   en_camino: 'En camino', entregado: 'Entregado',
 }
@@ -56,7 +58,8 @@ function rango(a, b) {
 }
 
 /** Cuándo estarán listos: { rotulo, valor, nota } o null si no hay nada cierto que decir. */
-function promesa({ estimado: e, plazo, espera, actual }) {
+function promesa({ estimado: e, plazo, espera, actual, planta, alFinal }) {
+  if (alFinal) return { rotulo: planta ? 'Su planta estará lista' : 'Los recibirás junto con su planta', valor: 'Al finalizar el compostaje' }
   if (e?.demorado) return { rotulo: 'Tiempo estimado', valor: 'Nos está tomando un poco más' }
   if (e?.desde) return { rotulo: 'Estarán listos', valor: `Del ${rango(e.desde, e.hasta)}`, nota: e.memopet && `El Memopet, el ${dia(e.memopet)}` }
   if (e?.memopet) return { rotulo: 'El Memopet estará listo', valor: `El ${dia(e.memopet)}` }
@@ -100,7 +103,7 @@ const pasoDe = ({ actual, etapas }) => (actual === 7 ? 'Completado'
 function TarjetaEstado({ datos, foto, fotoEntrega }) {
   const { etapas, actual } = datos
   const hoy = etapas.find(e => e.n === actual)
-  const Icono = ICONOS[actual]
+  const Icono = iconoDe(actual, datos.planta)
   const paso = etapas.indexOf(hoy) + 1
   const p = promesa(datos)
   const inicio = cuando(etapas[0], CORTA)
@@ -133,7 +136,7 @@ function TarjetaEstado({ datos, foto, fotoEntrega }) {
           {p ? <div><dt>{p.rotulo}</dt><dd>{p.valor}</dd>{p.nota && <dt>{p.nota}</dt>}</div>
             : ahora && <div><dt>{hoy.titulo}</dt><dd>{ahora}</dd></div>}
         </dl>
-        {!fotoEntrega && <CajaRecuerdos foto={foto} cerrada={actual >= 4 && actual <= 6} />}
+        {!fotoEntrega && (datos.planta ? <PlantaMemoria /> : <CajaRecuerdos foto={foto} cerrada={actual >= 4 && actual <= 6} />)}
       </div>
     </section>
   )
@@ -150,11 +153,11 @@ const Fila = ({ r }) => (
   </li>
 )
 
-function Recorrido({ etapas, conHora, fotoEntrega }) {
+function Recorrido({ etapas, planta, conHora, fotoEntrega }) {
   return (
     <ol className="sg-ruta">
       {etapas.map(e => {
-        const Icono = e.estado === 'hecha' ? Check : ICONOS[e.n]
+        const Icono = e.estado === 'hecha' ? Check : iconoDe(e.n, planta)
         const fecha = cuando(e, DIA, conHora)
         return (
           <li key={e.n} className={e.estado} aria-current={e.estado === 'actual' ? 'step' : undefined}>
@@ -202,9 +205,9 @@ export default function SeguimientoCliente({ codigo }) {
   useEffect(() => {
     if (!datos?.mascota) return
     const antes = document.title
-    document.title = `Recordatorios de ${datos.mascota} · Camino al Cielo`
+    document.title = `${datos.planta ? 'Compostaje' : 'Recordatorios'} de ${datos.mascota} · Camino al Cielo`
     return () => { document.title = antes }
-  }, [datos?.mascota])
+  }, [datos?.mascota, datos?.planta])
 
   if (fase === 'cargando') return (
     <Marco><div className="flex justify-center py-32" role="status" aria-label="Cargando"><div className="spinner" /></div></Marco>
@@ -227,7 +230,9 @@ export default function SeguimientoCliente({ codigo }) {
   const fotoEntrega = datos.fotoEntrega ? `${API_BASE}/portal/seguimiento/${encodeURIComponent(codigo)}/entrega` : null
   const lista = datos.recordatorios || []
   const p = promesa(datos)
-  const wa = `${WHATSAPP}?text=${encodeURIComponent(`Hola, tengo una pregunta sobre los recordatorios de ${datos.mascota}.`)}`
+  const de = datos.planta ? 'El compostaje de' : 'Los recordatorios de'
+  const titulo = datos.planta ? 'Lo que recibirás' : 'Sus recordatorios'
+  const wa = `${WHATSAPP}?text=${encodeURIComponent(`Hola, tengo una pregunta sobre ${de.toLowerCase()} ${datos.mascota}.`)}`
   const PESTANAS = [['recorrido', 'Recorrido', Route], ['estado', 'Estado', PawPrint],
     ...(lista.length ? [['recordatorios', 'Recordatorios', Gift]] : [])]
   const activa = PESTANAS.some(([id]) => id === pestana) ? pestana : 'recorrido'
@@ -238,7 +243,7 @@ export default function SeguimientoCliente({ codigo }) {
       <header className="sg-cab">
         <Retrato foto={foto} />
         <div className="min-w-0 flex-1 pt-3">
-          <p className="sg-gris">Los recordatorios de</p>
+          <p className="sg-gris">{de}</p>
           <h1>{datos.mascota}</h1>
         </div>
         <a href={wa} target="_blank" rel="noopener noreferrer" className="sg-foco sg-redondo" aria-label="Escribirnos por WhatsApp">
@@ -252,7 +257,7 @@ export default function SeguimientoCliente({ codigo }) {
           {lista.length > 0 && (
             <div className="sg-solo-movil">
               <div className="sg-titulo">
-                <h2>Sus recordatorios</h2>
+                <h2>{titulo}</h2>
                 {lista.length > PRIMEROS && (
                   <button type="button" className="sg-foco sg-boton" onClick={() => ir('recordatorios')}>Ver los {lista.length}</button>
                 )}
@@ -277,13 +282,13 @@ export default function SeguimientoCliente({ codigo }) {
               <span className="sg-gris">{p.rotulo}</span><strong>{p.valor}</strong>{p.nota && <span className="sg-gris">{p.nota}</span>}
             </p>
           )}
-          <Recorrido etapas={datos.etapas} conHora={datos.conHora} fotoEntrega={fotoEntrega} />
+          <Recorrido etapas={datos.etapas} planta={datos.planta} conHora={datos.conHora} fotoEntrega={fotoEntrega} />
           <div className="sg-solo-movil"><Receso receso={datos.receso} conFecha={!!datos.estimado?.hasta} /></div>
         </div>
 
         {lista.length > 0 && (
           <div className="sg-panel sg-lado" data-activo={activa === 'recordatorios'}>
-            <div className="sg-titulo"><h2>Sus recordatorios</h2></div>
+            <div className="sg-titulo"><h2>{titulo}</h2></div>
             <ul className={`sg-lista ${lista.length > 6 ? 'densa' : ''}`}>{lista.map((r, i) => <Fila key={i} r={r} />)}</ul>
             <p className="sg-gris mt-4 lg:mt-2 text-[14px] lg:text-[13px]">Las imágenes son de referencia.</p>
           </div>

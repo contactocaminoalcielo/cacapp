@@ -1,4 +1,5 @@
-// Las SIETE plantillas de la línea de tiempo de los recordatorios (migr. 268).
+// Las SIETE plantillas de la línea de tiempo de los recordatorios (migr. 268), y las
+// CUATRO de quien solo recibe la planta de su compostaje.
 //
 // Corre DENTRO del contenedor del backend: usa sus credenciales y su base.
 //   docker exec -w /app orbit-backend node scripts/crear-plantillas-seguimiento.mjs ver
@@ -9,15 +10,19 @@
 // `crear`  las manda a revisión (las que ya existan se saltan).
 // `estado` guarda en SEGUIMIENTO_RECORDATORIOS.plantilla las siete cuando Meta las apruebe todas,
 //          con la categoría QUE META LES DIO. NO enciende el flujo: eso se hace en
-//          /automatizaciones, a propósito, por una persona.
-import { ETAPAS, TEXTO_BOTON, mensajeDe, variablesDe } from '../src/seguimiento-recordatorios-reglas.js'
+//          /automatizaciones, a propósito, por una persona. Las cuatro de la planta van en
+//          su propio bloque (`planta`): mientras falte una, las siete siguen iguales.
+import { ETAPAS, ETAPAS_PLANTA, TEXTO_BOTON, mensajeDe, variablesDe } from '../src/seguimiento-recordatorios-reglas.js'
 
 const IDIOMA = 'es_MX'
 const EJEMPLO = { mascota: 'Luna', plazo: '8 a 10' }
+const PLANTA = ETAPAS_PLANTA.filter(e => e.plantilla)
 const [accion = 'estado'] = process.argv.slice(2)
 
 if (accion === 'ver') {
-  for (const e of ETAPAS) console.log(`── ${e.n}. ${e.plantilla}\n${mensajeDe(e.n, EJEMPLO)}\n[botón: ${TEXTO_BOTON}]\n`)
+  for (const e of [...ETAPAS, ...PLANTA]) {
+    console.log(`── ${e.n}. ${e.plantilla}\n${mensajeDe(e.n, { ...EJEMPLO, planta: PLANTA.includes(e) })}\n[botón: ${TEXTO_BOTON}]\n`)
+  }
 } else {
   const { pool } = await import('../src/db.js')
   try {
@@ -47,7 +52,7 @@ async function conMeta(pool) {
   if (accion === 'crear') {
     const ya = await existentes()
     const url = `${(process.env.APP_URL || 'https://orbit.orbitacac.com').replace(/\/+$/, '')}/api/portal/seguimiento-ir/{{1}}`
-    for (const e of ETAPAS) {
+    for (const e of [...ETAPAS, ...PLANTA]) {
       if (ya.has(e.plantilla)) { console.log(`${e.plantilla}: ya existe (${ya.get(e.plantilla).status})`); continue }
       const r = await crearPlantilla({
         nombre: e.plantilla, idioma: IDIOMA, categoria: 'UTILITY', formato: 'POSITIONAL', agenteId,
@@ -62,21 +67,31 @@ async function conMeta(pool) {
   }
 
   const mapa = await existentes()
-  const etapas = {}
-  for (const e of ETAPAS) {
-    const p = mapa.get(e.plantilla)
-    console.log(`  ${e.n}. ${e.plantilla}: ${p ? `${p.status} · ${p.category}` : 'no existe'}`)
-    if (p?.status === 'APPROVED') etapas[e.n] = { nombre: p.name, idioma: IDIOMA, categoria: p.category || 'UTILITY' }
+  const aprobadas = lista => {
+    const r = {}
+    for (const e of lista) {
+      const p = mapa.get(e.plantilla)
+      console.log(`  ${e.n}. ${e.plantilla}: ${p ? `${p.status} · ${p.category}` : 'no existe'}`)
+      if (p?.status === 'APPROVED') r[e.n] = { nombre: p.name, idioma: IDIOMA, categoria: p.category || 'UTILITY' }
+    }
+    return r
   }
+  const etapas = aprobadas(ETAPAS)
+  const planta = aprobadas(PLANTA)
+  const conPlanta = Object.keys(planta).length === PLANTA.length
   const n = Object.keys(etapas).length
   // Todas o ninguna: con las siete ya configuradas, cambiar un texto no puede dejar
   // etapas sin plantilla mientras Meta revisa la nueva.
   if (n < ETAPAS.length) { console.log(`Aprobadas ${n} de ${ETAPAS.length}: Orbit no se toca. Vuelve a correr con "estado" más tarde.`); return }
+  // `||` conserva el bloque de la planta que ya estuviera guardado.
   // `nombre` es lo que muestra la tarjeta de /automatizaciones.
   const { rowCount } = await pool.query(
-    `UPDATE public.config_operativa SET valor = $1::jsonb
+    `UPDATE public.config_operativa
+        SET valor = CASE WHEN jsonb_typeof(valor) = 'object' THEN valor ELSE '{}'::jsonb END || $1::jsonb
       WHERE modulo = 'SEGUIMIENTO_RECORDATORIOS' AND clave = 'plantilla'`,
-    [JSON.stringify({ nombre: 'seguimiento_1 a 7', etapas })])
+    [JSON.stringify({ nombre: 'seguimiento_1 a 7', etapas, ...(conPlanta && { planta }) })])
   if (!rowCount) throw new Error('Falta aplicar la migración 268')
+  console.log(conPlanta ? '✅ Las cuatro de la planta configuradas.'
+    : `De la planta van ${Object.keys(planta).length} de ${PLANTA.length}: esas familias no reciben avisos todavía.`)
   console.log('✅ Las siete configuradas. Para que empiecen a salir, enciende el flujo en /automatizaciones.')
 }
