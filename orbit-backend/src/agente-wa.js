@@ -2560,7 +2560,7 @@ async function calentarCache() {
 
   const { rows: agentes } = await pool.query(
       `SELECT id, clave, nombre, categoria, objetivo, idioma, instrucciones, proveedor, modelo, effort
-         FROM public.agente_wa WHERE activo ORDER BY id`
+         FROM public.agente_wa WHERE activo AND clave <> 'REDES' ORDER BY id`
   )
 
   for (const agente of agentes) {

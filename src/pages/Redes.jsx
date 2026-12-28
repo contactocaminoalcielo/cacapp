@@ -1,10 +1,12 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Instagram, Facebook, Youtube, MapPin, Inbox, Send, RefreshCw, ShieldCheck, Clock, MessageCircle, ExternalLink } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Instagram, Facebook, Youtube, MapPin, Inbox, Send, RefreshCw, ShieldCheck, Clock, MessageCircle, ExternalLink, GraduationCap } from 'lucide-react'
 import Topbar from '@/components/layout/Topbar'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/contexts/AuthContext'
 import { orbitApi } from '@/lib/orbitApi'
 
+const entrenable = m=>['FACEBOOK','INSTAGRAM'].includes(m.canal) && ['QUEJA','URGENCIA','OTRO'].includes(m.categoria)
 const categorias = { SALUDO:'Saludos', GRACIAS:'Agradecimientos', POSITIVA:'Reseñas positivas',
   INFORMACION:'Servicios y cobertura', PRECIO:'Cotizaciones', URGENCIA:'Fallecimiento reciente',
   SEGUIMIENTO:'Seguimiento', QUEJA:'Quejas y reseñas de 1 a 3 estrellas', OTRO:'Consultas por aclarar' }
@@ -25,17 +27,19 @@ function Canal({cuenta}) {
 }
 function Mensaje({m,cuenta,recargar}) {
   const [texto,setTexto]=useState(m.respuesta || '')
+  const [leccion,setLeccion]=useState('')
   const [historia,setHistoria]=useState(null)
   const [ocupado,setOcupado]=useState(false)
   const [error,setError]=useState('')
   const [cerrar,setCerrar]=useState(false)
   const revisar=['REVISION','FALLIDO','VERIFICAR'].includes(m.estado)
   const disponible=cuenta.enviar && !m.vencido && m.estado!=='VERIFICAR'
+  const corregido=entrenable(m) && texto.trim() && texto.trim()!==(m.borrador || '').trim()
   async function accion(tipo) {
     setError(''); setOcupado(true)
     try {
       if (tipo==='contexto') setHistoria((await orbitApi('/redes/'+m.id+'/contexto')).mensajes)
-      else { await post(m.id+'/revisar',{accion:tipo,texto}); await recargar() }
+      else { await post(m.id+'/revisar',{accion:tipo,texto,leccion:corregido?leccion:''}); await recargar() }
     } catch(e){setError(e.message)}
     finally {setOcupado(false)}
   }
@@ -58,6 +62,11 @@ function Mensaje({m,cuenta,recargar}) {
       <label className="block text-sm font-semibold">Respuesta {m.tipo==='DM'?'privada':'pública'}
         <textarea className={campo+' mt-1 block min-h-28 w-full font-normal'} value={texto} maxLength={900}
           onChange={e=>setTexto(e.target.value)} disabled={ocupado || !disponible}/></label>
+      {disponible && corregido && <label className="block rounded-lg bg-blue-50 p-3 text-sm font-semibold text-blue-900">¿Qué debe aprender Valeria de este cambio? (opcional)
+        <textarea className={campo+' mt-1 block min-h-16 w-full font-normal text-slate-900'} value={leccion} maxLength={2000} disabled={ocupado}
+          placeholder="Por ejemplo, cuando pregunten por visitas indique que se agendan con anticipación."
+          onChange={e=>setLeccion(e.target.value)}/>
+        <span className="mt-1 block font-normal text-slate-700">Quien revisa a Valeria decide si se vuelve regla. No escriba nombres ni datos de la persona.</span></label>}
       <p className="text-sm text-slate-600">{m.motivo}. {m.vencido?'Ventana cerrada. ':!cuenta.enviar?'Envíos en pausa. ':''}
         {m.tipo!=='DM' && 'Evite incluir información personal, precios o datos de un servicio.'}</p>
       <div className="flex flex-wrap gap-2 items-center">
@@ -106,7 +115,9 @@ function Simulador({resena=false}) {
     </fieldset>
     <div aria-live="polite">{resultado && (resultado.error ? <p className="text-red-800">{resultado.error}</p> :
       <div className="rounded-lg bg-blue-50 p-4 space-y-2"><p className="text-sm font-semibold text-blue-900">{categorias[resultado.categoria]} · {!resena && resultado.automatica?'Automática si el canal está activo':'Revisión humana'}</p>
-        <p className="break-words">{resultado.texto}</p>
+        <p className="break-words whitespace-pre-wrap">{resultado.texto}</p>
+        {!resena && <p className="text-sm text-slate-700">{resultado.ia?'Redactada por la IA con lo que se le ha enseñado.':
+          resultado.motivo.replace(/\.$/,'')+'. Es un texto fijo. Las reglas solo cambian lo que redacta la IA.'}</p>}
         {resena && <div className="flex flex-wrap items-center gap-3 text-sm">
           <Button type="button" variant="secondary" onClick={copiarRespuesta}>Copiar respuesta</Button>
           <a className="text-blue-800 underline" href={enlace('GOOGLE')} target="_blank" rel="noreferrer">Abrir reseñas de Google</a>
@@ -116,7 +127,9 @@ function Simulador({resena=false}) {
 
 export default function Redes(){
   const {personalData}=useAuth()
-  const [vista,ver]=useState('revision'),[cuenta,elegir]=useState(''),[paginas,paginar]=useState([])
+  const [params]=useSearchParams()
+  const entrena=['ADMIN','COORDINADOR'].includes(personalData?.rol)
+  const [vista,ver]=useState(params.get('vista')==='prueba'?'prueba':'revision'),[cuenta,elegir]=useState(''),[paginas,paginar]=useState([])
   const [datos,mostrar]=useState(null),[error,avisar]=useState(''),[ocupado,esperar]=useState(false)
   const secuencia=useRef(0)
   const cargar=useCallback(async()=>{
@@ -146,7 +159,9 @@ export default function Redes(){
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div><h1 className="text-xl font-semibold">Valeria · Atención en redes</h1>
           <p className="mt-1 text-sm text-slate-600">WhatsApp de atención · 319 358 5508</p></div>
-        <Button variant="secondary" onClick={cargar}><RefreshCw size={16}/>Actualizar</Button>
+        <div className="flex flex-wrap gap-2">
+          {entrena && <Button asChild variant="secondary"><Link to="/agentes/REDES" className="no-underline"><GraduationCap size={16}/>Entrenar</Link></Button>}
+          <Button variant="secondary" onClick={cargar}><RefreshCw size={16}/>Actualizar</Button></div>
       </header>
       {datos && <div className="grid gap-3 sm:grid-cols-3">
         {[[Inbox,'Por revisar',datos.totales.revision],[Clock,'Enviadas en 24 h',datos.totales.enviadas],[ShieldCheck,'Cuentas con envío habilitado',activas+' de '+datos.cuentas.length]].map(([Icono,label,v])=>

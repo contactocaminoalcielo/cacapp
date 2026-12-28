@@ -2,7 +2,7 @@ import { pool, log } from '../db.js'
 import { requireAuth, requireRol, tokenIgual } from '../auth.js'
 import { cuentas, eventosMeta, firmaValida, vencido } from './canales.js'
 import { anteriores, guardar, pendientes, revisar } from './cola.js'
-import { clasificar } from './valeria.js'
+import { proponer } from './valeria.js'
 
 const ruta = '/webhook/meta-redes'
 const roles = requireRol('ADMIN','COORDINADOR','PRODUCTOR')
@@ -66,7 +66,7 @@ export function rutasRedes(app,db=pool) {
   }))
   app.post('/redes/:id/revisar',manejar(async(req,res)=>{
     if (!valido(req.params.id)) return res.sendStatus(400)
-    const error=await revisar(db,req.params.id,req.personal.id,req.body?.accion,req.body?.texto)
+    const error=await revisar(db,req.params.id,req.personal.id,req.body?.accion,req.body?.texto,undefined,req.body?.leccion)
     if (error) return res.status(409).json({error})
     res.json({ok:true})
   }))
@@ -78,12 +78,13 @@ export function rutasRedes(app,db=pool) {
     if (!r.rowCount) return res.sendStatus(404)
     res.json({ok:true})
   }))
-  // El simulador nunca escribe, llama a la IA ni contacta un canal.
+  // El simulador responde como lo haría Valeria hoy, con la IA y lo que se le ha
+  // enseñado. No guarda el mensaje ni contacta un canal.
   app.post('/redes/simular',manejar(async(req,res)=>{
     const {tipo,estrellas,texto}=req.body || {}
     if (!['DM','COMENTARIO','RESENA'].includes(tipo) || typeof texto!=='string' || texto.length>2000 ||
         (tipo==='RESENA' ? ![1,2,3,4,5].includes(estrellas) : !texto.trim())) return res.sendStatus(400)
-    const d=clasificar({tipo,texto,estrellas:tipo==='RESENA'?estrellas:null})
+    const d=await proponer({tipo,texto,canal:tipo==='RESENA'?'GOOGLE':'INSTAGRAM',estrellas:tipo==='RESENA'?estrellas:null})
     const {rows:[r]}=await db.query('SELECT automatica FROM public.redes_categorias WHERE clave=$1',[d.categoria])
     res.json({...d,automatica:d.automatica && !!r?.automatica})
   }))

@@ -5,11 +5,12 @@ import assert from 'node:assert/strict'
 let salida = ''
 const avisos = []
 mock.module('../src/db.js',{namedExports:{log:(...a)=>avisos.push(a.join(' ')),pool:{}}})
-mock.module('../src/motores/anthropic.js',{namedExports:{pensar:async()=>{
+mock.module('../src/costos.js',{namedExports:{registrar(){}}})
+mock.module('../src/redes/cerebro.js',{namedExports:{armarSistema:()=>[],armarMensaje:()=>[],cargarCerebro:async()=>({agente:{activo:true}})}})
+mock.module('../src/motores/index.js',{namedExports:{pensar:async()=>{
   if (salida instanceof Error) throw salida
   return {texto:salida}
 }}})
-process.env.CLAUDE_KEY='prueba'
 const { clasificar, proponer } = await import('../src/redes/valeria.js')
 
 const dm = texto => ({canal:'INSTAGRAM',tipo:'DM',texto})

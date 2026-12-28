@@ -111,7 +111,21 @@ export async function paso(db, config=cuentas(), agente=proponer, publicador=env
   return true
 }
 
-export async function revisar(db,id,actor,accion,texto,config=cuentas()) {
+// Lo que el equipo cambia en un borrador de la IA queda como corrección por
+// revisar en Agentes IA. Nada se vuelve regla sin que coordinación lo apruebe.
+async function aprender(db,m,actor,texto,leccion) {
+  if (!['FACEBOOK','INSTAGRAM'].includes(m.canal) || !['QUEJA','URGENCIA','OTRO'].includes(m.categoria) ||
+      texto.trim()===m.borrador?.trim()) return
+  try {
+    await db.query(`INSERT INTO public.agente_wa_valoraciones (redes_mensaje_id,agente_id,buena,correccion,personal_id)
+      SELECT $1,id,false,$2,$3 FROM public.agente_wa WHERE clave='REDES'
+      ON CONFLICT (redes_mensaje_id) DO UPDATE SET correccion=EXCLUDED.correccion,personal_id=EXCLUDED.personal_id,
+        estado='NUEVA',creado_en=now(),resuelto_en=NULL`,
+      [m.id,typeof leccion==='string' && leccion.trim().slice(0,2000) || null,actor])
+  } catch (e) { log('[redes] No se guardó la corrección para Valeria',m.id,e.code || 'interno') }
+}
+
+export async function revisar(db,id,actor,accion,texto,config=cuentas(),leccion='') {
   const {rows:[m]} = await db.query(`SELECT * FROM public.redes_mensajes WHERE id=$1 AND estado IN ${pendientes}`,[id])
   if (!m) return 'Otro integrante ya gestionó este mensaje.'
   const publicar = accion==='enviar'
@@ -124,7 +138,9 @@ export async function revisar(db,id,actor,accion,texto,config=cuentas()) {
   const r = await db.query(`UPDATE public.redes_mensajes SET estado=$2,respuesta=$3,
     revisado_por=$4,revisado_en=now(),actualizado=now(),error=CASE WHEN $2='LISTO' THEN NULL ELSE error END
     WHERE id=$1 AND estado=$5`,[id,publicar?'LISTO':'DESCARTADO',publicar?texto.trim():m.respuesta,actor,m.estado])
-  return r.rowCount ? null : 'Otro integrante ya gestionó este mensaje.'
+  if (!r.rowCount) return 'Otro integrante ya gestionó este mensaje.'
+  if (publicar) await aprender(db,m,actor,texto,leccion)
+  return null
 }
 
 async function sincronizar(db,c) {

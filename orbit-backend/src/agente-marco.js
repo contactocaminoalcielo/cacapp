@@ -339,6 +339,7 @@ export async function exportarAgente(clave) {
         // Se dice lo que NO viaja, para que quien lo importe no lo dé por hecho.
         no_incluye: [
           'phone_number_ids (son de este Meta)',
+          'conocimiento compartido por otro agente (solo viaja el propio)',
           'waba_id (la cuenta de WhatsApp también es de este Meta)',
           'activo (llega apagado)',
           'archivos binarios de los materiales (solo sus claves)',

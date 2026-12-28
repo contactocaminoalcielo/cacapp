@@ -14,7 +14,7 @@ import {
   cargarReglas, crearRegla, actualizarRegla, borrarRegla,
 } from '@/lib/agenteApi'
 
-function Correccion({ v, onAplicar, onDescartar }) {
+function Correccion({ v, redes, onAplicar, onDescartar }) {
   // El texto se edita antes de ascenderlo: lo escrito en caliente suele ser un
   // desahogo ("no le digas eso") y el agente necesita una instrucción.
   const [texto, setTexto] = useState(v.correccion || '')
@@ -28,11 +28,16 @@ function Correccion({ v, onAplicar, onDescartar }) {
         </span>
         <div className="min-w-0 flex-1">
           {v.pregunto && (
-            <p className="text-[11px] text-gray-400 truncate">La vet: {v.pregunto}</p>
+            <p className="text-[11px] text-gray-400 truncate">{redes ? 'Escribieron' : 'La vet'}: {v.pregunto}</p>
           )}
           <p className="text-[12px] text-gray-700 line-clamp-3 whitespace-pre-wrap">
-            {v.respuesta || '(sin texto)'}
+            {redes && <strong className="font-semibold">Valeria propuso: </strong>}{v.respuesta || '(sin texto)'}
           </p>
+          {v.enviada && (
+            <p className="mt-1 text-[12px] text-emerald-800 whitespace-pre-wrap">
+              <strong className="font-semibold">El equipo respondió: </strong>{v.enviada}
+            </p>
+          )}
           <p className="text-[10px] text-gray-400 mt-1">
             {v.quien || 'alguien'} · {new Date(v.creado_en).toLocaleString('es-CO')}
           </p>
@@ -66,7 +71,7 @@ function Correccion({ v, onAplicar, onDescartar }) {
   )
 }
 
-export default function ReglasYCorrecciones({ agenteId, onCambio }) {
+export default function ReglasYCorrecciones({ agenteId, redes = false, onCambio }) {
   const [valoraciones, setValoraciones] = useState([])
   const [reglas, setReglas] = useState([])
   const [nueva, setNueva] = useState('')
@@ -115,12 +120,14 @@ export default function ReglasYCorrecciones({ agenteId, onCambio }) {
         </h4>
         {!valoraciones.length ? (
           <p className="text-[12px] text-gray-400">
-            Nada pendiente. Marca una respuesta con 👍 o 👎 en el chat y aparecerá aquí.
+            {redes
+              ? 'Nada pendiente. Cuando alguien cambie un borrador en Redes sociales antes de enviarlo, aparecerá aquí.'
+              : 'Nada pendiente. Marca una respuesta con 👍 o 👎 en el chat y aparecerá aquí.'}
           </p>
         ) : (
           <div className="space-y-2">
             {valoraciones.map(v => (
-              <Correccion key={v.id} v={v} onAplicar={aplicar} onDescartar={descartar} />
+              <Correccion key={v.id} v={v} redes={redes} onAplicar={aplicar} onDescartar={descartar} />
             ))}
           </div>
         )}

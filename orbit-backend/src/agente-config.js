@@ -61,7 +61,7 @@ export async function obtenerAgente({ clave = 'VETERINARIAS' } = {}) {
   const { rows } = await pool.query(
     `SELECT id, clave, nombre, etiqueta_menu, activo, categoria, objetivo, idioma,
             instrucciones, proveedor, modelo, effort, max_turnos, memoria_mensajes,
-            phone_number_ids, waba_id, espera_ms, espera_max_ms, delegado_de,
+            phone_number_ids, waba_id, espera_ms, espera_max_ms, delegado_de, hereda_de,
             seguimiento_enlace_minutos, seguimiento_enlace_texto, creado_en, actualizado_en
        FROM public.agente_wa WHERE clave = $1`,
     [clave]
@@ -75,6 +75,15 @@ export async function obtenerAgente({ clave = 'VETERINARIAS' } = {}) {
     [agente.id]
   )
 
+  // Lo que lee de otro agente (migr. 270). Se enseña para que nadie lo escriba
+  // dos veces, pero se edita en su dueño.
+  const { rows: heredado } = agente.hereda_de ? await pool.query(
+    `SELECT k.id, k.titulo, k.texto, a.clave AS agente_clave, a.nombre AS agente_nombre
+       FROM public.agente_wa_conocimiento k JOIN public.agente_wa a ON a.id = k.agente_id
+      WHERE k.agente_id = $1 AND k.activo AND k.tipo <> 'IMAGEN' ORDER BY k.orden, k.id`,
+    [agente.hereda_de]
+  ) : { rows: [] }
+
   // El peso del contexto es lo que decide el coste por conversación, así que la
   // pantalla lo muestra en vez de dejarlo invisible hasta que llegue la factura.
   const activos = kb.filter(k => k.activo)
@@ -84,10 +93,12 @@ export async function obtenerAgente({ clave = 'VETERINARIAS' } = {}) {
       ok: true,
       agente,
       conocimiento: kb,
+      heredado,
       resumen: {
         piezas_activas:  activos.length,
         imagenes:        activos.filter(k => k.tipo === 'IMAGEN').length,
         caracteres_texto: activos.reduce((n, k) => n + (k.texto?.length || 0), 0)
+                          + heredado.reduce((n, k) => n + (k.texto?.length || 0), 0)
                           + (agente.instrucciones?.length || 0),
         precios: await revisarPrecios(activos),
       },
@@ -229,6 +240,11 @@ export async function guardarAgente({ clave = 'VETERINARIAS', datos = {}, person
     if (ids.some(v => typeof v !== 'string' || !/^\d{5,25}$/.test(v))) {
       return { status: 400, body: { ok: false, error: 'phone_number_ids: solo identificadores numéricos de Meta' } }
     }
+    // El de redes prepara borradores para Instagram y Facebook: con una línea
+    // empezaría a contestar WhatsApp por su cuenta.
+    if (ids.length && clave === 'REDES') {
+      return { status: 400, body: { ok: false, error: 'El agente de redes no atiende líneas de WhatsApp' } }
+    }
     if (ids.length) {
       const { rows: [ocupado] } = await pool.query(
         `SELECT clave FROM public.agente_wa
@@ -292,7 +308,8 @@ export async function guardarAgente({ clave = 'VETERINARIAS', datos = {}, person
     const lineasFinales = datos.phone_number_ids ?? actual.phone_number_ids ?? []
     // Un agente DELEGADO (migr. 180, el de ventas) no posee línea: atiende por
     // la de su dueño cuando este le pasa la conversación.
-    if (!lineasFinales.length && !actual.delegado_de) {
+    // El de redes tampoco: trabaja sobre la bandeja de Redes sociales.
+    if (!lineasFinales.length && !actual.delegado_de && clave !== 'REDES') {
       return { status: 400, body: { ok: false, error: 'No se puede encender un agente sin una línea asignada' } }
     }
     const estado = (await estadoDeProveedores()).find(p => p.proveedor === proveedorFinal)
@@ -496,14 +513,16 @@ export async function valorarRespuesta({ mensajeId, buena, correccion, personalI
 export async function listarValoraciones({ agenteId, estado = 'NUEVA', limite = 100 }) {
   const { rows } = await pool.query(
     `SELECT v.id, v.buena, v.correccion, v.estado, v.creado_en,
-            m.contacto, m.texto AS respuesta, m.ocurrido_en,
+            m.contacto, COALESCE(m.texto, r.borrador) AS respuesta, r.respuesta AS enviada,
+            COALESCE(m.ocurrido_en, r.fecha) AS ocurrido_en,
             p.nombre AS quien,
-            (SELECT string_agg(x.texto, ' | ' ORDER BY x.id)
+            COALESCE(r.texto, (SELECT string_agg(x.texto, ' | ' ORDER BY x.id)
                FROM (SELECT texto, id FROM public.whatsapp_mensajes
                       WHERE contacto = m.contacto AND direccion = 'IN' AND id < m.id
-                      ORDER BY id DESC LIMIT 2) x) AS pregunto
+                      ORDER BY id DESC LIMIT 2) x)) AS pregunto
        FROM public.agente_wa_valoraciones v
-       JOIN public.whatsapp_mensajes m ON m.id = v.mensaje_id
+       LEFT JOIN public.whatsapp_mensajes m ON m.id = v.mensaje_id
+       LEFT JOIN public.redes_mensajes r ON r.id = v.redes_mensaje_id
        LEFT JOIN public.personal p ON p.id = v.personal_id
       WHERE v.agente_id = $1 AND ($2 = 'TODAS' OR v.estado = $2)
       ORDER BY v.creado_en DESC

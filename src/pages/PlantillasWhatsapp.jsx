@@ -100,7 +100,7 @@ export default function PlantillasWhatsapp({ embebido = false }) {
       .then(r => {
         // En el CRM, solo los agentes con línea propia: el delegado (ventas)
         // usa las plantillas de la línea de su dueño.
-        const lista = (r.agentes || []).filter(a => !embebido || !a.delegado_de)
+        const lista = (r.agentes || []).filter(a => a.clave !== 'REDES' && (!embebido || !a.delegado_de))
         setAgentes(lista)
         setAgenteId(prev => {
           if (prev && lista.some(a => a.id === prev)) return prev

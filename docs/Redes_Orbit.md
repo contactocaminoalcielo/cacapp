@@ -32,3 +32,15 @@ Antes de [responder](https://developers.google.com/youtube/v3/docs/comments/inse
 ## Validación local
 
 Ejecute `node --experimental-test-module-mocks --test orbit-backend/test/*.test.mjs` y `npm run build`. Para incluir la prueba SQL use una instancia PostgreSQL desechable en 127.0.0.1 con el usuario pruebas, los roles anon y authenticated y la migración aplicada. Defina las variables PG y `REDES_TEST_PG=1`. La prueba usa una transacción revertida y proveedores simulados.
+
+## Entrenar a Valeria
+
+Coordinación y administración la entrenan en **Agentes IA → Valeria — Redes sociales** (o con el botón **Entrenar** de Redes sociales).
+
+- **Cerebro**: tono, límites y conocimiento propio. Debajo aparece lo que comparte Valeria de Familias, que se edita en ese agente y cambia para las dos. Las instrucciones y reglas no se comparten.
+- **Reglas**: cuando alguien cambia un borrador de la IA y lo envía, el cambio queda como corrección por revisar. Solo influye si coordinación lo convierte en regla.
+- **Simulador**: responde con la IA y lo enseñado hasta ese momento. No guarda ni envía. Cada prueba con IA consume saldo y se ve en Costos.
+
+Un cambio vale desde el siguiente borrador, sin desplegar. No cambian con el entrenamiento los textos fijos de saludos, precios, horarios y demás respuestas automáticas, ni Google y YouTube, que no pasan por la IA. Los límites de privacidad están en `redes/cerebro.js` y `redes/valeria.js` y no se editan en pantalla.
+
+Requiere la migración 270, que se aplica **antes** de activar el backend.

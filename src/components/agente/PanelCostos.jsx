@@ -42,7 +42,7 @@ const ICONO_CANAL = {
 }
 const NOMBRE_CANAL = {
   CHAT: 'Chat de WhatsApp', VOZ: 'Llamadas de voz', CAMPANA: 'Campañas',
-  PRUEBA: 'Pruebas desde esta pantalla', SISTEMA: 'Sistema',
+  PRUEBA: 'Pruebas desde esta pantalla', SISTEMA: 'Sistema', REDES: 'Redes sociales',
 }
 
 const PERIODOS = [

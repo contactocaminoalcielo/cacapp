@@ -71,7 +71,7 @@ export default function AgentesIA() {
       <div className="p-4 md:p-6 space-y-5 max-w-5xl mx-auto">
 
         <nav aria-label="Áreas de agentes" className="flex flex-wrap gap-2 border-b border-gray-200">
-          {[['whatsapp','WhatsApp'],...(admin ? [['cine','Producción audiovisual']] : [])].map(([key,title])=>(
+          {[['whatsapp','Conversación'],...(admin ? [['cine','Producción audiovisual']] : [])].map(([key,title])=>(
             <button type="button" key={key} aria-pressed={area===key} onClick={()=>setArea(key)}
               className={'min-h-11 border-b-2 px-3 text-sm font-semibold cursor-pointer '+(area===key?'border-teal-700 text-teal-800':'border-transparent text-gray-600 hover:bg-gray-100')}>{title}</button>
           ))}
@@ -81,7 +81,7 @@ export default function AgentesIA() {
         {(!admin||area==='whatsapp')&&<>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h1 className="text-lg font-semibold text-gray-900">Agentes de WhatsApp</h1>
+            <h1 className="text-lg font-semibold text-gray-900">Agentes de conversación</h1>
             <p className="mt-1 text-[13px] text-gray-600 leading-relaxed max-w-2xl">
               Cada agente tiene inteligencia, conocimientos, reglas y capacidades propias. Se crea
               aislado y solo responde cuando le asignas una línea y lo enciendes.
@@ -135,6 +135,7 @@ export default function AgentesIA() {
 
 function Ficha({ a, i, onError }) {
   const numeros = a.phone_number_ids || []
+  const redes = a.clave === 'REDES'
   const [exportando, setExportando] = useState(false)
 
   async function descargar() {
@@ -174,6 +175,7 @@ function Ficha({ a, i, onError }) {
               </span>
             </div>
 
+            {redes ? <p className="text-[12px] text-gray-500 mt-0.5">Borradores para Instagram y Facebook</p> :
             <p className="text-[12px] text-gray-500 mt-0.5 flex items-center gap-1.5">
               <Phone className="w-3 h-3 shrink-0" />
               {numeros.length
@@ -183,14 +185,14 @@ function Ficha({ a, i, onError }) {
               {a.voz_activa
                 ? <><Mic className="w-3 h-3" /> con voz</>
                 : <><MicOff className="w-3 h-3" /> sin voz</>}
-            </p>
+            </p>}
 
             <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-[11px] text-gray-500">
               <span className="flex items-center gap-1"><BookOpen className="w-3 h-3" />{a.piezas} piezas</span>
               <span className="flex items-center gap-1"><Scale className="w-3 h-3" />{a.reglas} reglas</span>
-              <span className="flex items-center gap-1">
+              {!redes && <span className="flex items-center gap-1">
                 <MessageSquare className="w-3 h-3" />{a.respuestas_7d} en 7 días
-              </span>
+              </span>}
             </div>
 
             <p className="text-[11px] text-gray-500 mt-2 font-mono">{a.proveedor} · {a.modelo}</p>

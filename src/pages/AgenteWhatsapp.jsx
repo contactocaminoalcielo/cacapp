@@ -36,11 +36,15 @@ export default function AgenteWhatsapp() {
   // El agente viene de la URL. Antes estaba fijo en 'VETERINARIAS' porque solo
   // había uno; van a llegar más líneas y cada una es una fila de `agente_wa`.
   const { clave = 'VETERINARIAS' } = useParams()
+  // El de redes redacta borradores para Instagram y Facebook: no tiene línea,
+  // plantillas ni herramientas, así que esas partes no se le muestran.
+  const esRedes = clave === 'REDES'
 
   const [pestana, setPestana]       = useState('cerebro')
   const [agente, setAgente]         = useState(null)
   const [kb, setKb]                 = useState([])
   const [resumen, setResumen]       = useState(null)
+  const [heredado, setHeredado]     = useState([])
   const [cargando, setCargando]     = useState(true)
   const [error, setError]           = useState(null)
   const [motores, setMotores]       = useState([])
@@ -69,6 +73,7 @@ export default function AgenteWhatsapp() {
       setAgente(r.agente)
       setKb(r.conocimiento || [])
       setResumen(r.resumen || null)
+      setHeredado(r.heredado || [])
       setInstrucciones(r.agente.instrucciones || '')
       setAjustes({
         nombre:           r.agente.nombre,
@@ -170,7 +175,7 @@ export default function AgenteWhatsapp() {
   const alternarEncendido = async () => {
     const encender = !agente.activo
     // El delegado (ventas) no tiene línea propia: usa la de su dueño.
-    if (encender && !(agente.phone_number_ids || []).length && !agente.delegado_de) {
+    if (encender && !(agente.phone_number_ids || []).length && !agente.delegado_de && !esRedes) {
       setError('Asigna al menos una línea antes de encenderlo, o no responderá a nadie.')
       return
     }
@@ -250,7 +255,7 @@ export default function AgenteWhatsapp() {
   if (cargando) {
     return (
       <>
-        <Topbar titulo="Agente de WhatsApp" />
+        <Topbar titulo={esRedes ? 'Agente de redes sociales' : 'Agente de WhatsApp'} />
         <div className="flex items-center justify-center py-24 text-gray-400">
           <Loader2 className="w-6 h-6 animate-spin" />
         </div>
@@ -261,7 +266,7 @@ export default function AgenteWhatsapp() {
   if (!agente) {
     return (
       <>
-        <Topbar titulo="Agente de WhatsApp" />
+        <Topbar titulo={esRedes ? 'Agente de redes sociales' : 'Agente de WhatsApp'} />
         <div className="p-6"><Aviso tono="error">{error || 'No se pudo cargar el agente.'}</Aviso></div>
       </>
     )
@@ -273,7 +278,7 @@ export default function AgenteWhatsapp() {
 
   return (
     <>
-      <Topbar titulo="Agente de WhatsApp" />
+      <Topbar titulo={esRedes ? 'Agente de redes sociales' : 'Agente de WhatsApp'} />
 
       <div className="p-4 md:p-6 space-y-6 max-w-5xl mx-auto">
         {error && <Aviso tono="error" onCerrar={() => setError(null)}>{error}</Aviso>}
@@ -298,12 +303,22 @@ export default function AgenteWhatsapp() {
               <div>
                 <h2 className="font-semibold text-gray-900">{agente.nombre}</h2>
                 <p className="text-sm text-gray-500">
-                  {agente.activo
+                  {esRedes
+                    ? (agente.activo
+                      ? 'Encendido: redacta borradores para Instagram y Facebook que una persona revisa.'
+                      : 'Apagado: los mensajes llegan a revisión con una sugerencia fija, sin IA.')
+                    : agente.activo
                     ? 'Encendido: responde en las líneas asignadas.'
                     : 'Apagado: puedes configurarlo y probarlo sin que responda a nadie.'}
                 </p>
               </div>
             </div>
+            <div className="flex flex-wrap gap-2">
+            {esRedes && (
+              <Button asChild variant="secondary">
+                <Link to="/redes?vista=prueba" className="no-underline"><MessageSquare className="w-4 h-4 mr-2" />Probar en el simulador</Link>
+              </Button>
+            )}
             <Button
               onClick={alternarEncendido}
               className={agente.activo
@@ -313,9 +328,10 @@ export default function AgenteWhatsapp() {
               <Power className="w-4 h-4 mr-2" />
               {agente.activo ? 'Apagar' : 'Encender'}
             </Button>
+            </div>
           </div>
 
-          {agente.activo && (
+          {agente.activo && !esRedes && (
             <div className="mt-4 rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 flex gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
@@ -350,10 +366,12 @@ export default function AgenteWhatsapp() {
             <TabsTrigger value="cerebro">Cerebro</TabsTrigger>
             <TabsTrigger value="ajustes">Ajustes</TabsTrigger>
             <TabsTrigger value="reglas">Reglas</TabsTrigger>
-            <TabsTrigger value="capacidades">Capacidades</TabsTrigger>
-            <TabsTrigger value="materiales">Materiales</TabsTrigger>
-            <TabsTrigger value="interactivos">Botones y menús</TabsTrigger>
-            <TabsTrigger value="bitacora">Bitácora</TabsTrigger>
+            {!esRedes && <>
+              <TabsTrigger value="capacidades">Capacidades</TabsTrigger>
+              <TabsTrigger value="materiales">Materiales</TabsTrigger>
+              <TabsTrigger value="interactivos">Botones y menús</TabsTrigger>
+              <TabsTrigger value="bitacora">Bitácora</TabsTrigger>
+            </>}
           </TabsList>
 
           <TabsContent value="cerebro" className="space-y-6 mt-0">
@@ -464,7 +482,9 @@ export default function AgenteWhatsapp() {
 
             {!kb.length ? (
               <p className="text-sm text-gray-500 py-6 text-center">
-                Todavía no hay nada cargado. El agente solo sabrá lo que digas en el contexto.
+                {heredado.length
+                  ? 'Todavía no tiene conocimiento propio. Usa el que comparte otro agente, que aparece más abajo.'
+                  : 'Todavía no hay nada cargado. El agente solo sabrá lo que digas en el contexto.'}
               </p>
             ) : (
               <ul className="divide-y rounded-xl border">
@@ -520,6 +540,26 @@ export default function AgenteWhatsapp() {
             )}
           </section>
 
+          {heredado.length > 0 && (
+            <section className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm space-y-3">
+              <Cabecera icono={BookOpen} titulo={`Compartido por ${heredado[0].agente_nombre}`}
+                sub="También lo sabe este agente. Se edita una sola vez, en su dueño, y cambia para los dos." />
+              <ul className="space-y-2">
+                {heredado.map(k => (
+                  <li key={k.id}>
+                    <details className="rounded-xl border border-gray-200 px-3.5 py-2.5">
+                      <summary className="cursor-pointer text-sm font-medium text-gray-800">{k.titulo}</summary>
+                      <p className="mt-2 text-[13px] text-gray-600 whitespace-pre-wrap">{k.texto}</p>
+                    </details>
+                  </li>
+                ))}
+              </ul>
+              <Button asChild variant="secondary" size="sm">
+                <Link to={`/agentes/${heredado[0].agente_clave}`} className="no-underline">Editar en su dueño</Link>
+              </Button>
+            </section>
+          )}
+
           </TabsContent>
 
           <TabsContent value="ajustes" className="space-y-6 mt-0">
@@ -571,6 +611,7 @@ export default function AgenteWhatsapp() {
                 </select>
               </Campo>
 
+              {!esRedes && <>
               <Campo label="Tope de respuestas por conversación"
                 ayuda="Al superarlo deja de responder y la conversación queda para una persona.">
                 <Input type="number" min={1} max={200} value={ajustes.max_turnos}
@@ -631,6 +672,7 @@ export default function AgenteWhatsapp() {
                   onChange={e => setAjustes(a => ({ ...a, waba_id: e.target.value }))}
                   placeholder="596644673438490" />
               </Campo>
+              </>}
             </div>
           </section>
 
@@ -640,8 +682,10 @@ export default function AgenteWhatsapp() {
           {/* ── Correcciones y reglas (migración 099) ── */}
           <section className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm space-y-4">
             <Cabecera icono={Scale} titulo="Correcciones y reglas"
-              sub="Lo que marcas en el chat llega aquí. Tú decides qué se convierte en norma para el agente." />
-            <ReglasYCorrecciones agenteId={agente.id} onCambio={refrescar} />
+              sub={esRedes
+                ? 'Lo que el equipo cambia en los borradores llega aquí. Tú decides qué se convierte en norma.'
+                : 'Lo que marcas en el chat llega aquí. Tú decides qué se convierte en norma para el agente.'} />
+            <ReglasYCorrecciones agenteId={agente.id} redes={esRedes} onCambio={refrescar} />
           </section>
 
           </TabsContent>
