@@ -4,7 +4,7 @@
 
 Administración, Coordinación, Producción, Operación, Comercial y Mensajería comparten Inicio, Agentes, Diseños y Cola. Pueden ver el informe de Clara y abrir las pruebas de cada pedido. El acceso está en el menú general, en el CRM y en la cabecera de campo para Mensajería. El rol TECNICO no tiene menú, ruta ni acceso a los datos de Studio.
 
-Administración y Coordinación pueden guardar ajustes, generar y aprobar diseños. Producción conserva la impresión de las piezas aprobadas que le corresponden. Los demás roles consultan las pruebas sin modificar los pedidos. Para los photobooks se muestran las láminas de comparación y el conteo de fotos sin descargar los enlaces de la familia. La migración 269 aplica estos permisos de lectura a la configuración y los trabajos.
+Administración, Coordinación y Producción guardan ajustes, generan, aprueban e imprimen (migración 272). Los demás roles consultan las pruebas sin modificar los pedidos. Para los photobooks se muestran las láminas de comparación y el conteo de fotos sin descargar los enlaces de la familia. La migración 269 aplica estos permisos de lectura a la configuración y los trabajos.
 
 En **Studio → Agentes**, el piloto automático es compartido con el altar. Respeta el valor guardado y viene activo si no hay una preferencia. Cuando la familia confirma el formulario con 29 fotos de un photobook, el pedido queda en la cola una sola vez. El disparador actúa al pasar la fecha de recepción de vacía a informada. Activarlo no procesa pedidos antiguos.
 

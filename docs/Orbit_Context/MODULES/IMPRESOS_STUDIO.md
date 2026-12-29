@@ -11,7 +11,7 @@ La referencia de Word contiene nueve imágenes cuadradas de 2 332 990 EMU por la
 
 Se reconocen Pin Esperanza y Pines Esperanza, también con «de» o «de la», en el nombre interno o el que ve la familia. Se revisa cada línea pendiente o en proceso, tanto del plan como de adicionales. Una línea admite una foto distinta y de 1 a 20 copias. Si hay dos fotos distintas se pide verificar la selección en Producción. El taller no sustituye la foto por la de otro recordatorio. Si hay dos pedidos de una mascota con fotos distintas, se pueden seleccionar por separado.
 
-Se usan los permisos y el historial de `studio_impresos` de la migración 267. Administración y Coordinación revisan y aprueban. Producción también puede descargar versiones aprobadas. La hoja utiliza el primer pin del PDF vigente de cada pedido, sin volver a encuadrarlo. Un cambio en la foto, la ficha, la cantidad o la versión de la plantilla invalida la selección anterior.
+Se usan los permisos y el historial de `studio_impresos` de la migración 267. Administración, Coordinación y Producción revisan, aprueban y descargan. La hoja utiliza el primer pin del PDF vigente de cada pedido, sin volver a encuadrarlo. Un cambio en la foto, la ficha, la cantidad o la versión de la plantilla invalida la selección anterior.
 
 ### Revisión visual de los pines
 
@@ -19,13 +19,13 @@ Control de calidad envía a Anthropic una miniatura de la prueba del PDF, de has
 
 Las ediciones manuales se revisan y se respetan. El informe de Control de calidad guarda el modelo, el número de consultas y el resultado. Los avisos de detalle o resolución y la aprobación humana conservan su vigencia. Si el proveedor falla, se conserva la prueba y se pide revisión humana. La cola no vuelve a facturar por ese fallo. Generar otra prueba inicia una evaluación nueva. Consultar los resultados, aprobar y reunir copias en una hoja no consumen créditos.
 
-Para activar la revisión, aplicar `migrations/273_pines_vision_precios.sql`, actualizar la interfaz y recrear `orbit-altar` con el código nuevo, la definición de Compose y la `CLAUDE_KEY` de Orbit. El consumo queda en `costos_uso` bajo `STUDIO`, con `detalle.pieza = 'pin'`. Para pausar consultas, usar `STUDIO_PIN_VISION=0` y recrear el generador. Sin clave o con Control de calidad apagado, la prueba requiere revisión humana. Las versiones ya aprobadas siguen vigentes. Las pruebas locales de visión se ejecutan con `node --test orbit-backend/pruebas/pin-vision.mjs` y simulan las respuestas de la API.
+Para activar la revisión, aplicar `migrations/273_pines_vision_precios.sql`, actualizar la interfaz y recrear `orbit-altar` con el código nuevo, la definición de Compose, la `CLAUDE_KEY` de Orbit y `STUDIO_PIN_VISION=1` en el entorno autorizado. El consumo queda en `costos_uso` bajo `STUDIO`, con `detalle.pieza = 'pin'`. Para pausar consultas, usar `STUDIO_PIN_VISION=0` y recrear el generador. Sin clave o con Control de calidad apagado, la prueba requiere revisión humana. Las versiones ya aprobadas siguen vigentes. Las pruebas locales de visión se ejecutan con `node --test orbit-backend/pruebas/pin-vision.mjs` y simulan las respuestas de la API.
 
 ## Postales y afiches del portal a la impresión
 
 1. En **Diseños**, consulta los dos papeles de las postales, su reverso y la posición de las seis fotos del afiche.
 2. En **Agentes**, el piloto automático prepara un PDF por pedido cuando llegan las fotos solicitadas por el catálogo. Con el piloto en pausa se puede generar desde la cola. Los cambios de configuración se comparten con el resto del taller.
-3. En **Cola → Postales** o **Cola → Afiche**, abre la prueba. Desde **Producción**, Administración y Coordinación pueden usar **Abrir prueba en Studio** en el pedido. Se abre en otra pestaña. Pulsa la imagen para ampliarla. Cada posición indica qué foto se utilizó, su resolución en papel y los ajustes aplicados.
+3. En **Cola → Postales** o **Cola → Afiche**, abre la prueba. Desde **Producción**, Administración, Coordinación y Producción pueden usar **Abrir prueba en Studio** en el pedido. Se abre en otra pestaña. Pulsa la imagen para ampliarla. Cada posición indica qué foto se utilizó, su resolución en papel y los ajustes aplicados.
 4. En **Ajustar fotos**, selecciona una posición, la imagen de origen y el modo de encuadre. En manual puedes variar la ampliación y desplazar la imagen sobre el espacio sobrante. Cambia la luz, la intensidad de color o la nitidez. Para conservar el aspecto original, desmarca el retoque automático y deja los tres valores en cero. Al generar la nueva prueba se retira la anterior.
 5. Comprueba el nombre, las orejas, el rostro y las frases. Al aprobar se habilita la descarga individual en Studio y Producción. Para combinar mascotas, usa **Elegir mascotas** en la cola de Studio o abre la hoja de postales desde Producción.
 6. Imprime al 100 % con el ajuste de página desactivado. Valida el registro de las dos caras y el color en papel antes de una tirada. El taller no imprime físicamente, no envía mensajes ni cambia el inventario o los estados de Producción.
@@ -41,7 +41,7 @@ Se usa el nombre de la ficha. Los números de foto corresponden al orden del por
 
 Cada fila contiene las dos postales de una mascota. Selecciona de una a cuatro mascotas en el orden deseado. Cada selección ocupa una fila inicialmente. Cuando un pedido tiene más copias puedes añadir parejas hasta completar las cuatro filas. Los espacios libres quedan en blanco. El PDF incluye los frentes en la primera página y los reversos en las posiciones correspondientes de la segunda.
 
-Administración y Coordinación pueden combinar pruebas en revisión con pedidos aprobados para descargar una muestra marcada **PRUEBA**. Esto conserva el estado de los pedidos. Para obtener la hoja sin marcas, cada versión seleccionada debe estar aprobada. Producción puede reunir las postales aprobadas. Si una versión cambia, actualiza la selección antes de descargar.
+Administración, Coordinación y Producción pueden combinar pruebas en revisión con pedidos aprobados para descargar una muestra marcada **PRUEBA**. Esto conserva el estado de los pedidos. Para obtener la hoja sin marcas, cada versión seleccionada debe estar aprobada. Si una versión cambia, actualiza la selección antes de descargar.
 
 Para imprimir todas las copias de dos a cuatro pedidos aprobados, incluidos los que requieren varias hojas, usa la opción de copias múltiples en **Cola → Postales**. El máximo por lote es de 40 parejas y 40 MiB.
 
@@ -63,7 +63,7 @@ El encuadre automático reserva espacio para el hocico hasta el mentón. Si el p
 
 Se corrige la orientación EXIF y se procesa el recorte en sRGB hasta 300 ppp. El ajuste automático mide la luminosidad alrededor de los ojos y el hocico y aclara las sombras con una transición suave. En ausencia de rasgos seguros se aplica una corrección más tenue sobre las sombras de la foto. La revisión muestra la medición del rostro antes y después cuando está disponible. El color y la nitidez se ajustan sin modificar el original. Aunque se desactive la aprobación humana, las alertas, las instrucciones libres, los controles apagados y los cambios manuales requieren revisión. Las pruebas antiguas en revisión sin ajustes se pueden actualizar desde **Reencuadrar con los agentes**.
 
-Cada versión se guarda en una tabla privada. Coordinación y administración revisan y aprueban. Producción descarga solo el PDF aprobado vigente. Cambiar la ficha, las fotos, el orden, la cantidad o las reglas del equipo invalida la versión anterior. Se conservan los ajustes manuales mientras no cambien las fotos, su orden ni el tipo de pieza. Como en el altar, cada reemplazo debe tener una URL nueva.
+Cada versión se guarda en una tabla privada. Administración, Coordinación y Producción revisan y aprueban. Solo se imprime el PDF aprobado vigente. Cambiar la ficha, las fotos, el orden, la cantidad o las reglas del equipo invalida la versión anterior. Se conservan los ajustes manuales mientras no cambien las fotos, su orden ni el tipo de pieza. Como en el altar, cada reemplazo debe tener una URL nueva.
 
 ## Instalación y validación
 

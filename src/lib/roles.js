@@ -26,8 +26,8 @@ const ACCESO_TOTAL = {
     '/cedulas',
     // Enciende y apaga los envíos automáticos: ADMIN/COORDINADOR y nadie más.
     '/automatizaciones',
-    // Orbit Studio: agentes que diseñan los recordatorios con foto. Configurar
-    // agentes y diseños es de coordinación; producción sigue en /produccion.
+    // Orbit Studio: agentes que diseñan los recordatorios con foto. Lo
+    // gestionan administración, coordinación y los productores.
     '/studio',
     // CRM comercial de veterinarias (migr. 180). Se abre como sistema aparte.
     '/crm',
@@ -50,6 +50,8 @@ export const ROLE_CONFIG = {
   },
   PRODUCTOR: {
     isTecnico:  false,
+    // Studio es de todos los productores (David, 28-dic-2026): ajustan, generan y aprueban.
+    gestionaStudio: true,
     redirectTo: '/',
     // En Tenjo el PRODUCTOR solo ve Jornada y Operación (gating de pestañas en Tenjo.jsx)
     // El PRODUCTOR entra a Inventario para mirar existencias y reportar merma:

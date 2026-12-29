@@ -12,7 +12,7 @@ El portal guarda la foto en la línea del recordatorio. Tras confirmar la transa
 
 Los pedidos de Altar de vida creados desde el 22 de diciembre de 2026 a las 11:15, hora de Bogotá, imprimen solo mes y año, por ejemplo «diciembre de 2026». La ficha sigue requiriendo el día. Los pedidos anteriores, incluidos los que aún esperan foto, conservan el formato anterior. El lote usa los frentes aprobados de ambas mascotas y permite mezclar ambos formatos.
 
-El ajuste automático corrige moderadamente la luz y la nitidez de la copia de impresión. La medición de detalle se hace antes de corregirla. La comparación usa una copia de referencia con la orientación corregida, sin metadatos y de hasta 1152 píxeles. Solo la pueden consultar coordinación y administración.
+El ajuste automático corrige moderadamente la luz y la nitidez de la copia de impresión. La medición de detalle se hace antes de corregirla. La comparación usa una copia de referencia con la orientación corregida, sin metadatos y de hasta 1152 píxeles. La consulta todo el equipo con acceso a Studio.
 
 Antes de desactivar Aprobación humana en Agentes, conviene comprobar el registro de ambas caras y el color en una hoja física. En ese modo se liberan solo pruebas automáticas con rasgos fiables, sin avisos y con los seis controles activos. El encuadre manual, la foto completa y las excepciones quedan para coordinación. La ficha es la fuente del nombre y la fecha.
 
@@ -31,7 +31,7 @@ La IA local interviene en el análisis visual. El resto son operaciones de compo
 
 ## Preparar el entorno
 
-- Para el altar aplicar las migraciones 256, 258 y 260 en orden. La 258 usa la función de coordinación de la 188. Limita los ajustes de Studio a coordinación y administración. Las pruebas y los PDF permanecen en una tabla privada con historial por ítem. Prever espacio en base de datos y copias de seguridad.
+- Para el altar aplicar las migraciones 256, 258 y 260 en orden. La 258 usa la función de coordinación de la 188. Limita los ajustes de Studio a coordinación y administración; la 272 los abre también a producción. Las pruebas y los PDF permanecen en una tabla privada con historial por ítem. Prever espacio en base de datos y copias de seguridad.
 - Copiar el modelo verificado de Orbit Cine (`/opt/orbit-cine/model/ap10k.onnx`, ver `cine-orbit/CONTROLES.md`) a `/models/ap10k.onnx` en el volumen de orbit-recorte. La variable ALTAR_POSE permite cambiar la ruta. Si los pesos no están o no coinciden, la detección de silueta sigue funcionando y se requiere revisión. Se comprueban ojos y hocico en dos vistas y se usan los límites de la silueta para dejar espacio a las orejas.
 - Reconstruir primero el servicio interno `orbit-recorte` con Pillow HEIF y el modelo de cédulas. En `orbit-backend`, reconstruir ambos servicios con `docker compose up -d --build orbit-backend orbit-altar` y publicar el frontend. Se reutilizan `RECORTE_URL`, `STORAGE_PUBLIC_BASE` y Chromium de los PDF. No se necesitan claves de IA de terceros.
 - El piloto incluye los altares pendientes y en proceso desde el corte operativo del 9 de junio de 2026. El generador procesa un ítem por vez y espera 15 segundos entre trabajos. Si hay un fallo transitorio hace hasta tres intentos con al menos dos minutos de espera. Detecta las reservas interrumpidas al cabo de cinco minutos.

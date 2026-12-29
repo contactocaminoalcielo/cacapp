@@ -62,8 +62,8 @@ test('Los seis roles abren el mismo Studio y los técnicos no reciben ninguna vi
   t.after(() => { delete globalThis.perfilStudio; delete globalThis.vistaStudio })
   for (const rol of ['ADMIN','COORDINADOR','PRODUCTOR','MENSAJERO','OPERARIO','COMERCIAL','TECNICO','EXTERNO',null]) {
     globalThis.perfilStudio = rol && {id:1, rol}
-    const gestiona = ['ADMIN','COORDINADOR'].includes(rol)
-    const imprime = gestiona || rol === 'PRODUCTOR'
+    const gestiona = ['ADMIN','COORDINADOR','PRODUCTOR'].includes(rol)
+    const imprime = gestiona
     for (const vista of ['inicio','agentes','disenos','cola']) {
       globalThis.vistaStudio = {v:vista, hoja:'1'}
       const html = render(Studio)

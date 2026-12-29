@@ -23,7 +23,7 @@ services:
       PGPASSWORD: ${PGPASSWORD}
       RECORTE_URL: ${RECORTE_URL:-http://orbit-recorte:8789}
       CLAUDE_KEY: ${CLAUDE_KEY:-}
-      STUDIO_PIN_VISION: ${STUDIO_PIN_VISION:-1}
+      STUDIO_PIN_VISION: ${STUDIO_PIN_VISION:-0}
       STORAGE_PUBLIC_BASE: ${STORAGE_PUBLIC_BASE:-https://db.orbitacac.com/storage/v1/}
     networks:
       - supabase_default

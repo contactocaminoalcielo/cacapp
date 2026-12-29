@@ -126,10 +126,10 @@ test('Memopets desde el portal a la descarga aprobada y el lote', {skip:!port,ti
   assert.equal((await api(original(prueba.version),'PRODUCTOR')).status,200)
   assert.equal((await api(original(prueba.version),'TECNICO')).status,403)
   assert.equal((await api(original(prueba.version))).headers.get('content-type'),'image/jpeg')
-  assert.equal((await aprobar(prueba.version,'PRODUCTOR')).status,403)
+  assert.equal((await aprobar(prueba.version,'OPERARIO')).status,403)
   const ajustes = {modo:'manual',x:48,y:52,zoom:1.2}
   assert.equal((await generar(prueba.version,{...ajustes,zoom:-1})).status,400)
-  assert.equal((await generar(prueba.version,ajustes,'PRODUCTOR')).status,403)
+  assert.equal((await generar(prueba.version,ajustes,'OPERARIO')).status,403)
   assert.equal((await generar(prueba.version,{...ajustes,x:-200})).status,202)
   assert.equal(await procesar(),1)
   const fuera = await detalle()
