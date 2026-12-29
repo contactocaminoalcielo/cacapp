@@ -82,7 +82,7 @@ export default function Agentes({ valor, onGuardar, soloLectura = false }) {
         <p>En los impresos, la exigencia del Curador fija el detalle mínimo y el rigor de Calidad determina la resolución mínima. Un agente apagado, una alerta o una instrucción escrita requieren revisión humana.</p>
         <p>En el <strong>afiche</strong>, el Curador compara cómo encaja cada foto y cuánto detalle conserva en los seis espacios, incluido el corazón. En las <strong>postales</strong>, compara ambos encuadres para equilibrar la pareja. Respeta las fotos que asignes a mano.</p>
         <p>Orbit ajusta la luz, el color y la nitidez. Si el rostro no cabe completo, intenta centrar los ojos o la zona con más detalle y te pide revisar el recorte.</p>
-        <p>Para el <strong>pin Esperanza</strong>, Orbit conserva la foto elegida para el pin y busca espacio para el nombre sin tapar los ojos ni el hocico.</p>
+        <p>En el <strong>pin Esperanza</strong>, la IA revisa la foto y el nombre juntos en la prueba. Si el texto tapa el rostro o el marco lo recorta, intenta mover el nombre o reencuadrar la foto. Respeta la foto elegida y tus ajustes manuales. Si quedan dudas o falla el análisis, Orbit pide una revisión humana.</p>
         <p>Para el <strong>Memopet</strong>, Orbit comprueba el encuadre y la distancia al corte. Si hace falta, ajusta el brillo y la nitidez de la copia de impresión y conserva la foto original.</p>
         <p>En el <strong>photobook</strong>, el Curador usa el nivel y las instrucciones para analizar las 29 fotos.</p>
       </div>

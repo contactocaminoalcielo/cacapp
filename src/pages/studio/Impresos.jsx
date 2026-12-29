@@ -341,6 +341,32 @@ function Editor({pieza,urls,guardar,cancelar,ocupado,actualizar}) {
   </fieldset>
 }
 
+const estadosVision = {
+  correcto:'La IA verificó el pin',
+  corregido:'La IA corrigió el pin',
+  revisar:'La IA detectó detalles por revisar',
+  error:'Falló la revisión visual con IA',
+  omitido:'Se omitió la revisión visual con IA',
+}
+
+function RevisionPin({vision}) {
+  if (!vision || !Object.hasOwn(estadosVision,vision.estado)) return null
+  const {estado,modelo,consultas,opciones,cambios,problemas} = vision
+  const verificado = estado==='correcto' || estado==='corregido'
+  const detalles = [
+    modelo,
+    consultas>0 && (consultas===1 ? '1 consulta' : consultas+' consultas'),
+    opciones>1 && opciones+' opciones',
+  ].filter(Boolean)
+  return <div role="status" className={'space-y-1 break-words rounded-lg p-3 '+
+    (verificado ? 'bg-teal-50 text-teal-950' : 'bg-amber-50 text-amber-950')}>
+    <strong>{estadosVision[estado]}</strong>
+    {cambios?.map(c=><p key={c}>{c}</p>)}
+    {problemas?.map(p=><p key={p}>{p}</p>)}
+    {detalles.length>0 && <p className="text-xs">{detalles.join(' · ')}</p>}
+  </div>
+}
+
 function Informe({pieza}) {
   const avisos = pieza.informe.filter(a=>a.revisar).length
   return <details className="border-t border-slate-200" open={avisos>0}>
@@ -431,6 +457,7 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,p
               ? cantidad(pieza.cantidad)+' · '+(pieza.fondo==='marmol' ? 'Mármol' : 'Dorado')+' · Frente y reverso'
               : pieza.cantidad+(pieza.cantidad===1 ? ' afiche' : ' afiches')+' · 29,7 × 43 cm'}</h3>
             {pin && <p>Posición del nombre · <strong>{posicionesNombre[pieza.encuadres[0].posicion]}</strong></p>}
+            {pin && <RevisionPin vision={pieza.informe.find(a=>a.clave==='revisor')?.vision}/>}
             {opciones>1 && <p className="text-sm text-slate-700">
               El equipo comparó {opciones} distribuciones para elegir la posición de cada foto.
             </p>}

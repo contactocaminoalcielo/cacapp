@@ -6,6 +6,8 @@ import { extenderFondo } from './margen.js'
 import { ajustarFoto } from './ajustes.js'
 import { afiche, postales, imprimir } from './pdf.js'
 import { PIN } from './pin.js'
+import { revisarPin } from './pin-vision.js'
+import { variantesPin } from './pin-variantes.js'
 
 const fondoInicial = r => parseInt(r.id.slice(-1),16)%2 ? 'marmol' : 'dorado'
 const puestos = pieza => ({pin:1, postales:2, afiche:6})[pieza]
@@ -103,9 +105,10 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
     activo:equipo.maquetador.activo,minimo,
     ordenar:!pin && equipo.curador.activo && equipo.director.activo && !r.ajustes && elegidas.size===marcos.length,
   })
-  for (const [i,marco] of marcos.entries()) {
-    const {entrada:{indice,bytes,sujeto,ajuste,corte,sustitucion},e}=seleccion[i]
-    const {imagen,encuadre} = await revelar(bytes,marco,e,ajuste,zonaRostro(seleccion[i]))
+  async function preparar(i,e) {
+    const marco=marcos[i]
+    const {entrada:{indice,bytes,sujeto,ajuste,corte,sustitucion}}=seleccion[i]
+    const {imagen,encuadre} = await revelar(bytes,marco,e,ajuste,zonaRostro({...seleccion[i],e}))
     if (pin) {
       imagen.posicion=ajuste.posicion
       imagen.cabeza=sujeto?.cabeza
@@ -120,19 +123,31 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
       encuadre.avisos.push('Revisa la foto '+(indice+1)+' por '+corte.motivo+'.'+
         (pendientes ? ' No encontré otra toma adecuada de esta mascota.' : ''))
     }
+    return {imagen,encuadre:{...encuadre,indice}}
+  }
+  for (const [i,{e}] of seleccion.entries()) {
+    const {imagen,encuadre}=await preparar(i,e)
     fotos.push(imagen)
-    encuadres.push({...encuadre,indice})
+    encuadres.push(encuadre)
   }
 
-  const {pdf,prueba,size,posicion,sobreRostro,motivo:error} = await imprimir({...r,nombre},fotos,plantilla)
-  if (error) return {estado:'BLOQUEADO',motivo:error}
+  const salida = await imprimir({...r,nombre},fotos,plantilla)
+  if (salida.motivo) return {estado:'BLOQUEADO',motivo:salida.motivo}
   const informe = []
   function evaluar(clave,texto,alerta=false,datos={}) {
     const {activo,instrucciones} = equipo[clave]
     informe.push({clave,activo,texto,indicacion:activo ? instrucciones : '',revisar:!activo || !!instrucciones || alerta,...datos})
   }
   if (pin) {
-    const [e] = encuadres
+    const base={...salida,encuadre:encuadres[0]}
+    const componer=async (e,posicion)=>{
+      const {imagen,encuadre}=e===seleccion[0].e ? {imagen:fotos[0],encuadre:base.encuadre} : await preparar(0,e)
+      return {...await imprimir({...r,nombre},[{...imagen,posicion}],plantilla),encuadre}
+    }
+    const {pin:final,vision}=await revisarPin({base,equipo,manual:!!r.ajustes,cliente:deps.consultarPin,
+      alternativas:lectura=>variantesPin({base,lectura,seleccion:seleccion[0],minimo,componer})})
+    const {pdf,prueba,size,posicion,sobreRostro,encuadre:e}=final
+    encuadres[0]=e
     e.posicion=posicion
     if (sobreRostro) e.avisos.push('El nombre puede tapar el rostro. Revisa su posición en «Ajustar foto».')
     evaluar('curador','Se conservó la foto elegida para el pin Esperanza.',false,{revisionEncuadre:4})
@@ -140,10 +155,14 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
     evaluar('maquetador',e.texto,e.revisar)
     evaluar('redactor',nombre+' · nombre de la ficha. '+(sobreRostro ? 'Revisa la posición sobre el rostro.' :
       size<12 ? 'Verifica que sea legible al imprimir.' : 'Se ajustó al espacio disponible.'),size<12 || sobreRostro)
-    evaluar('revisor',e.ppp+' ppp. El objetivo es '+minimo+' ppp.',e.avisos.length>0 || !!r.ajustes)
+    const verificado=['correcto','corregido'].includes(vision.estado)
+    const dictamen=verificado ? (vision.cambios.join(' ') || 'La IA comprobó el rostro y el nombre.') : vision.problemas.join(' ')
+    evaluar('revisor',e.ppp+' ppp. El objetivo es '+minimo+' ppp. '+dictamen,
+      !verificado || e.avisos.length>0 || !!r.ajustes,{vision})
     evaluar('preprensa',r.cantidad+(r.cantidad===1 ? ' pin' : ' pines')+' · hasta '+PIN.hoja.porHoja+' por hoja A4.')
     return {estado:humana || informe.some(a=>a.revisar) ? 'REVISION' : 'APROBADO',pdf,prueba,encuadres,informe}
   }
+  const {pdf,prueba,size}=salida
   const repetidas = elegidas.size<marcos.length
   const omitidas = new Set(r.fotos).size>elegidas.size
   const cambios = new Set(encuadres.filter(e=>e.sustitucion).map(e=>e.indice)).size

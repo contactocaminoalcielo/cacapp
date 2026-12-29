@@ -366,7 +366,9 @@ test('El lote de pines Esperanza conserva la foto elegida, la aprobación, el or
   // Aunque falte parte de la cara, el pin no debe buscar alternativas en las postales.
   const detectar=async()=>({x0:0,y0:0,x1:1,y1:1,detalle:180,cabeza:{
     x:.09,y:.33,fin:.56,tocaBorde:true,rasgos:[[.01,.33],[.17,.33],[.09,.46]]}})
-  const procesar=()=>procesarImpresos(motor,(r,reglas)=>elaborarImpreso(r,reglas,{descargar,detectar}))
+  const consultarPin=t.mock.fn(async({formato})=>JSON.stringify({nombre:'bien',encuadre:'bien',
+    ...(formato.properties.posicion ? {posicion:'abajo'} : {elegida:0})}))
+  const procesar=()=>procesarImpresos(motor,(r,reglas)=>elaborarImpreso(r,reglas,{descargar,detectar,consultarPin}))
   const api=await abrirApi(t,motor,{descargar})
   const ver=async ({id})=>(await api('/'+id)).json()
   const aprobar=({id,version},rol='ADMIN')=>api('/'+id+'/aprobar',rol,{version})
@@ -381,6 +383,10 @@ test('El lote de pines Esperanza conserva la foto elegida, la aprobación, el or
   assert.equal(primera.estado,'REVISION')
   assert.equal(primera.recibidas,1)
   assert.equal(primera.nombre,'Lulú')
+  const revision=primera.informe.find(a=>a.clave==='revisor').vision
+  assert.ok(revision.consultas>=1 && revision.consultas<=2)
+  assert.equal(await procesar(),0)
+  assert.equal(consultarPin.mock.callCount(),revision.consultas)
   assert.equal(primera.encuadres[0].sustitucion,undefined)
   assert.deepEqual(descargar.mock.calls.map(c=>c.arguments[0]),[a.url])
   assert.equal((await hoja([item(primera)])).status,409)
@@ -437,6 +443,9 @@ test('El lote de pines Esperanza conserva la foto elegida, la aprobación, el or
     assert.equal(colores.join(''),esperado)
   }
   assert.equal((await PDFDocument.load(await (await hoja([item(uno,20),item(dos,20)])).arrayBuffer())).getPageCount(),5)
+  // Al cambiar el nombre también se invalida la postal de esta mascota.
+  // Terminarla antes para que el UUID aleatorio no decida qué pieza va primero.
+  await db.query("UPDATE servicio_recordatorios SET estado='LISTO' WHERE id=$1",[tarjeta])
   await db.query("UPDATE mascotas SET nombre='Luna' WHERE id_mascota=$1",[a.mascota])
   assert.equal((await hoja(seleccion)).status,409)
   assert.equal((await ver(a)).estado,'PENDIENTE')

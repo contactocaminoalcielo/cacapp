@@ -11,7 +11,15 @@ La referencia de Word contiene nueve imágenes cuadradas de 2 332 990 EMU por la
 
 Se reconocen Pin Esperanza y Pines Esperanza, también con «de» o «de la», en el nombre interno o el que ve la familia. Se revisa cada línea pendiente o en proceso, tanto del plan como de adicionales. Una línea admite una foto distinta y de 1 a 20 copias. Si hay dos fotos distintas se pide verificar la selección en Producción. El taller no sustituye la foto por la de otro recordatorio. Si hay dos pedidos de una mascota con fotos distintas, se pueden seleccionar por separado.
 
-Se usan los permisos y el historial de `studio_impresos` de la migración 267. Administración y Coordinación revisan y aprueban. Producción también puede descargar versiones aprobadas. La hoja utiliza el primer pin del PDF vigente de cada pedido, sin volver a encuadrarlo. Un cambio en la foto, la ficha, la cantidad o la versión de la plantilla invalida la selección anterior. Para activar los pines en una instalación que ya genera postales, se actualizan el frontend, `orbit-backend` y `orbit-altar`. No se necesita otra migración.
+Se usan los permisos y el historial de `studio_impresos` de la migración 267. Administración y Coordinación revisan y aprueban. Producción también puede descargar versiones aprobadas. La hoja utiliza el primer pin del PDF vigente de cada pedido, sin volver a encuadrarlo. Un cambio en la foto, la ficha, la cantidad o la versión de la plantilla invalida la selección anterior.
+
+### Revisión visual de los pines
+
+Control de calidad envía a Anthropic una miniatura de la prueba del PDF, de hasta 512 píxeles por lado. Incluye la mascota y su nombre impreso. Se excluyen el archivo original, los enlaces, los datos de contacto y las instrucciones libres. Claude Haiku 5.5 evalúa la legibilidad, la posición del nombre y el encuadre circular. Si detecta problemas o el detector local duda del encuadre, el taller prepara hasta cuatro alternativas con la misma foto. Claude Sonnet 5.6 compara las alternativas viables con la prueba inicial. Solo se adopta el PDF exacto que el segundo análisis considera mejor, con rostro despejado, letra legible y sin conflictos con las protecciones geométricas.
+
+Las ediciones manuales se revisan y se respetan. El informe de Control de calidad guarda el modelo, el número de consultas y el resultado. Los avisos de detalle o resolución y la aprobación humana conservan su vigencia. Si el proveedor falla, se conserva la prueba y se pide revisión humana. La cola no vuelve a facturar por ese fallo. Generar otra prueba inicia una evaluación nueva. Consultar los resultados, aprobar y reunir copias en una hoja no consumen créditos.
+
+Para activar la revisión, aplicar `migrations/273_pines_vision_precios.sql`, actualizar la interfaz y recrear `orbit-altar` con el código nuevo, la definición de Compose y la `CLAUDE_KEY` de Orbit. El consumo queda en `costos_uso` bajo `STUDIO`, con `detalle.pieza = 'pin'`. Para pausar consultas, usar `STUDIO_PIN_VISION=0` y recrear el generador. Sin clave o con Control de calidad apagado, la prueba requiere revisión humana. Las versiones ya aprobadas siguen vigentes. Las pruebas locales de visión se ejecutan con `node --test orbit-backend/pruebas/pin-vision.mjs` y simulan las respuestas de la API.
 
 ## Postales y afiches del portal a la impresión
 

@@ -16,12 +16,15 @@ const MODELO_DEFAULT = 'claude-haiku-4-5-20251001'
  */
 // `content` (opcional) reemplaza a `prompt` cuando hace falta mandar algo más
 // que texto, como el PDF de un contrato: [{ type: 'document', ... }, { type: 'text', ... }].
-export async function llamarClaude({ system, prompt, content, maxTokens = 1024, model, canal = 'SISTEMA' } = {}) {
+export async function llamarClaude({ system, prompt, content, maxTokens = 1024, model, canal = 'SISTEMA',
+  signal, formato, detalle } = {}) {
   const CLAUDE_KEY = process.env.CLAUDE_KEY
   if (!CLAUDE_KEY) throw new Error('CLAUDE_KEY no configurada en el backend')
 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
+    redirect: 'error',
+    signal,
     headers: {
       'content-type':      'application/json',
       'x-api-key':         CLAUDE_KEY,
@@ -30,6 +33,7 @@ export async function llamarClaude({ system, prompt, content, maxTokens = 1024, 
     body: JSON.stringify({
       model:      model || process.env.CLAUDE_MODEL || MODELO_DEFAULT,
       max_tokens: maxTokens,
+      ...(formato ? {output_config:{format:{type:'json_schema',schema:formato},effort:'low'}} : {}),
       ...(system ? { system } : {}),
       messages:   [{ role: 'user', content: content || [{ type: 'text', text: prompt }] }],
     }),
@@ -44,6 +48,7 @@ export async function llamarClaude({ system, prompt, content, maxTokens = 1024, 
   registrarCosto({
     proveedor: 'ANTHROPIC',
     canal,
+    detalle,
     clave: json.model || model || MODELO_DEFAULT,
     tokensEntrada:  u.input_tokens || 0,
     tokensSalida:   u.output_tokens || 0,

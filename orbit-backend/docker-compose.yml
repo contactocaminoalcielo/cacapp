@@ -2,7 +2,7 @@
 # El puerto solo se expone en localhost; nginx hace el proxy público (api.orbitacac.com).
 services:
   # Mismo código, proceso sin puerto ni acceso a los volúmenes del taller.
-  # Solo las credenciales de PostgreSQL y las rutas para el procesamiento local.
+  # Solo las credenciales de PostgreSQL y de revisión visual, sin cargar todo .env.
   orbit-altar:
     build: .
     container_name: orbit-altar
@@ -22,6 +22,8 @@ services:
       PGDATABASE: ${PGDATABASE:-postgres}
       PGPASSWORD: ${PGPASSWORD}
       RECORTE_URL: ${RECORTE_URL:-http://orbit-recorte:8789}
+      CLAUDE_KEY: ${CLAUDE_KEY:-}
+      STUDIO_PIN_VISION: ${STUDIO_PIN_VISION:-1}
       STORAGE_PUBLIC_BASE: ${STORAGE_PUBLIC_BASE:-https://db.orbitacac.com/storage/v1/}
     networks:
       - supabase_default
