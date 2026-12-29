@@ -20,6 +20,7 @@ export function revision(datos,seleccion,resultado,job) {
         Object.keys(datos.ajuste_foto||{}).length)return motivos.calidad
   }else{
     if(resultado.state!=='revisar'||seleccion?.item!==item||seleccion?.service!==servicio_id||seleccion.name.trim()!==mascota.trim())return motivos.fuente
+    if(resultado.personas && datos.personas!==true)return 'Posible persona en la película. La autorización es anterior a esa condición.'
     if(tipo==='VIDEO'){
       if(resultado.template==='retrato-privado')return 'Corte fotográfico privado. Revisa el rostro y la raza antes de regenerar en 3D.'
       if(!visiblePet(job,resultado,datos.especie))return 'Falta verificar la mascota en la película. Generar un nuevo corte.'
@@ -48,7 +49,7 @@ SELECT s.id servicio_id, sr.id item, t.tipo, m.nombre mascota, esp.nombre especi
        to_char(s.fecha_ingreso,'YYYY-MM-DD') fecha,sr.imagen_cliente_url,sr.imagenes_cliente_urls,
        p.id,p.generado_por,p.generado_en,p.mascota_nombre,p.fecha_texto,p.ajuste_foto,p.control_auto,p.archivo_path,
        q.estado previa,q.corte anterior,q.actualizado,q.detalle anterior_detalle,
-       permiso_actual.id permiso, permiso_actual.visibilidad
+       permiso_actual.id permiso, permiso_actual.visibilidad, permiso_actual.personas
 FROM public.config_operativa cfg
 JOIN public.config_operativa mapa ON mapa.modulo='DIGITALES' AND mapa.clave='recordatorios_tipo'
 CROSS JOIN (VALUES ('MEMORIAL'),('VIDEO'),('SHORT')) t(tipo)

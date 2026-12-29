@@ -70,7 +70,8 @@ class MontajeYoutube(unittest.TestCase):
         p['direction'].pop('encuadresAlbum')
         with patch('vision_local.detect',return_value=dict(e,people=True)):
             self.assertIs(imagen_album(im,p,3),im)
-        self.assertTrue(p['privateOnly'])
+        self.assertTrue(p['personas'])
+        self.assertFalse(p['privateOnly'])
 
     def test_sin_interferir_con_otros_cortes(self):
         for flags in [dict(automatic=False),dict(privateOnly=True),dict(rescateAnterior=True),dict(seleccionarYoutube=False)]:
@@ -93,6 +94,12 @@ class MontajeYoutube(unittest.TestCase):
             s=sello_montaje('SHORT',[[2],[3],[2,3]],hashes,'mp4')
             self.assertIsNone(revisar(s))
             self.assertIn('persona',revisar(None))
+            # Solo un permiso que ya cubre personas levanta la retención.
+            self.assertIsNone(revisar(None,personas=True))
+            self.assertIn('persona',revisar(None,personas='true'))
+            sin_mascota=lecturas(True,False,False)
+            sin_mascota[0]['match']=False
+            self.assertIn('especie',revisar(None,sin_mascota,personas=True))
             self.assertTrue(revisar(s,lecturas(False,True,False)))
             self.assertTrue(revisar(s,lecturas(True,True,False)))
             self.assertTrue(revisar(s,digest='otro'))

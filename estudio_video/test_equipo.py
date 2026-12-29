@@ -24,7 +24,10 @@ class Team(unittest.TestCase):
                scenes=[dict(style='photo',image=0)],direction=dict(evidence=[evidence]))
         with patch.object(equipo,'detect',return_value=dict(people=True,match=False)):
             equipo.photography(None,p,Film())
-        self.assertTrue(p['privateOnly'])
+        # Una persona no retiene el corte: queda anotada y Calidad decide.
+        self.assertFalse(p['privateOnly'])
+        self.assertFalse(p['warnings'])
+        self.assertTrue(p['personas'])
         self.assertEqual(p['direction']['moves'][0],(1.,0.,0.))
 
     def test_sound(self):
@@ -52,7 +55,8 @@ class Team(unittest.TestCase):
             with patch.object(equipo,'detect',return_value=dict(people=True,match=False)):
                 equipo.quality(p,folder)
             self.assertTrue(p['privateOnly'])
-            self.assertEqual(len(p['warnings']),2)
+            self.assertEqual(len(p['warnings']),1)
+            self.assertTrue(p['personas'])
 
     def test_policy(self):
         p=dict(policy=dict(pace='lectura',review='strict'),automatic=True,choice='normal',

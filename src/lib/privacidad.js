@@ -14,8 +14,8 @@
 // termina en el login en vez de en la política que iba a leer.
 export const URL_POLITICA = '/#/privacidad'
 
-export const VERSION = '1.4'
-export const VIGENTE_DESDE = '2026-12-22'
+export const VERSION = '1.5'
+export const VIGENTE_DESDE = '2026-12-29'
 
 export const RESPONSABLE = {
   razon:     'MARTEN´S INVERSIONES S.A.S',
@@ -67,8 +67,9 @@ export const SECCIONES = [
     ],
     p2: [
       'No pedimos datos sensibles ni datos de niñas, niños y adolescentes. Si usted nos envía una ' +
-      'fotografía en la que aparecen personas, esa imagen se usa únicamente para el recordatorio que ' +
-      'usted pidió.',
+      'fotografía en la que aparecen personas, esa imagen se usa para el recordatorio que usted ' +
+      'pidió y, si incluye película o Short, puede verse en el video que usted autorizó en YouTube. Al ' +
+      'enviarla confirma que cuenta con el permiso de esas personas.',
     ],
   },
   {
@@ -123,8 +124,9 @@ export const SECCIONES = [
       'en el portal de fotos, podremos compartirlo públicamente en Instagram en @memorialcaminoalcielo ' +
       'para recordar a su mascota y acompañar a otras familias. Puede elegir «Prefiero que sea privado» ' +
       'antes de aceptar. La entrega del memorial no depende de que lo publiquemos.',
-      'Solo publicamos piezas en las que aparece la mascota. No publicamos fotografías en las que ' +
-      'aparezcan personas, ni el nombre, el teléfono ni ningún otro dato que lo identifique a usted.',
+      'Solo publicamos piezas en las que aparece la mascota. En Instagram no publicamos fotografías ' +
+      'en las que aparezcan personas. En los videos de YouTube pueden aparecer las personas que estén en ' +
+      'las fotos que usted envió. No publicamos el nombre, el teléfono ni ningún otro dato que lo identifique a usted.',
       'Si usted prefiere que la de su mascota no se publique, basta con decírnoslo por cualquiera de ' +
       'nuestros canales, antes o después: si ya estaba publicada, la retiramos. No tiene que dar ' +
       'ninguna razón y su servicio y sus recordatorios no cambian en nada.',

@@ -91,8 +91,7 @@ def photography(folder,p,film):
         sample=film.shot(folder,p,s,0)(0)[78:642,640:]
         check=detect(Image.fromarray(sample[:,:,::-1]),expected)
         if check['people']:
-            p['privateOnly']=True
-            p['warnings'].append(f'Posible persona en el encuadre {i+1}. Revisar en privado.')
+            p['personas']=True
         if not check['match'] or check['people'] or check.get('confidence',0)<.55:
             d['moves'][i]=(1.,0.,0.)
             retry+=1
@@ -128,8 +127,7 @@ def quality(p,folder=None):
                 check=detect(frame.crop((frame.width//2,0,frame.width,frame.height)).convert('RGB'),species)
             checked+=1
             if check['people'] and not p['direction']['evidence'][i]['people']:
-                p['privateOnly']=True
-                p['warnings'].append(f'Posible persona en la vista previa de la foto {i+1}.')
+                p['personas']=True
             if not check['match'] and p['direction']['evidence'][i]['match']:
                 p['privateOnly']=True
                 p['warnings'].append(f'Comprobar la mascota en la foto {i+1}. El detector perdió la referencia en el montaje.')

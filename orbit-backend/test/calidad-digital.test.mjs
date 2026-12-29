@@ -49,6 +49,8 @@ test('Short y película con advertencias o posibles datos personales pasan a rev
     quality:{shots:9,presence,sources:hash(job.hashes.join('|')),video:digest,samples:120,rmsDb:-20,maxDifference:3}}
   assert.equal(revision(cine,sel,movie,job),null)
   assert.ok(revision(cine,sel,{...movie,character:'paisaje'},job))
+  assert.match(revision(cine,sel,{...movie,personas:true},job),/persona en/)
+  assert.equal(revision({...cine,personas:true},sel,{...movie,personas:true},job),null)
   assert.ok(revision(cine,sel,{...movie,model:null},job))
   assert.ok(revision(cine,sel,{...movie,quality:{...movie.quality,presence:[]}},job))
   for(const change of [{privateOnly:true},{seconds:45},{warnings:['persona']},{quality:null}])

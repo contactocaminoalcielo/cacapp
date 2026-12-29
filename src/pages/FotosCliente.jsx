@@ -7,7 +7,6 @@ import { LOCALIDADES_BOGOTA } from '@/components/ui/localidad-select'
 import { Ilustracion, PAPEL, PAPEL2, TINTA, APAGADO, HONDO, VERDE, BORDE } from '@/components/portal/Botanica'
 import AvisoAusencia from '@/components/portal/AvisoAusencia'
 import { Camera, Check, ChevronLeft, Loader2, Send, X, Plus, Gift, Package, Smartphone, Heart } from 'lucide-react'
-import CasillaDatos from '@/components/CasillaDatos'
 import PermisoFotos from '@/components/portal/PermisoFotos'
 import { alcanceFotos, permisoFotos } from '@/lib/permisoFotos.mjs'
 import { VERSION as POLITICA_VERSION } from '@/lib/privacidad'
@@ -125,8 +124,6 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const [plantaInfo,    setPlantaInfo]   = useState(null)
   const [plantaSel,     setPlantaSel]    = useState('')
   const [extrasPlanta,  setExtrasPlanta] = useState({})     // { [planta_id]: cantidad } — segunda planta
-  const [avisoAutoriza, setAvisoAutoriza] = useState(0)     // sube → la casilla se sacude
-  const casillaRef = useRef(null)
 
   useEffect(() => { if (codigoProp) cargar(codigoProp) }, [codigoProp])
 
@@ -181,14 +178,11 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const digitales = items.filter(it => (it.digital_fotos || it.memorial_ig || it.youtube_tipo) && !declinados.has(it.id))
   const autorizacion = permisoFotos(alcance, eleccion, POLITICA_VERSION)
   const autorizo = !!autorizacion
+  // Ninguna foto se puede elegir (del plan ni de una oferta) sin haber aceptado.
   const permiso = {
-    listo: !digitales.some(it => it.id === itemActual?.id) || autorizo,
-    abrir: el => {
-      if (digitales.some(it => it.id === itemActual?.id) && !autorizo) setModal({el,clave:alcance.clave})
-      else el?.click()
-    },
+    listo: autorizo,
+    abrir: el => { if (autorizo) el?.click(); else setModal({el,clave:alcance.clave}) },
   }
-  useEffect(() => { setEleccion(null); setModal(null) }, [alcance.clave])
   // Una oferta está resuelta si dijo que no, o si dijo que sí y ya subió lo suyo.
   function ofertaResuelta(of) {
     const r = ofertaResp[of.id]
@@ -243,11 +237,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
     if (of) return ir(pasoDeOferta(of))
     if (!plantaLista) return ir(pasoPlanta)
     if (!entregaReqOk && pasoEntrega >= 0) return ir(pasoEntrega)
-    if (!autorizo) {
-      if (digitales.length) { setModal({clave:alcance.clave}); return }
-      casillaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      setAvisoAutoriza(n => n + 1)
-    }
+    if (!autorizo) setModal({clave:alcance.clave})
   }
   function siguiente() { if (paso < totalPasos - 1) ir(paso + 1) }
   function anterior()  { if (paso > 0) ir(paso - 1) }
@@ -572,26 +562,16 @@ export default function FotosCliente({ codigo: codigoProp }) {
                   onGoTo={ir}
                 />
               )}
-              {/* 🩸 Antes iba FIJA sobre el botón: con su aviso legal ocupaba
-                  más de media pantalla del celular y la revisión quedaba en una
-                  franja de ~200 px. Aquí se desplaza con el resto; si la familia
-                  toca "Enviar" sin marcarla, irALoQueFalta baja hasta aquí. */}
               {esFinal && (
-                <motion.div ref={casillaRef} key={avisoAutoriza}
-                  animate={avisoAutoriza ? { x: [0, -8, 8, -6, 6, 0] } : {}}
-                  transition={{ duration: 0.45 }}
-                  className="mt-5 rounded-2xl"
-                  style={avisoAutoriza && !autorizo ? { boxShadow: '0 0 0 2px #B45309' } : undefined}>
-                  {digitales.length ? <section className="rounded-2xl border border-[#E3DDCE] bg-white p-4 text-sm leading-6 text-[#243F32]">
-                    <h3 className="font-bold">{autorizo ? 'Permisos de tus fotos' : 'Falta confirmar el uso de las fotos'}</h3>
-                    {autorizo && <><p>Autorizaste la elaboración de los recuerdos de {mascota}.</p>
-                      {alcance.ig && <p>Memorial · Instagram público</p>}
-                      {!!alcance.piezas.length && <p>{alcance.piezas.map(t => t === 'VIDEO' ? 'Película' : 'Short').join(' y ')} · {alcance.publico ? 'YouTube público' : 'YouTube oculto'}</p>}
-                    </>}
-                    <button type="button" className="cac-foco min-h-11 font-semibold underline" disabled={guardando}
-                      onClick={() => setModal({clave:alcance.clave})}>{autorizo ? 'Cambiar permisos' : 'Revisar permisos'}</button>
-                  </section> : <CasillaDatos tono="portal" checked={autorizo} onChange={uso => setEleccion({clave:alcance.clave,uso})} />}
-                </motion.div>
+                <section className="mt-5 rounded-2xl border border-[#E3DDCE] bg-white p-4 text-sm leading-6 text-[#243F32]">
+                  <h3 className="font-bold">{autorizo ? 'Autorización aceptada' : 'Falta aceptar la autorización'}</h3>
+                  {autorizo && <><p>Autorizaste la elaboración de los recuerdos de {mascota}.</p>
+                    {alcance.ig && <p>Memorial · Instagram público</p>}
+                    {!!alcance.piezas.length && <p>{alcance.piezas.map(t => t === 'VIDEO' ? 'Película' : 'Short').join(' y ')} · {alcance.publico ? 'YouTube público' : 'YouTube oculto'}</p>}
+                  </>}
+                  <button type="button" className="cac-foco min-h-11 font-semibold underline" disabled={guardando}
+                    onClick={() => setModal({clave:alcance.clave})}>{autorizo ? 'Ver autorización' : 'Revisar y aceptar'}</button>
+                </section>
               )}
             </div>
           </motion.div>
@@ -614,7 +594,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
                       ? `Falta elegir la planta de ${mascota}. Toca el botón y te llevamos.`
                     : !entregaReqOk
                         ? 'Faltan los datos de entrega. Toca el botón y te llevamos.'
-                        : 'Falta marcar la autorización de datos. Toca el botón y te llevamos.'}
+                        : 'Falta aceptar la autorización. Toca el botón para revisarla.'}
                 </p>
               )}
               <motion.button onClick={puedeEnviar ? () => setConfirmando(true) : irALoQueFalta}
@@ -673,7 +653,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
       </div>
 
       {modal && modal.clave === alcance.clave && <PermisoFotos key={modal.clave} mascota={mascota}
-        alcance={alcance} anterior={eleccion} elegir={!!modal.el} cancelar={() => setModal(null)}
+        alcance={alcance} aceptado={autorizo} elegir={!!modal.el} cancelar={() => setModal(null)}
         confirmar={v => {setEleccion(v); setModal(null); if (modal.el?.isConnected) modal.el.click()}} />}
       {confirmando && autorizo && (
         <ConfirmacionesEnvio
@@ -1567,10 +1547,6 @@ function PasoFinal({ mascota, items, fotos, textos, declinados, catalogo, intere
           </div>
         </div>
       )}
-
-      <p className="text-center text-[13px] text-gray-400 pb-2 leading-relaxed px-2">
-        Al enviar, autorizas el uso de estas fotos para elaborar los recordatorios de {mascota}.
-      </p>
     </div>
   )
 }

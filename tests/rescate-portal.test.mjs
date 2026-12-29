@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
-import {alcanceFotos,permisoFotos} from '../src/lib/permisoFotos.mjs'
+import {aceptarAlcance,alcanceFotos,permisoFotos} from '../src/lib/permisoFotos.mjs'
 import {validarDecision,prepararCarga,comprobarCarga} from '../orbit-backend/src/permiso-carga.js'
 import {recuperableAnterior} from '../orbit-backend/src/cine-cola.js'
 import {revision} from '../orbit-backend/calidad/reglas.mjs'
@@ -19,25 +19,34 @@ const items=['MEMORIAL','SHORT','VIDEO'].map(t=>{
   return {id,sr_id:id,recordatorio:{id:randomUUID(),max_fotos:t==='VIDEO'?5:t==='SHORT'?3:1},digital_fotos:true,memorial_ig:t==='MEMORIAL',youtube_tipo:t==='MEMORIAL'?null:t,youtube_publico:t!=='MEMORIAL'}
 })
 const alcance=alcanceFotos('TEST',servicio,items,omitidos)
-const elegida={clave:alcance.clave,ig:true,yt:true,uso:true}
-const autorizacion=permisoFotos(alcance,elegida,'1.4')
+const elegida=aceptarAlcance(alcance)
+const autorizacion=permisoFotos(alcance,elegida,'1.5')
 const decision=validarDecision({autorizacion},items,omitidos)
-test('El selector requiere tres decisiones explícitas y el servidor descarta omisiones y productos cambiados',()=>{
+test('Una sola aceptación cubre lo que se mostró, no más, y el servidor descarta omisiones y productos cambiados',()=>{
   assert.ok(decision)
-  for(const k of ['ig','yt','uso','clave']) for(const v of [false,undefined,'true']){
-    assert.equal(permisoFotos(alcance,{...elegida,[k]:v},'1.4'),null)
+  assert.equal(permisoFotos(alcance,null,'1.5'),null)
+  assert.equal(permisoFotos(alcance,{...elegida,piezas:['SHORT']},'1.5'),null)
+  for(const k of ['ig','publico','uso','base']) for(const v of [false,undefined,'true']){
+    assert.equal(permisoFotos(alcance,{...elegida,[k]:v},'1.5'),null)
   }
   for(const a of [{uso_fotos:false},{aceptada:false},{modalidad_memorial:'PRIVADO'},{modalidad_youtube:null},{piezas_youtube:['SHORT']},{youtube_oculto:true},{memorial_instagram:false}]){
     assert.equal(validarDecision({autorizacion:{...autorizacion,...a}},items,omitidos),null)
   }
   const sinMemorial=new Set([items[0].id])
   assert.equal(validarDecision({autorizacion},items,sinMemorial),null)
-  assert.equal(permisoFotos(alcanceFotos('TEST',servicio,items,sinMemorial),elegida,'1.4'),null)
+  // Quitar un recuerdo conserva la aceptación, reducida; volver a añadirlo no amplía lo aceptado.
+  const menor=alcanceFotos('TEST',servicio,items,sinMemorial)
+  const reducido=permisoFotos(menor,elegida,'1.5')
+  assert.equal(reducido.memorial_instagram,false)
+  assert.ok(validarDecision({autorizacion:reducido},items,sinMemorial))
+  assert.equal(permisoFotos(alcance,aceptarAlcance(menor),'1.5'),null)
+  assert.equal(permisoFotos(alcanceFotos('OTRO',servicio,items,omitidos),elegida,'1.5'),null)
   const viejos=items.slice(1).map(i=>({...i,youtube_publico:false}))
   const previo=alcanceFotos('TEST',servicio,viejos,omitidos)
-  const valido=permisoFotos(previo,{clave:previo.clave,uso:true,yt:true},'1.4')
+  const valido=permisoFotos(previo,aceptarAlcance(previo),'1.5')
   assert.equal(valido.youtube_oculto,true)
   assert.equal(valido.youtube_publico,false)
+  assert.equal(permisoFotos(alcanceFotos('TEST',servicio,items.slice(1),omitidos),aceptarAlcance(previo),'1.5'),null)
   assert.ok(validarDecision({autorizacion:valido},viejos,omitidos))
   assert.equal(validarDecision({autorizacion:{...valido,youtube_publico:true,modalidad_youtube:'PUBLICO',youtube_oculto:false}},viejos,omitidos),null)
 })

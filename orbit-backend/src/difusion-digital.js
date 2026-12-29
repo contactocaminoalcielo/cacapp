@@ -3,14 +3,16 @@
 export function permisoDigital({servicio,cliente,tipo,alta,desde}){
   return `LEFT JOIN LATERAL (
     SELECT a.id, CASE WHEN ${tipo}='MEMORIAL' THEN NULL
-      WHEN (${tipo}||'_YOUTUBE_PUBLICO')=ANY(a.finalidades) THEN 'public' ELSE 'unlisted' END visibilidad
+      WHEN (${tipo}||'_YOUTUBE_PUBLICO')=ANY(a.finalidades) THEN 'public' ELSE 'unlisted' END visibilidad,
+      -- Desde la 1.5 la familia acepta que en sus videos aparezcan personas. Las anteriores prometían lo contrario.
+      a.politica_version='1.5' personas
     FROM public.autorizaciones_datos a
     WHERE a.servicio_id=${servicio} AND a.cliente_id=${cliente}
       AND a.origen='PORTAL_FOTOS' AND a.accion='AUTORIZA' AND a.medio='PORTAL_WEB'
-      AND a.politica_version IN ('1.3','1.4') AND a.created_at>=${desde} AND a.created_at<=now()
+      AND a.politica_version IN ('1.3','1.4','1.5') AND a.created_at>=${desde} AND a.created_at<=now()
       AND (CASE WHEN ${tipo}='MEMORIAL' THEN 'MEMORIAL_INSTAGRAM'=ANY(a.finalidades)
         WHEN (${tipo}||'_YOUTUBE_PUBLICO')=ANY(a.finalidades) THEN
-          a.politica_version='1.4' AND NOT ((${tipo}||'_YOUTUBE')=ANY(a.finalidades))
+          a.politica_version IN ('1.4','1.5') AND NOT ((${tipo}||'_YOUTUBE')=ANY(a.finalidades))
           AND a.created_at>=${alta} AND ${alta}>=(
             SELECT (valor #>> '{}')::timestamptz FROM public.config_operativa
             WHERE modulo='DIGITALES' AND clave='youtube_publico_desde' AND jsonb_typeof(valor)='string')

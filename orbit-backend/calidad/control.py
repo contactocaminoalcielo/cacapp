@@ -53,7 +53,7 @@ def check(data):
         if not r['people'] and not r['portrait'] and r.get('confidence',0)<.70:
             r=segunda_lectura(photo(Path(file)),expected,r)
             if r.get('second'):data['segundas']=data.get('segundas',0)+1
-        if r['people']:return 'Posible persona en la foto '+str(i+1)
+        if r['people'] and data.get('personas') is not True:return 'Posible persona en la foto '+str(i+1)
         if r['portrait'] or not r['match'] or r.get('confidence',0)<.70:return 'Revisar especie, encuadre o número de mascotas en la foto '+str(i+1)
     return None
 

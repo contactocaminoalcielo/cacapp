@@ -7,7 +7,7 @@ const prefijo = 'https://db.orbitacac.com/storage/v1/object/public/fotos-cliente
 // Los productos y la visibilidad salen del servidor, nunca de las URLs que entrega el portal.
 export function validarDecision(payload, items, declinados) {
   const a = payload.autorizacion
-  if (a?.politica_version !== '1.4' || a.aceptada !== true || a.uso_fotos !== true) return null
+  if (!['1.4','1.5'].includes(a?.politica_version) || a.aceptada !== true || a.uso_fotos !== true) return null
   const activos = items.filter(i => i.digital_fotos && !declinados.has(String(i.sr_id)))
   const ig = activos.some(i => i.memorial_ig)
   const tipos = ['VIDEO','SHORT'].filter(t => activos.some(i => i.youtube_tipo === t))

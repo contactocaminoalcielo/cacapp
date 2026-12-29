@@ -84,7 +84,7 @@ def detect(im,expected):
         _,score,x,y,a,b=candidates[0]
         result.update(match=True,confidence=round(score,2),
                       box=np.clip([x/w,y/h,(x+a)/w,(y+b)/h],0,1).tolist())
-        # Uso local, nunca enviar la imagen. Una persona mantiene el corte privado.
+        # Uso local, nunca enviar la imagen. Con una persona al lado se exige más certeza.
         if score>=.60 and (not human or score>=.90):
             patch=rgb[max(0,int(y+b*.23)):min(h,int(y+b*.72)),max(0,int(x+a*.25)):min(w,int(x+a*.75))]
             if patch.size>300:
@@ -111,7 +111,8 @@ def profile(folder,p):
         p['team'].append(dict(role='Montaje',decision='Páginas sin posibles personas · '+' / '.join(str(i) for i, in plan)))
     samples=[f['rgb'] for f in visibles if 'rgb' in f]
     matched=sum(f['match'] for f in visibles)
-    if any(f['people'] for f in visibles):p['warnings'].append('Posibles personas en las fotos. Mantener en privado.')
+    # Una persona no retiene el corte. Calidad decide según lo que aceptó la familia.
+    if any(f['people'] for f in visibles):p['personas']=True
     if any(f['portrait'] for f in visibles):p['warnings'].append('Formato de pantalla. Revisar si hay textos o datos personales.')
     if matched<len(visibles):p['warnings'].append('Hay fotos sin una única mascota reconocible de la especie registrada.')
     if len(samples)>=2:
@@ -123,5 +124,5 @@ def profile(folder,p):
         character='paisaje'
         rgb=None
         p['warnings'].append('Sin referencias claras para el personaje. Se usará el paisaje animado.')
-    p.update(character=character,privateOnly=any(f['people'] or f['portrait'] or not f['match'] for f in visibles)
+    p.update(character=character,privateOnly=any(f['portrait'] or not f['match'] for f in visibles)
              or character=='paisaje',direction=dict(evidence=evidence,coat=rgb,matches=matched))

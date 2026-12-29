@@ -98,7 +98,9 @@ async function control(d,o){
       photos.push(name);bytes.push(data)
     }
     if(!originalesValidos(bytes,hashes))return motivos.fuente
-    const check=await analizar({file,kind:d.tipo,photos,species:d.especie||'',montaje:r.montaje,hashes,digest:r.digest})
+    const check=await analizar({file,kind:d.tipo,photos,species:d.especie||'',montaje:r.montaje,hashes,digest:r.digest,
+      // Instagram sigue sin personas: es lo que acepta la familia para el memorial.
+      personas:d.tipo!=='MEMORIAL'&&d.personas===true})
     o.segundas=check.segundas||0
     return check.ok===true?null:check.issue||motivos.tecnico
   }finally{await fs.rm(dir,{recursive:true,force:true})}

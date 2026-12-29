@@ -125,7 +125,7 @@ function Corte({job,run,busy,account,enabled}){
         <p>{publication.privacy==='public'?'Cualquier persona podrá buscar y ver esta película.':'Podrá verla quien tenga el enlace.'} Orbit cambiará el <a className="underline" href={publication.previous} target="_blank" rel="noreferrer">enlace actual</a> al verificar el video. El anterior seguirá en YouTube.</p>
         <label className="flex items-start gap-2">
           <input type="checkbox" disabled={!src||busy} checked={onlyPet} onChange={e=>setOnlyPet(e.target.checked)}/>
-          Confirmo que no aparecen personas ni datos privados en el video.
+          Confirmo que no aparecen datos privados y que, si aparecen personas, la familia lo aceptó.
         </label>
         <Button className="min-h-11 h-auto py-2 whitespace-normal" disabled={!checked||!src||!onlyPet||busy} onClick={()=>run('correcciones/'+job.cut+'/publicar',
           {digest:job.digest,revision:publication.revision,privacy:publication.privacy,checked,onlyPet,publish:true,verifyOnly:publication.state==='verificar'},'')}>

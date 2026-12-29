@@ -113,7 +113,7 @@ export function correcciones({pool,jobs,root,privateDir,google,enabled,digest}){
   async function start(cut,body,actor){
     if(!actor||body?.checked!==true||body.onlyPet!==true||body.publish!==true||
        !/^[a-f0-9]{64}$/.test(body.digest)||typeof body.revision!=='string')
-      fail('Confirma la revisión de la película y que no aparecen personas ni datos privados.',422)
+      fail('Confirma la revisión de la película, sin datos privados ni personas que la familia no haya aceptado.',422)
     const current=async()=>{
       const c=(await jobs.retakes()).find(x=>x.cut===cut&&x.verifiedPet&&x.digest===body.digest)
       if(!c)fail('La corrección venció o cambió. Actualiza la bandeja.')

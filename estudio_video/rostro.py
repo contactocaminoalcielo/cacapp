@@ -138,9 +138,8 @@ def compare_render(p,folder):
             species=SPECIES.get((p.get('species') or '').lower().strip())
             animal=detect(image,species) if species else {}
             if animal.get('people'):
-                p['privateOnly']=True
-                p['warnings'].append('Posible persona en la portada.')
-            elif animal.get('match') and animal.get('confidence',0)>=.80:
+                p['personas']=True
+            if animal.get('match') and animal.get('confidence',0)>=.80:
                 detail=landmarks(image,animal['box'])
                 traits=measure(*detail) if detail else None
     except Exception:traits=None

@@ -49,8 +49,8 @@ export async function marcarMemoriales(client, items, servicio, cfg = estadoIG()
 
 export function permisosYT(payload,items,declinados) {
   const a=payload?.autorizacion
-  if (a?.aceptada!==true || !['1.3','1.4'].includes(a.politica_version) || !Array.isArray(a.piezas_youtube)) return []
-  const publico=a.politica_version==='1.4' && a.youtube_publico===true && a.youtube_oculto===false
+  if (a?.aceptada!==true || !['1.3','1.4','1.5'].includes(a.politica_version) || !Array.isArray(a.piezas_youtube)) return []
+  const publico=['1.4','1.5'].includes(a.politica_version) && a.youtube_publico===true && a.youtube_oculto===false
   const oculto=a.youtube_oculto===true && (a.youtube_publico===undefined || a.youtube_publico===false)
   if(!publico&&!oculto)return []
   return ['VIDEO','SHORT'].filter(t=>a.piezas_youtube.includes(t) &&
@@ -60,7 +60,7 @@ export function permisosYT(payload,items,declinados) {
 
 export function autorizaIG(payload, items, declinados) {
   const a = payload?.autorizacion
-  return a?.aceptada === true && ['1.2','1.3','1.4'].includes(a.politica_version) &&
+  return a?.aceptada === true && ['1.2','1.3','1.4','1.5'].includes(a.politica_version) &&
     a.modalidad_memorial === 'INSTAGRAM' && a.memorial_instagram === true &&
     items.some(it => it.memorial_ig === true && !declinados.has(String(it.sr_id)))
 }
@@ -70,7 +70,7 @@ export function autorizaIG(payload, items, declinados) {
 export const permisoSQL = `EXISTS (
   SELECT 1 FROM public.autorizaciones_datos a
   WHERE a.servicio_id=s.id AND a.cliente_id=m.cliente_id AND a.origen='PORTAL_FOTOS'
-    AND a.accion='AUTORIZA' AND a.medio='PORTAL_WEB' AND a.politica_version IN ('1.2','1.3','1.4')
+    AND a.accion='AUTORIZA' AND a.medio='PORTAL_WEB' AND a.politica_version IN ('1.2','1.3','1.4','1.5')
     AND 'MEMORIAL_INSTAGRAM'=ANY(a.finalidades)
     AND NOT EXISTS (
       SELECT 1 FROM public.autorizaciones_datos b

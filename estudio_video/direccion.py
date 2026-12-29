@@ -295,6 +295,7 @@ def imagen_album(original,p,foto):
         revisadas[foto]=bool(lectura['match'] and not lectura['people'] and lectura.get('confidence',0)>=.70)
         if revisadas[foto]:
             equipo.note(p,'Fotografía',f'Foto {foto+1} · encuadre de la mascota verificado en el álbum.')
+        elif lectura['people']:p['personas']=True  # Se usa la foto original completa.
         else:
             p['privateOnly']=True
             p['warnings'].append(f'Revisar el encuadre de la mascota en la foto {foto+1}.')

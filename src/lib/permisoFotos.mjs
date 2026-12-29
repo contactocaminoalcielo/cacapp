@@ -1,20 +1,28 @@
-// La decisión se vincula a la solicitud y a los productos que la familia conserva.
+// La familia acepta UNA sola vez, viendo todo lo que cubre. La aceptación guarda el
+// alcance que se le mostró: quitar un recuerdo después no obliga a repetirla, pero
+// ampliar lo que se publica sí.
 export function alcanceFotos(codigo, servicio, items, omitidos) {
   const activos = items.filter(it => !omitidos.has(it.id))
   const ig = activos.some(it => it.memorial_ig === true)
   const piezas = ['VIDEO','SHORT'].filter(tipo => activos.some(it => it.youtube_tipo === tipo))
   const publico = piezas.length > 0 && activos.filter(it => piezas.includes(it.youtube_tipo)).every(it => it.youtube_publico === true)
   const clave = JSON.stringify([codigo,servicio,activos.map(it => it.id),ig,piezas,publico])
-  return {clave,ig,piezas,publico}
+  return {clave,base:JSON.stringify([codigo,servicio]),ig,piezas,publico}
+}
+
+export const aceptarAlcance = alcance => ({...alcance, uso: true})
+
+function cubre(eleccion, alcance) {
+  return eleccion?.uso === true && eleccion.base === alcance.base &&
+    (!alcance.ig || eleccion.ig === true) &&
+    alcance.piezas.every(t => eleccion.piezas?.includes(t)) &&
+    (!alcance.publico || eleccion.publico === true)
 }
 
 export function permisoFotos(alcance, eleccion, version) {
-  if (!eleccion || eleccion.clave !== alcance.clave || eleccion.uso !== true) return null
-  if (alcance.ig && eleccion.ig !== true) return null
-  const y = alcance.piezas.length > 0
-  if (y && eleccion.yt !== true) return null
-  const youtube = y && eleccion.yt === true
-  const instagram = alcance.ig && eleccion.ig === true
+  if (!cubre(eleccion, alcance)) return null
+  const youtube = alcance.piezas.length > 0
+  const instagram = alcance.ig
   return {
     aceptada: true, politica_version: version, uso_fotos: true,
     memorial_instagram: instagram, modalidad_memorial: instagram ? 'INSTAGRAM' : null,
