@@ -31,6 +31,9 @@ test('Studio aplica en PostgreSQL la misma lectura que en el menú y reserva la 
     const sql = await readFile(new URL('../migrations/269_studio_lectura.sql', import.meta.url), 'utf8')
     await db.exec(sql)
     await db.exec(sql)
+    const produccion = await readFile(new URL('../migrations/272_studio_productores.sql', import.meta.url), 'utf8')
+    await db.exec(produccion)
+    await db.exec(produccion)
     await db.exec('SET ROLE authenticated')
     const filas = async sql => (await db.query(sql)).rows
     for (const rol of [...Object.keys(ROLE_CONFIG), 'EXTERNO', '']) {

@@ -91,7 +91,7 @@ test('Altar de vida del portal a Producción con PostgreSQL y Chromium', {skip:!
   assert.equal((await metricas('PRODUCTOR')).status,200)
   assert.equal((await metricas('TECNICO')).status,403)
   assert.equal((await (await metricas('ADMIN')).json()).generados,1)
-  assert.equal((await api('/aprobar','PRODUCTOR',{version})).status,403)
+  assert.equal((await api('/aprobar','OPERARIO',{version})).status,403)
   assert.equal((await api('/aprobar','ADMIN',{version})).status,200)
   assert.equal((await api(ruta,'TECNICO')).status,403)
   const pdf = Buffer.from(await (await api(ruta,'PRODUCTOR')).arrayBuffer())
@@ -131,7 +131,7 @@ test('Altar de vida del portal a Producción con PostgreSQL y Chromium', {skip:!
   const ajustes={modo:'manual',x:62,y:30,zoom:1.45,mejorar:false}
   assert.equal((await api('/original?version='+version)).status,409)
   assert.equal((await api('/generar','ADMIN',{version:v,ajustes:{...ajustes,zoom:8}})).status,400)
-  assert.equal((await api('/generar','PRODUCTOR',{version:v,ajustes})).status,403)
+  assert.equal((await api('/generar','OPERARIO',{version:v,ajustes})).status,403)
   assert.equal((await api('/generar','COORDINADOR',{version:v,ajustes})).status,202)
   assert.equal((await api('/aprobar','ADMIN',{version:v})).status,409)
   assert.equal(await procesarAltares(db,elaborar),1)

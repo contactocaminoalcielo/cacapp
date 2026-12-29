@@ -6,8 +6,8 @@ import { rutasImpresos } from '../src/studio-impresos.js'
 import { rutasMemopets } from '../src/studio-memopets.js'
 import { GESTION_STUDIO, LECTURA_STUDIO, permisoArchivoPhotobook } from '../src/studio-permisos.js'
 
-const gestion = ['ADMIN', 'COORDINADOR']
-const impresion = [...gestion, 'PRODUCTOR']
+const gestion = ['ADMIN', 'COORDINADOR', 'PRODUCTOR']
+const impresion = [...gestion]
 const lectura = [...impresion, 'OPERARIO', 'MENSAJERO', 'COMERCIAL']
 
 function comprobar(control, permitidos, ruta, peticion = {}) {

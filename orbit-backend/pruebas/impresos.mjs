@@ -166,7 +166,7 @@ test('Studio genera postales y afiches privados desde las fotos del pedido y val
   assert.equal((await pdf(primera)).status, 409)
   assert.equal((await prueba(primera, 'PRODUCTOR')).status, 200)
   assert.equal((await prueba(primera, 'TECNICO')).status, 403)
-  assert.equal((await aprobar(primera, 'PRODUCTOR')).status, 403)
+  assert.equal((await aprobar(primera, 'OPERARIO')).status, 403)
   const vista = await prueba(primera)
   assert.equal(vista.headers.get('content-type'), 'image/jpeg')
   assert.equal(vista.headers.get('cache-control'), 'private, no-store')
@@ -184,7 +184,7 @@ test('Studio genera postales y afiches privados desde las fotos del pedido y val
     { fotos: [{ ...manual, indice: 2 }, manual] },
     { ...ajustes, fondo: 'inexistente' },
   ]) assert.equal((await generar(primera, invalido)).status, 400)
-  assert.equal((await generar(primera, ajustes, 'PRODUCTOR')).status, 403)
+  assert.equal((await generar(primera, ajustes, 'OPERARIO')).status, 403)
   assert.equal((await generar(primera, ajustes, 'COORDINADOR')).status, 202)
   assert.equal((await aprobar(primera)).status, 409)
   assert.equal((await prueba(primera)).status, 409)
@@ -291,9 +291,10 @@ test('La hoja de cuatro mascotas separa la revisión de la impresión y respeta 
   for (const id of ids) assert.equal(await procesarImpresos(motor,crear),1,id)
   const disponibles=async rol=>(await api('/postales/disponibles',rol)).json()
   assert.equal((await api('/postales/disponibles','TECNICO')).status,403)
-  assert.deepEqual(await disponibles('PRODUCTOR'),[])
+  assert.equal((await api('/postales/disponibles','OPERARIO')).status,403)
   const lista=await disponibles('ADMIN')
   assert.equal(lista.length,5)
+  assert.deepEqual(await disponibles('PRODUCTOR'),lista)
   const normales=await (await api()).json()
   const items=ids.map((id,i)=>{
     const p=lista.find(item=>item.id===id)
@@ -307,7 +308,7 @@ test('La hoja de cuatro mascotas separa la revisión de la impresión y respeta 
   const hoja=(items,prueba,rol='ADMIN')=>api('/postales/hoja',rol,{items,prueba})
   const aprobar=({id,version})=>api('/'+id+'/aprobar','COORDINADOR',{version})
   const cuatro=[d,b,c,a]
-  assert.equal((await hoja(cuatro,true,'PRODUCTOR')).status,403)
+  assert.equal((await hoja(cuatro,true,'OPERARIO')).status,403)
   assert.equal((await hoja(cuatro,false,'TECNICO')).status,403)
   assert.equal((await hoja(cuatro,false)).status,409)
   for (const mal of [[],items,[a,a],[d,repetida],[{...a,cantidad:3},b,c],[{...b,cantidad:2}],
@@ -317,7 +318,7 @@ test('La hoja de cuatro mascotas separa la revisión de la impresión y respeta 
   assert.equal((await hoja([a],'false')).status,400)
   assert.equal((await hoja([{...a,version:randomUUID()}],true)).status,409)
   assert.equal((await aprobar(a)).status,200)
-  assert.deepEqual((await disponibles('PRODUCTOR')).map(p=>p.id),[a.id])
+  assert.deepEqual((await disponibles('PRODUCTOR')).filter(p=>p.estado==='APROBADO').map(p=>p.id),[a.id])
   assert.equal((await hoja(cuatro,false,'PRODUCTOR')).status,409)
   const prueba=await hoja(cuatro,true,'COORDINADOR')
   assert.match(prueba.headers.get('content-disposition'),/postales-prueba\.pdf/)
@@ -384,7 +385,7 @@ test('El lote de pines Esperanza conserva la foto elegida, la aprobación, el or
   assert.equal(primera.encuadres[0].sustitucion,undefined)
   assert.deepEqual(descargar.mock.calls.map(c=>c.arguments[0]),[a.url])
   assert.equal((await hoja([item(primera)])).status,409)
-  assert.equal((await aprobar(primera,'PRODUCTOR')).status,403)
+  assert.equal((await aprobar(primera,'OPERARIO')).status,403)
   const ajuste={modo:'manual',x:50,y:50,zoom:1,auto:false,brillo:0,color:0,nitidez:0,posicion:'arriba'}
   const editar=f=>api('/'+a.id+'/generar','COORDINADOR',{version:primera.version,ajustes:{fotos:[f]}})
   for (const cambio of [{posicion:'centro'},{indice:1},{url:alternativa}])
@@ -495,7 +496,7 @@ test('Un corte puede resolverse con una carga posterior de la mascota. El editor
   assert.equal(nueva.indice,0)
   assert.doesNotMatch(JSON.stringify(prueba),/huella"[ ]*:|\/object\/public|pendientes"/)
   const ruta='/'+id+'/foto?version='+prueba.version+'&indice='
-  assert.equal((await api(ruta+'0','PRODUCTOR')).status,403)
+  assert.equal((await api(ruta+'0','OPERARIO')).status,403)
   assert.equal((await api(ruta+'1')).status,409)
   assert.equal((await api(ruta+'-1')).status,400)
   const retrato=await api(ruta+'0')
