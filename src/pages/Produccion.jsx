@@ -421,6 +421,36 @@ function EstadoEntrega({ ent }) {
   )
 }
 
+// Ítems de los compostajes con entrega parcial (migr. 271), pedidos APARTE: la
+// carga del tablero llega cortada en 1000 filas (las más nuevas) y estos llevan
+// meses esperando la planta, así que quedaban siempre por fuera.
+async function cargarParciales() {
+  const { data, error } = await db.from('servicio_recordatorios')
+    .select(`
+      *,
+      recordatorios ( id, nombre, nombre_cliente, categoria, requiere_imagen, solo_nombre, max_fotos,
+                      recolecta_tecnico, tiempo_produccion_dias, maquina_id,
+                      maquinas_produccion ( id, nombre ) ),
+      servicios!inner ( id, fecha_ingreso, fecha_imagenes_recibidas, fecha_limite_entrega, fecha_listo, estado,
+                  recordatorios_anticipados, entrega_parcial_en,
+                  mascotas ( nombre, especie_id, especies ( nombre ) ),
+                  planes ( nombre, codigo, tipo_proceso, dias_entrega_prometidos ),
+                  aliados:aliado_origen_id ( vip ) )
+    `)
+    .neq('origen', 'REMOVIDO')
+    .in('estado', ['PENDIENTE', 'EN_PROCESO', 'LISTO'])
+    .not('servicios.entrega_parcial_en', 'is', null)
+    .not('servicios.estado', 'in', '(ENTREGADO,CANCELADO)')
+    .order('created_at', { ascending: false }).order('id')
+  if (error) console.error('Entregas parciales en producción:', error.message)
+  return data || []
+}
+
+function unirPorId(base, extra) {
+  const vistos = new Set((base || []).map(r => r.id))
+  return [...(base || []), ...extra.filter(r => !vistos.has(r.id))]
+}
+
 // ── VISTA POR SERVICIO ────────────────────────────────────────────────────────
 function VistaPorServicio({ recordatorios, personal, maquinas, etapas = {}, entregas = {}, fotosCofre = null, filtroEstado, filtroPersona, filtroRec, soloAnticipados, soloServicios = null, onClickItem, onPrepararEntrega, onAbrirCompra, puedeProgramar = false }) {
   const { pagos } = useContext(PagoCtx)
@@ -1215,6 +1245,8 @@ export default function Produccion() {
   // producir ya, con la mascota todavía en el cubículo (migración 155).
   const [soloAnticipados, setSoloAnticipados] = useState(false)
   const [soloCompras,     setSoloCompras]     = useState(false)
+  // Recordatorios ya entregados y planta pendiente (migr. 271).
+  const [soloParcial,     setSoloParcial]     = useState(false)
   // Solo los Compets con restos cálcicos contratados (REPORTE ORBIT 2026-11-25).
   // `restos` = filas de /produccion/restos-calcicos; null = aún sin cargar,
   // false = no se pudo leer (ver cargarRestosCalcicos).
@@ -1270,7 +1302,7 @@ export default function Produccion() {
   async function cargarDatos() {
     try {
       if (primeraCarga.current) setLoading(true)
-      const [{ data: recs }, { data: per }, { data: maq }] = await Promise.all([
+      const [{ data: recsBase }, { data: per }, { data: maq }, parciales] = await Promise.all([
         db.from('servicio_recordatorios')
           .select(`
             *,
@@ -1289,8 +1321,10 @@ export default function Produccion() {
           .order('created_at', { ascending: false }),
         db.from('personal').select('id, nombre, apellido, activo').eq('activo', true).order('nombre'),
         db.from('maquinas_produccion').select('*').eq('activo', true).order('nombre'),
+        cargarParciales(),
       ])
-      setRecordatorios(recs || [])
+      const recs = unirPorId(recsBase, parciales)
+      setRecordatorios(recs)
       // Estado de pago: solo de los servicios que tienen adicionales en el tablero
       // (los del plan se pagan con el plan). Informativo: si falla, el tablero sigue.
       idsConPagoRef.current = [...new Set((recs || []).filter(r => r.origen === 'ADICIONAL').map(r => r.servicio_id))]
@@ -1387,7 +1421,7 @@ export default function Produccion() {
       .in('estado', ['PENDIENTE', 'EN_PROCESO', 'LISTO'])
       .gte('servicios.fecha_ingreso', FECHA_CORTE)
       .order('created_at', { ascending: false })
-    setRecordatorios(recsNuevos || [])
+    setRecordatorios(unirPorId(recsNuevos, await cargarParciales()))
   }
 
   function handleSaved(updatedItem) {
@@ -1437,9 +1471,11 @@ export default function Produccion() {
   // Especie de planta: igual, solo con la lista en mano. Con los dos filtros
   // encendidos quedan las tarjetas que cumplen ambos.
   const filtroPlantaIds = plantasCompets ? idsDeEspecie(plantasCompets, filtroPlanta) : null
-  const soloServicios = filtroRestosIds && filtroPlantaIds
-    ? new Set([...filtroRestosIds].filter(id => filtroPlantaIds.has(id)))
-    : (filtroRestosIds || filtroPlantaIds)
+  const idsParcial = new Set(recordatorios.filter(r => r.estado !== 'NA' && faltaPlanta(r.servicios)).map(r => String(r.servicio_id)))
+  const filtrosIds = [filtroRestosIds, filtroPlantaIds, soloParcial ? idsParcial : null].filter(Boolean)
+  const soloServicios = filtrosIds.length
+    ? new Set([...filtrosIds[0]].filter(id => filtrosIds.every(f => f.has(id))))
+    : null
 
   // Tipos de recordatorio presentes en los ítems cargados (para el filtro)
   const recOpciones = [...new Map(
@@ -1559,6 +1595,22 @@ export default function Produccion() {
                 style={soloAnticipados ? { background: '#059669', borderColor: 'transparent' } : { borderColor: 'rgba(30,80,40,0.15)' }}>
                 <Zap size={13} />
                 Anticipados
+              </button>
+
+              {/* Compostajes en dos entregas (migr. 271). Al encenderlo muestra todos
+                  los estados: la planta puede ir «en proceso» y no se vería. */}
+              <button
+                onClick={() => { if (!soloParcial) setFiltroEstado('todos'); setSoloParcial(v => !v) }}
+                title={soloParcial
+                  ? 'Mostrando solo los compostajes con la planta pendiente — clic para ver todos'
+                  : 'Mostrar solo los compostajes con los recordatorios entregados y la planta pendiente'}
+                className={`flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-bold border transition-all ${soloParcial ? 'text-white border-transparent shadow-sm' : 'text-ink2 bg-white hover:bg-surface2'}`}
+                style={soloParcial ? { background: '#065F46', borderColor: 'transparent' } : { borderColor: 'rgba(30,80,40,0.15)' }}>
+                <Truck size={13} />
+                Entrega parcial
+                {idsParcial.size > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${soloParcial ? 'bg-white/25' : 'bg-[#D1FAE5] text-[#065F46]'}`}>{idsParcial.size}</span>
+                )}
               </button>
 
               {/* Compets con recuperación y devolución de restos cálcicos
