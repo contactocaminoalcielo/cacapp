@@ -56,7 +56,9 @@ El enlace usa un código propio de 32 hex (no `codigo_fotos`, que abre el portal
 **Solo la planta** (`soloPlanta`): compostaje individual sin ninguna pieza que lleve fotos («Compets sin
 recordatorios»). Recorrido propio de 5 pasos (`ETAPAS_PLANTA`: 1, 4, 5, 6, 7), con plantillas propias en
 `SEGUIMIENTO_RECORDATORIOS.plantilla.planta`. Sin ellas aprobadas esas familias no reciben avisos. La etapa 1
-no se avisa. Si agregan algo con fotos, pasan solas al recorrido normal.
+no se avisa. Entran solas al empezar el compostaje, sin necesitar `fecha_imagenes_recibidas`; las que ya
+estaban listas no entran. Si agregan algo con fotos, su línea de tiempo se borra (mientras no se les haya
+avisado nada) y entran de nuevo cuando lleguen las fotos, con su confirmación y su plazo.
 
 La respuesta es una lista blanca: mascota, etapas, fechas, plazo y lo de abajo.
 
