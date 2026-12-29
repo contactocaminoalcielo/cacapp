@@ -22,6 +22,8 @@ import { quitarItemServicio, precioSugeridoItem, recategorizacionesPorServicio, 
 import RecatBadges from '@/components/RecatBadges'
 import { textoCambioRango } from '@/lib/recategorizacion'
 import HistorialValor from '@/components/servicio/HistorialValor'
+import CorregirTransporte from '@/components/servicio/CorregirTransporte'
+import { notasConTransporte } from '@/lib/transporte'
 import { esAliadoVip, VipStar, VipBadge, VIP_ORO } from '@/components/servicio/VipAliado'
 import { recargoPrioridadDesamparado, planComisiona, aplicarRecalculoPorPeso, comisionInconsistente, volumenMesAliado, COLS_CONSISTENCIA_COMISION } from '@/lib/precios'
 import { precioAngelRespaldo } from '@/lib/rangosPeso'
@@ -2291,6 +2293,19 @@ export default function Kanban() {
     } finally {
       setGuardandoPrio(false)
     }
+  }
+
+  // El transporte ya quedó corregido en la base: refresca la tarjeta y el modal.
+  // `editEstadoPago` y `editNotas` también: guardarCambios los compara contra
+  // `selected` y, si se quedan con lo viejo, desharía la corrección al guardar.
+  function transporteCorregido(servicioId, upd, linea, novedad) {
+    const { valor_transporte, ...resto } = upd
+    setServicios(prev => prev.map(s => s.servicio_id === servicioId ? { ...s, ...resto } : s))
+    setSelected(prev => prev?.servicio_id === servicioId ? { ...prev, ...resto } : prev)
+    setDetalle(prev => prev ? { ...prev, valor_transporte, valor_total: resto.valor_total } : prev)
+    setEditEstadoPago(resto.estado_pago)
+    setEditNotas(prev => notasConTransporte(prev, linea) || '')
+    if (novedad) setNovedades(prev => [...prev, novedad])
   }
 
   async function agregarAdicional() {
@@ -5074,6 +5089,18 @@ export default function Kanban() {
                     </div>
                   )
                 })()}
+
+                {/* ── Corregir moto/camioneta o tarifa fuera de Bogotá ── */}
+                {(esAdmin || rol === 'COORDINADOR') && selected.estado !== 'CANCELADO' && detalle && (
+                  <CorregirTransporte
+                    key={selected.servicio_id}
+                    servicioId={selected.servicio_id}
+                    transporteActual={detalle.valor_transporte}
+                    tarifas={tarifasTransporte}
+                    actorId={personalData?.id}
+                    onGuardado={(upd, linea, nov) => transporteCorregido(selected.servicio_id, upd, linea, nov)}
+                  />
+                )}
 
                 {/* ── Cambiar plan (solo COORDINADOR / ADMIN) ── */}
                 {(esAdmin || rol === 'COORDINADOR') && !['CANCELADO','ENTREGADO'].includes(selected.estado) && detalle && (

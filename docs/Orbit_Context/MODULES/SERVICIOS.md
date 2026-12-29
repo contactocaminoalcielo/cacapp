@@ -62,3 +62,10 @@ Filtrar con `.not('codigo', 'in', '(BRONCE,PLATA,ORO_EXCLUSIVO,DIAMANTE,VITALICI
 ## Riesgos
 - Cambios de estado sin auditoría generan pérdida de control operativo.
 - El campo `responsable_id` en servicios y `tecnico_id` en recogidas pueden diferir — ambos deben mantenerse sincronizados.
+
+## Corregir el transporte de un servicio ya creado
+Tablero → detalle del servicio → **«Corregir transporte»** (`components/servicio/CorregirTransporte.jsx`, cuentas en `lib/transporte.js`). Solo COORDINADOR/ADMIN; no aparece en cancelados.
+- Se elige la tarifa y Moto / Camioneta / No cobrar, con motivo obligatorio.
+- `valor_total` se mueve **solo por la diferencia** de `valor_transporte`; plan, adicionales y comisión no se tocan. Recalcula `estado_pago`, la línea de las notas y deja novedad con traza `CORRECCION`.
+- No deja corregir si el servicio está en un cuadre **CERRADO** ni si `valor_transporte` es NULL (histórico sin dato). Si el cuadre está en BORRADOR hay que regenerarlo. El recibo ya emitido no cambia.
+- La tarifa elegida no cambia `ciudad_recogida`; eso se edita en Gestión.
