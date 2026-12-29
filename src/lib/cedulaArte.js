@@ -197,7 +197,18 @@ export function ranuraDe(cara, clave) {
   return String(cara).startsWith('mini-') ? 'mini' : 'cara'
 }
 
-/** `{ ranura: { original, recorte } }` con solo lo que se entiende. `null` si queda vacío. */
+/**
+ * En qué parte de la foto original va el recorte hecho a mano: { x, y, w, h } de
+ * 0 a 1. Con eso el editor de recorte sigue desde donde quedó. `null` si no sirve.
+ */
+export function limpiarEncuadre(e) {
+  if (!e || typeof e !== 'object') return null
+  const [x, y, w, h] = ['x', 'y', 'w', 'h'].map(k => Math.round(Number(e[k]) * 1e5) / 1e5)
+  if (![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.001 || y + h > 1.001) return null
+  return { x, y, w, h }
+}
+
+/** `{ ranura: { original, recorte, encuadre } }` con solo lo que se entiende. `null` si queda vacío. */
 export function limpiarFotos(crudo) {
   if (!crudo || typeof crudo !== 'object') return null
   const out = {}
@@ -206,7 +217,8 @@ export function limpiarFotos(crudo) {
     if (!f || typeof f !== 'object') continue
     const original = typeof f.original === 'string' ? f.original.trim().slice(0, 600) : ''
     const recorte = typeof f.recorte === 'string' ? f.recorte.trim().slice(0, 600) : ''
-    if (original || recorte) out[r] = { ...(original ? { original } : {}), ...(recorte ? { recorte } : {}) }
+    const encuadre = original && recorte ? limpiarEncuadre(f.encuadre) : null
+    if (original || recorte) out[r] = { ...(original ? { original } : {}), ...(recorte ? { recorte } : {}), ...(encuadre ? { encuadre } : {}) }
   }
   return Object.keys(out).length ? out : null
 }

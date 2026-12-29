@@ -43,13 +43,13 @@ CREATE TABLE clientes(id_cliente uuid primary key default gen_random_uuid(), nom
 CREATE TABLE mascotas(id_mascota uuid primary key default gen_random_uuid(), nombre text, cliente_id uuid);
 CREATE TABLE planes(id uuid primary key default gen_random_uuid(), codigo text, tipo_proceso varchar);
 CREATE TABLE servicios(id uuid primary key default gen_random_uuid(), mascota_id uuid, plan_id uuid, estado varchar,
-  recordatorios_anticipados boolean, fecha_imagenes_recibidas date, fecha_listo timestamptz, fecha_entrega_real date,
+  recordatorios_anticipados boolean, fecha_imagenes_recibidas date, fecha_listo timestamptz, fecha_entrega_real date, entrega_parcial_en timestamptz,
   updated_at timestamptz default now() - interval '1 day');
 CREATE TABLE recordatorios(id uuid primary key default gen_random_uuid(), nombre text, categoria varchar, recolecta_tecnico boolean, nombre_cliente text, requiere_imagen boolean);
 CREATE TABLE servicio_recordatorios(id uuid primary key default gen_random_uuid(), servicio_id uuid, recordatorio_id uuid, origen varchar default 'PLAN', estado varchar default 'PENDIENTE',
   cantidad int default 1, entregado_anticipado boolean, imagen_cliente_url text, imagenes_cliente_urls text[]);
 CREATE TABLE entregas(id uuid primary key default gen_random_uuid(), servicio_id uuid unique, estado varchar, tomada_en timestamptz,
-  aceptada_en timestamptz, fecha_realizada date, hora_realizada time, foto_entrega_url text);
+  aceptada_en timestamptz, fecha_realizada date, hora_realizada time, foto_entrega_url text, es_parcial boolean default false, created_at timestamptz default now());
 CREATE TABLE festivos(fecha date primary key, nombre text, ausencia_id uuid);
 INSERT INTO festivos SELECT d, 'Receso', '00000000-0000-0000-0000-000000000001' FROM generate_series((now() AT TIME ZONE 'America/Bogota')::date + 3, (now() AT TIME ZONE 'America/Bogota')::date + 5, '1 day') d;
 CREATE FUNCTION fn_hoy_bogota() RETURNS date LANGUAGE sql AS $$ SELECT (now() AT TIME ZONE 'America/Bogota')::date $$;
@@ -242,6 +242,30 @@ await prueba('solo la planta: ni fotos ni diseño; avisa con su propio texto y s
   assert.deepEqual(t.envios.map(e => e.plantillaNombre), ['seguimiento_planta_4_lista'])
   assert.match(t.envios[0].mensaje, /compostaje de Negra[^]*su planta ya está lista/)
   await cfg('plantilla', PLANTILLAS)
+})
+await prueba('la planta entra sin fecha de fotos; la que ya está lista no; si agrega fotos, vuelve a empezar', async () => {
+  const planta = (mas = {}) => nuevo({ items: ['Planta compostaje'], plan: 'COMPETS', estado: 'EN_PROCESO', fotos: null, ...mas })
+  const [a, lista, parada] = [await planta(), await planta({ estado: 'LISTO' }), await planta({ estado: 'CANCELADO' })]
+  const conFotos = await nuevo({ items: ['Planta compostaje', 'Retablo'], plan: 'COMPETS', estado: 'EN_PROCESO', fotos: null })
+  await job(); await job()
+  assert.deepEqual(await avisos(a), { 1: 'OMITIDO' }); assert.equal((await pagina(a)).planta, true)
+  for (const x of [lista, parada, conFotos]) assert.equal(await codigo(x), undefined)
+  assert.equal(t.envios.length, 0)
+  // Agrega un recordatorio con fotos: sale, y al llegar las fotos entra como todas.
+  await q(`INSERT INTO servicio_recordatorios(servicio_id,recordatorio_id) SELECT $1,id FROM recordatorios WHERE nombre='Retablo'`, [a])
+  await job(); assert.equal(await codigo(a), undefined)
+  assert.equal(await iniciarSeguimiento({ servicioId: a, plazo: null }), true)
+  assert.deepEqual(salieron(), [1]); assert.equal((await pagina(a)).planta, false)
+  // Lo mismo si las fotos llegan antes de que pase el job.
+  const b = await planta(); await job()
+  await q(`INSERT INTO servicio_recordatorios(servicio_id,recordatorio_id) SELECT $1,id FROM recordatorios WHERE nombre='Retablo'`, [b])
+  assert.equal(await iniciarSeguimiento({ servicioId: b, plazo: null }), true)
+  assert.deepEqual(salieron(), [1, 1])
+  // Si ya se le avisó de su planta, el enlace que tiene no se borra.
+  const c = await planta(); await job()
+  await q(`INSERT INTO seguimiento_avisos(servicio_id,etapa,estado) VALUES ($1,4,'ENVIADO')`, [c])
+  await q(`INSERT INTO servicio_recordatorios(servicio_id,recordatorio_id) SELECT $1,id FROM recordatorios WHERE nombre='Retablo'`, [c])
+  await job(); assert.ok(await codigo(c))
 })
 await prueba('la lista de /automatizaciones: consulta válida, sin las etapas saltadas', async () => {
   const s = await nuevo(); await abrir(s); await serv(s, 'LISTO'); await espera(s); await job()

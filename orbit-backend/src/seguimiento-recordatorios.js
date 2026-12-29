@@ -82,6 +82,28 @@ const LECTURA = `
                         ORDER BY (x.parcial AND en.es_parcial) DESC, en.created_at DESC LIMIT 1) e ON true
     LEFT JOIN public.seguimiento_recordatorios sg ON sg.servicio_id = s.id`
 
+// Espejo de `soloPlanta` (reglas) en SQL, para el servicio `s` con su plan `p`.
+const PIEZAS_DE_S = `FROM public.servicio_recordatorios sr JOIN public.recordatorios r ON r.id = sr.recordatorio_id
+  WHERE sr.servicio_id = s.id AND sr.origen <> 'REMOVIDO' AND sr.estado <> 'NA'
+    AND r.recolecta_tecnico IS NOT TRUE AND r.categoria IN ('fisico', 'digital')`
+const SOLO_PLANTA = `(p.tipo_proceso = 'COMPOSTAJE_INDIVIDUAL'
+  AND EXISTS (SELECT 1 ${PIEZAS_DE_S} AND r.nombre ILIKE 'planta compostaje%')
+  AND NOT EXISTS (SELECT 1 ${PIEZAS_DE_S} AND r.requiere_imagen))`
+const MOTIVO_PLANTA = 'Solo recibe la planta: no envía fotografías'
+
+/**
+ * Entró por su planta y después agregó algo con fotos: se borra su línea de tiempo
+ * (nadie tiene ese enlace: solo si no se le ha avisado nada) para que entre de nuevo
+ * cuando lleguen las fotos, con su confirmación y su plazo.
+ */
+const soltarPlantas = (servicioId = null) => pool.query(
+  `DELETE FROM public.seguimiento_recordatorios g
+    USING public.servicios s LEFT JOIN public.planes p ON p.id = s.plan_id
+    WHERE s.id = g.servicio_id AND ($1::uuid IS NULL OR s.id = $1::uuid)
+      AND EXISTS (SELECT 1 FROM public.seguimiento_avisos a WHERE a.servicio_id = s.id AND a.etapa = 1 AND a.motivo = $2)
+      AND NOT EXISTS (SELECT 1 FROM public.seguimiento_avisos a WHERE a.servicio_id = s.id AND a.estado <> 'OMITIDO')
+      AND NOT ${SOLO_PLANTA}`, [servicioId, MOTIVO_PLANTA])
+
 const leer = async (donde, params) => (await pool.query(`${LECTURA} ${donde}`, params)).rows
 
 /**
@@ -229,6 +251,7 @@ export async function iniciarSeguimiento({ servicioId, plazo = null }) {
   if (soloPlanta(previo)) return false
   // Sin plazo solo hay una frase cierta: la del compostaje que recibe al final.
   if (!plazo && previo.tipo_proceso !== 'COMPOSTAJE_INDIVIDUAL') return false
+  await soltarPlantas(servicioId)
 
   await pool.query(
     `INSERT INTO public.seguimiento_recordatorios (servicio_id, plazo) VALUES ($1, $2)
@@ -262,6 +285,21 @@ export async function jobSeguimientoRecordatorios({ dryRun = false } = {}) {
     const { rowCount: interrumpidos } = await pool.query(
       `UPDATE public.seguimiento_avisos SET estado = 'ERROR', error = $1, updated_at = now()
         WHERE estado = 'ENVIANDO' AND updated_at < now() - interval '30 minutes'`, [INTERRUMPIDO])
+
+    // Los que solo reciben la planta no envían fotos: entran apenas empieza su
+    // compostaje. Los que ya estaban listos no, para no avisarles tarde.
+    await soltarPlantas()
+    await pool.query(
+      `WITH nuevos AS (
+         INSERT INTO public.seguimiento_recordatorios (servicio_id)
+         SELECT s.id FROM public.servicios s JOIN public.planes p ON p.id = s.plan_id
+          WHERE s.estado IN ('EN_CUARTO_FRIO', 'EN_PROCESO', 'EN_PRODUCCION')
+            AND s.updated_at < now() - interval '10 minutes'
+            AND ${SOLO_PLANTA}
+         ON CONFLICT (servicio_id) DO NOTHING
+         RETURNING servicio_id)
+       INSERT INTO public.seguimiento_avisos (servicio_id, etapa, estado, motivo)
+       SELECT servicio_id, 1, 'OMITIDO', $1 FROM nuevos`, [MOTIVO_PLANTA])
 
     // Fotos que no entraron por el portal (las cargó el equipo) o servicios que
     // ganaron un físico después. Su etapa 1 queda OMITIDA: no se le confirma a la

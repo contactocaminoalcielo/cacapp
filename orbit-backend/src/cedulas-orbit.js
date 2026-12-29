@@ -164,7 +164,7 @@ export async function leerCedula(compraId, itemId) {
 }
 
 /**
- * POST /cedulas/:compraId/items/:itemId/fotos — { ranura, original?, recorte?, quitar? }
+ * POST /cedulas/:compraId/items/:itemId/fotos — { ranura, original?, recorte?, encuadre?, quitar? }
  * Cambia UNA ranura de fotos (`cara`, `mini`, `huella`, `qr`): coordinación sube
  * otra foto, vuelve a recortar o carga una ya recortada. `quitar: true` la vacía
  * (la mini vuelve a usar la foto de la cara; la huella, la del diseño; el QR, el
@@ -208,6 +208,9 @@ export async function guardarFotos(req, res) {
       fotos[b.ranura] = original
         ? { original, ...(recorte ? { recorte } : {}) }
         : { ...(fotos[b.ranura] || {}), recorte }
+      // Solo el recorte hecho a mano trae encuadre; con cualquier otro, el viejo ya no aplica.
+      delete fotos[b.ranura].encuadre
+      if (recorte && b.encuadre) fotos[b.ranura].encuadre = b.encuadre   // lo valida `limpiarFotos`
     }
     const limpias = limpiarFotos(fotos)
     const { rows: [it] } = await client.query(

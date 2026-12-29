@@ -29,7 +29,7 @@ export const guardarAjustesCedula = (compraId, itemId, ajustes) =>
 
 /**
  * Cambia UNA ranura de fotos de la cédula (`cara`, `mini`, `huella`, `qr`).
- * `cuerpo`: { ranura, original?, recorte?, quitar? } — rutas ya subidas al bucket.
+ * `cuerpo`: { ranura, original?, recorte?, encuadre?, quitar? } — rutas ya subidas al bucket.
  */
 export const guardarFotoCedula = (compraId, itemId, cuerpo) =>
   orbitApi(`/cedulas/${compraId}/items/${itemId}/fotos`, { method: 'POST', body: cuerpo })
@@ -43,14 +43,15 @@ const POR_QUE_NO = {
 /**
  * Le quita el fondo a una foto en el propio servidor y devuelve el PNG.
  * `modo`: '' = solo la carita · 'completo' = el cuerpo entero (o la huella).
+ * `marco`: el PNG vuelve del tamaño de la foto, para montarlo en el editor de recorte.
  * Lanza con un mensaje para mostrar.
  */
-export async function recortarEnOrbit(blob, modo = '') {
+export async function recortarEnOrbit(blob, modo = '', marco = false) {
   const { data: { session } } = await db.auth.getSession()
   if (!session?.access_token) throw new Error('Sesión expirada — vuelve a iniciar sesión')
   let res
   try {
-    res = await fetch(`${BASE}/cedulas/recorte${modo ? `?modo=${modo}` : ''}`, {
+    res = await fetch(`${BASE}/cedulas/recorte?${new URLSearchParams({ ...(modo ? { modo } : {}), ...(marco ? { marco: '1' } : {}) })}`, {
       method: 'POST', body: blob, signal: AbortSignal.timeout(90000),
       headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/octet-stream' },
     })
