@@ -4,10 +4,11 @@ En el diseño de la cédula la mascota va RECORTADA: solo la carita, sin fondo.
 Eso se hacía a mano en Illustrator y era el único paso manual que quedaba
 (David, 27-nov-2026: «Que lo haga Orbit»).
 
-Dos pasos:
-  1. Quitar el fondo (rembg, modelo en el propio servidor).
-  2. Quedarse con la carita: si la foto trae cuerpo, se corta por debajo del
-     collar con una curva suave, como el corte del diseño.
+Pasos (el porqué de cada uno, en `carita.py`):
+  1. Ubicar a la mascota y sus ojos, nariz y cuello.
+  2. Quitar el fondo (rembg, modelo en el propio servidor).
+  3. Quedarse con la carita: se corta por debajo del collar con una curva suave,
+     como el corte del diseño, sin tocar ojos ni nariz.
 
 ⚠️ Un recorte malo es PEOR que ninguno: sale impreso. Por eso:
   · si el modelo no encuentra a la mascota (o se queda con todo), se responde
@@ -29,6 +30,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
+
+import carita as cara
 
 MODELO = os.environ.get('RECORTE_MODELO', 'isnet-general-use')
 PUERTO = int(os.environ.get('PORT', '8789'))
@@ -111,8 +114,10 @@ def carita(img: Image.Image, completo: bool = False):
     Es lo que sirve para la huella o patica, y para cuando coordinación pide
     «recortar de nuevo» con el cuerpo entero (David, 30-nov-2026).
 
-    Devuelve (imagen, tipo) con tipo 'carita' (se cortó el cuerpo) o 'completo'
-    (la foto ya era de la cara). None si no hay una mascota clara que recortar.
+    Solo decide cuando no se le reconoce la cara (ver `silueta_mascota`).
+    Devuelve (imagen, tipo, (x, y)) con tipo 'carita' (se cortó el cuerpo) o
+    'completo' (la foto ya era de la cara) y dónde iba en la foto. None si no hay
+    una mascota clara que recortar.
     """
     a = np.asarray(img.getchannel('A'))
     m = a > 128
@@ -165,8 +170,7 @@ def carita(img: Image.Image, completo: bool = False):
         alfa = alfa * suave
     alfa = fundir_marco(alfa, lados)
     rec.putalpha(Image.fromarray(np.clip(alfa, 0, 255).astype(np.uint8)))
-    rec.thumbnail((LADO_SALIDA, LADO_SALIDA), Image.LANCZOS)
-    return rec, ('carita' if cortar else 'completo')
+    return rec, ('carita' if cortar else 'completo'), (x0, y0)
 
 
 def abrir_foto(datos: bytes):
@@ -319,14 +323,141 @@ def analizar_altar(img, rgba, memopet=False):
     return sujeto
 
 
-def recortar(datos: bytes, completo: bool = False):
-    """Bytes de una foto → (PNG con transparencia, tipo) o None."""
-    r = carita(segmentar(datos), completo)
-    if r is None:
+def _alfa(img, caja=None):
+    """Silueta 0-255 (float32) del tamaño de `img`, mirando solo dentro de `caja`."""
+    from rembg import remove
+    x0, y0, x1, y1 = caja or (0, 0, img.width, img.height)
+    m = remove(img.crop((x0, y0, x1, y1)), session=sesion(), only_mask=True, post_process_mask=True)
+    alfa = np.zeros((img.height, img.width), np.float32)
+    alfa[y0:y1, x0:x1] = np.asarray(m.convert('L'), np.float32)
+    return alfa
+
+
+def _opcional(que, fn, *args):
+    """Detector y rasgos ayudan, pero sin ellos el recorte de siempre sigue."""
+    try:
+        return fn(*args)
+    except Exception as e:
+        print(f'[recorte] sin {que}: {type(e).__name__}', flush=True)
         return None
-    rec, tipo = r
+
+
+def _sirve(alfa):
+    return .03 <= float((alfa > 128).mean()) <= .97
+
+
+def _caja_de(alfa, desde=128):
+    m = alfa > desde
+    y, x = np.flatnonzero(m.any(axis=1)), np.flatnonzero(m.any(axis=0))
+    return (int(x[0]), int(y[0]), int(x[-1]) + 1, int(y[-1]) + 1) if len(y) else None
+
+
+def _fundir_salvo_cara(alfa, r):
+    """`fundir_marco` en todo el cuadro, sin que el desvanecido llegue a la cara.
+
+    En un primer plano el marco pasa junto a la frente: fundir el 22 % de la foto
+    borraba los ojos. El tramo se acorta hasta donde empieza la cara.
+    """
+    m, (h, w) = alfa > 128, alfa.shape
+    f = np.ones((h, w), np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    puntos, u = np.array([*r['ojos'], r['nariz']]), r['medida']
+    for toca, distancia, libre in (
+        (m[:3].any(axis=0).mean(), yy, puntos[:, 1].min()),
+        (m[-3:].any(axis=0).mean(), h - 1 - yy, h - puntos[:, 1].max()),
+        (m[:, :3].any(axis=1).mean(), xx, puntos[:, 0].min()),
+        (m[:, -3:].any(axis=1).mean(), w - 1 - xx, w - puntos[:, 0].max()),
+    ):
+        if toca > TOCA_MARCO / 2:
+            tramo = min(.5 * u, max(2., float(libre) - .6 * u))
+            f *= _escalon(distancia / tramo)
+    return alfa * f
+
+
+def silueta_mascota(img, completo=False):
+    """(alfa 0-255 del tamaño de la foto, tipo). None si no hay nada que recortar.
+
+    tipo: 'carita' · 'completo' · 'ovalo' (primer plano: no había fondo que
+    separar) · None (no se vio la cara: que decida el contorno, con `carita`).
+    """
+    mascota, persona = _opcional('detector', cara.buscar_mascota, img) or (None, False)
+    if persona and not mascota and not completo:
+        # Solo se ve a la gente: recortar aquí dejaría a la familia en la cédula.
+        return None
+    if mascota:
+        zona = cara.ampliar(mascota, img, .10)
+        alfa = _alfa(img, zona)
+        # Si llena el cuadro, el modelo pierde pelo claro y orejas: se suma lo que
+        # ve en la foto entera, solo dentro de la zona de la mascota.
+        x0, y0, x1, y1 = zona
+        if (x1 - x0) * (y1 - y0) > .30 * img.width * img.height:
+            alfa[y0:y1, x0:x1] = np.maximum(alfa, _alfa(img))[y0:y1, x0:x1]
+        elif not (alfa > 128).any():
+            alfa = _alfa(img)
+    else:
+        alfa = _alfa(img)
+    caja = mascota or (None if persona else _caja_de(alfa))
+    r = _opcional('rasgos', lambda: cara.buscar_rasgos(img, caja, pose_altar())) if caja else None
+    if r is None:
+        # Sin cara a la vista (una patica, de espaldas): la regla del contorno.
+        return (cara.limpiar(alfa), None) if _sirve(alfa) else None
+
+    if not cara.ve_la_cara(cara.limpiar(alfa, r), r):
+        # El modelo de fondo se quedó con otra cosa: se le muestra solo la cabeza.
+        x, y = r['centro']
+        d = 4.2 * r['medida']
+        alfa = np.maximum(alfa, _alfa(img, cara.ampliar((x - d, y - d, x + d, y + d), img, 0)))
+    vio = cara.ve_la_cara(cara.limpiar(alfa, r), r)
+    alfa = cara.limpiar(alfa, r)
+    cabeza = cara.zona_cabeza(alfa.shape, r)
+    # Sin fondo separado (primer plano) o la cara no quedó: un óvalo, nunca la foto cruda.
+    lleno = float((alfa[cabeza > .3] > 128).mean()) > .97
+    if not vio or (lleno and not _sirve(alfa)):
+        return _fundir_salvo_cara(cara.ovalo_cara(alfa.shape, r) * 255., r), 'ovalo'
+    lado = max(6. * r['medida'], 1) if not completo else max(img.size)
+    alfa = borde_suave(alfa, lado * BORDE_CARITA)
+    if not completo:
+        alfa = alfa * cabeza
+    alfa = _fundir_salvo_cara(alfa, r)
+    alfa = np.maximum(alfa, cara.proteger(alfa.shape, r) * 255.)
+    return cara.limpiar(alfa, r), ('completo' if completo else 'carita')
+
+
+def recortar(datos: bytes, completo: bool = False, marco: bool = False):
+    """Bytes de una foto → (PNG con transparencia, tipo) o None.
+
+    `marco=True`: el PNG sale del tamaño de la foto, sin ajustarlo a la mascota.
+    Lo usa el editor de Orbit para montar la silueta sobre la original.
+    """
+    img = abrir_foto(datos)
+    img.thumbnail((LADO_ENTRADA, LADO_ENTRADA), Image.LANCZOS)
+    with turno:
+        s = silueta_mascota(img, completo)
+    if s is None:
+        return None
+    alfa, tipo = s
+    rec = img.convert('RGBA')
+    rec.putalpha(Image.fromarray(np.clip(alfa, 0, 255).astype(np.uint8)))
+    if tipo is None:
+        r = carita(rec, completo)
+        if r is None:
+            return None
+        trozo, _, donde = r
+        tipo = 'completo' if completo else 'revisar'
+        rec = Image.new('RGBA', img.size)
+        rec.paste(trozo, donde)
+        # Bajo lo transparente queda la foto: el editor deja recuperarla.
+        alfa = np.asarray(rec.getchannel('A'))
+        rec = img.convert('RGBA')
+        rec.putalpha(Image.fromarray(alfa))
+    if not marco:
+        caja = _caja_de(np.asarray(rec.getchannel('A')), 8)
+        if caja is None:
+            return None
+        rec = rec.crop(caja)
+        rec.thumbnail((LADO_SALIDA, LADO_SALIDA), Image.LANCZOS)
     salida = io.BytesIO()
-    rec.save(salida, format='PNG', optimize=True)
+    rec.save(salida, format='PNG', optimize=not marco)
     return salida.getvalue(), tipo
 
 
@@ -347,6 +478,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         # /recortar            → la carita (corta el cuerpo si lo hay)
         # /recortar?modo=completo → solo quita el fondo
+        # …&marco=1 → del tamaño de la foto, para el editor de recorte
         ruta, _, consulta = self.path.partition('?')
         if ruta not in ('/recortar', '/encuadre', '/foto-heic'):
             return self._json(404, {'ok': False})
@@ -366,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
             if ruta == '/encuadre':
                 memopet = 'modo=memopet' in consulta.split('&')
                 return self._json(200, {'sujeto': segmentar(datos, para_altar=True, memopet=memopet)})
-            r = recortar(datos, completo)
+            r = recortar(datos, completo, 'marco=1' in consulta.split('&'))
         except Exception as e:  # una foto dañada no puede tumbar el servicio
             print(f'[recorte] fallo: {type(e).__name__}: {e}', flush=True)
             return self._json(422, {'ok': False, 'error': 'imagen'})

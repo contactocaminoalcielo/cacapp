@@ -77,6 +77,29 @@ la plantilla según el tamaño que marcó el cliente (sin marcar, muestra la peq
 - La huella del reverso grande se dejó como parte del arte (misma imagen en los ejemplos).
 - El **PDF de impresión** ya usa este arte — ver «Hoja de impresión».
 
+## Recorte que cuida la cara y editor a mano (29-dic-2026)
+
+David: «está fallando el recorte… que no quite ojos, que no recorte cara y hay unas que incluso
+deja sin recortar; debería dejar acomodar o editar el recorte».
+
+- **Causa:** la carita se deducía solo del contorno. Con la mascota acostada, cargada por alguien
+  o en primer plano, el corte caía sobre la cara, recortaba a la persona o no separaba nada.
+- **Ahora** (`orbit-recorte/carita.py`): ubica a la mascota (YOLOX), sus ojos, nariz y cuello
+  (AP-10K), corta alrededor de la cabeza y vuelve intocables ojos y nariz. Si no hay fondo que
+  separar, sale un óvalo. Si solo se ve gente, no recorta (422) y queda para hacerlo a mano.
+- **Modelos en el volumen `recorte_models`:** `/models/ap10k.onnx` (ya estaba, ver ALTAR_STUDIO) y
+  **`/models/yolox.onnx`** (nuevo; el mismo de Orbit Cine, se verifica su SHA-256). Sin ellos
+  funciona, pero con menos tino: el log dice «sin detector» o «sin rasgos».
+- **Editor** (`EditorRecorte.jsx`, Ajustar › Foto › «Editar el recorte a mano»): sobre la foto
+  original, pincel para devolver o borrar, óvalo, acercar, deshacer y vista en la cédula. Pide
+  `/cedulas/recorte?marco=1` (PNG del tamaño de la foto). Guarda `encuadre` {x,y,w,h} en
+  `cedula_fotos` para seguir desde donde quedó. No necesita migración.
+- **Orden al desplegar:** modelo + `orbit-recorte`, luego backend, y el frontend de último (con un
+  backend viejo, `marco` se ignora y la silueta saldría corrida en el editor).
+- Los recortes ya guardados no cambian solos: «Recortar: solo la carita» en cada uno.
+- Probado con 28 fotos de perros en local; ⏳ falta con gatos y con fotos reales de cédulas.
+- Pruebas: `python -m unittest test_carita test_altar` en `orbit-recorte/`.
+
 ## Recorte automático de la foto (27-nov-2026)
 
 David: «Que lo haga Orbit». En el diseño la mascota va recortada (solo la carita, sin fondo);

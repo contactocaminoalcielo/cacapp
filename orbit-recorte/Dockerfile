@@ -16,7 +16,7 @@ WORKDIR /app
 # sale impreso.
 RUN pip install --no-cache-dir "rembg[cpu]==2.0.88" "pillow-heif==1.9.0"
 
-COPY server.py .
+COPY server.py carita.py ./
 
 EXPOSE 8789
 CMD ["python", "server.py"]

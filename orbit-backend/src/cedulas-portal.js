@@ -199,16 +199,18 @@ export async function recortarFotoCedula({ borrador, imagen, modo = '', traer = 
  * El mismo recorte para coordinación (Ajustar › «Recortar de nuevo»): la ruta
  * ya exige sesión y rol, así que no hay borrador ni tope por pedido.
  */
-export async function recortarInterno({ imagen, modo = '', traer = fetch }) {
+export async function recortarInterno({ imagen, modo = '', marco = false, traer = fetch }) {
   if (!esImagen(imagen) || imagen.length > RECORTE_MAX_BYTES) return no(400, 'imagen')
-  return pedirRecorte({ imagen, modo, traer })
+  return pedirRecorte({ imagen, modo, marco, traer })
 }
 
-async function pedirRecorte({ imagen, modo, traer }) {
+/** `marco`: el PNG vuelve del tamaño de la foto (lo pide el editor de recorte). */
+async function pedirRecorte({ imagen, modo, marco = false, traer }) {
   if (recortando >= RECORTES_A_LA_VEZ) return no(503, 'ocupado')
   recortando++
   try {
-    const r = await traer(`${RECORTE_URL}/recortar${modo === 'completo' ? '?modo=completo' : ''}`, {
+    const q = [modo === 'completo' && 'modo=completo', marco && 'marco=1'].filter(Boolean).join('&')
+    const r = await traer(`${RECORTE_URL}/recortar${q ? `?${q}` : ''}`, {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: imagen,
       signal: AbortSignal.timeout(60000),
     })
@@ -216,7 +218,7 @@ async function pedirRecorte({ imagen, modo, traer }) {
     if (!r.ok) { log(MOD, 'recorte respondió', r.status); return no(503, 'recorte') }
     const png = Buffer.from(await r.arrayBuffer())
     if (png.subarray(0, 4).toString('hex') !== '89504e47') return no(503, 'recorte')
-    return { status: 200, png, tipo: r.headers.get('x-recorte') === 'carita' ? 'carita' : 'completo' }
+    return { status: 200, png, tipo: r.headers.get('x-recorte') || 'completo' }
   } catch (e) {
     log(MOD, 'recorte no disponible:', e.message)
     return no(503, 'recorte')

@@ -16,6 +16,7 @@ import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useConfirm } from '@/contexts/ConfirmContext'
+import EditorRecorte from '@/components/cedulas/EditorRecorte'
 import VistaCedula, { NOMBRE_CARA } from '@/components/cedulas/VistaCedula'
 import {
   ARTE, clavesDe, limpiarAjustes, TOPE_MOVER, ESCALA_MIN, ESCALA_MAX, TEXTO_MAX,
@@ -27,7 +28,7 @@ import { descargarCedula, urlFirmada, subirArchivoCompra } from '@/lib/comprasRe
 import { compressImage } from '@/lib/imageUtils'
 import {
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Minus, Plus, RotateCcw, Save, FileDown, Loader2, AlertTriangle,
-  Upload, Scissors, Trash2, RotateCw,
+  Upload, Scissors, Trash2, RotateCw, Brush,
 } from 'lucide-react'
 
 // Lo que se le puede cortar a una imagen, lado por lado (% de su recuadro).
@@ -142,6 +143,7 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
   const [sel, setSel]   = useState(null)
   const [urls, setUrls] = useState({})          // ruta o URL guardada → URL que el navegador puede abrir
   const [ocupado, setOcupado] = useState(false)
+  const [recortar, setRecortar] = useState(null) // foto abierta en el editor de recorte
   const [trabajo, setTrabajo] = useState('')     // qué se le está haciendo a una foto ('' = nada)
 
   function recibir(r) {
@@ -254,15 +256,36 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
       return guardarFotoCedula(compraId, itemId, { ranura, original: originalDe(ranura) || ruta, recorte: ruta })
     })
   }
+  async function bajar(ruta) {
+    const res = await fetch(urls[ruta] || await urlFirmada(ruta))
+    if (!res.ok) throw new Error('No se pudo abrir la foto original.')
+    return res.blob()
+  }
+  /** Abre la foto original para acomodar el recorte a mano. */
+  async function editarRecorte() {
+    const ruta = originalDe(ranura), f = d.fotos?.[ranura]
+    if (!ruta) return
+    setTrabajo('Abriendo la foto…')
+    try {
+      // Reducida como la que se le manda al recorte: así las dos miden igual.
+      const foto = await compressImage(await bajar(ruta), 1600, 0.92)
+      // Lo que ya se había editado; si no se puede abrir, se parte del automático.
+      const antes = f?.recorte && f.encuadre ? await bajar(f.recorte).catch(() => null) : null
+      setRecortar({ ranura, original: ruta, foto, recorte: antes, encuadre: antes ? f.encuadre : null })
+    } catch (e) { await showAlert(e.message, { title: 'No se pudo abrir la foto' }) }
+    finally { setTrabajo('') }
+  }
+  async function guardarRecorte(blob, encuadre) {
+    const recorte = await subir(comoPng(blob))
+    await trasFoto(await guardarFotoCedula(compraId, itemId, { ranura: recortar.ranura, original: recortar.original, recorte, encuadre }))
+    setRecortar(null)
+  }
   /** Vuelve a quitar el fondo desde la foto original. `modo`: '' la carita · 'completo' el cuerpo entero. */
   function recortarDeNuevo(modo) {
     const ruta = ranura && originalDe(ranura)
     if (!ruta) return
     conFoto('Quitando el fondo…', async () => {
-      const url = urls[ruta] || await urlFirmada(ruta)
-      const res = await fetch(url)
-      if (!res.ok) throw new Error('No se pudo abrir la foto original.')
-      const recorte = await subir(comoPng(await recortarEnOrbit(await res.blob(), modo)))
+      const recorte = await subir(comoPng(await recortarEnOrbit(await compressImage(await bajar(ruta), 1600, 0.92), modo)))
       // En la mini sin foto propia, esto le crea la suya a partir de la de la cara.
       return guardarFotoCedula(compraId, itemId, { ranura, original: ruta, recorte })
     })
@@ -405,7 +428,7 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
               <p className="mt-2 text-[12px] text-amber-700 flex items-start gap-1">
                 <AlertTriangle size={13} className="mt-0.5 flex-shrink-0" />
                 {d.fotos?.cara?.original
-                  ? 'La foto está sin recortar: el PDF saldrá con el aviso «NO IMPRIMIR TODAVÍA». Escoge la foto y usa «Recortar de nuevo» o sube una ya recortada.'
+                  ? 'La foto está sin recortar: el PDF saldrá con el aviso «NO IMPRIMIR TODAVÍA». Escoge la foto y usa «Editar el recorte a mano» o «Recortar: solo la carita».'
                   : 'Esta cédula no tiene foto: escoge «Foto» y súbela.'}
               </p>
             )}
@@ -514,6 +537,12 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
                           <input type="file" accept="image/png,image/webp" className="sr-only" onChange={e => { subirRecortada(e.target.files?.[0]); e.target.value = '' }} />
                         </label>
                       )}
+                      {ranura !== 'qr' && originalDe(ranura) && (
+                        <button type="button" onClick={editarRecorte}
+                          className="w-full justify-center px-2.5 py-2 rounded-lg text-[12px] font-semibold border border-[#1A5CD8] bg-[#1A5CD8] text-white hover:bg-[#0B1D4F] flex items-center gap-1">
+                          <Brush size={13} /> Editar el recorte a mano
+                        </button>
+                      )}
                       {ranura !== 'qr' && originalDe(ranura) && (ranura === 'huella' ? (
                         <button type="button" onClick={() => recortarDeNuevo('completo')}
                           className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border border-gray-200 bg-white text-gray-700 hover:border-[#1A5CD8] hover:text-[#1A5CD8] flex items-center gap-1">
@@ -578,6 +607,15 @@ export default function EditorCedula({ compraId, itemId, titulo = '', onClose, o
             )}
           </div>
         </div>
+      )}
+      {recortar && (
+        <EditorRecorte foto={recortar.foto} recorte={recortar.recorte} encuadre={recortar.encuadre}
+          automatico={modo => recortarEnOrbit(recortar.foto, recortar.ranura === 'huella' ? 'completo' : modo, true)}
+          vista={url => (
+            <VistaCedula cara={cara} valores={d.valores} ajustes={aj} qr={d.qr}
+              imagenes={{ ...imagenes, [recortar.ranura]: { url, recortada: true } }} />
+          )}
+          onGuardar={guardarRecorte} onClose={() => setRecortar(null)} />
       )}
     </Modal>
   )

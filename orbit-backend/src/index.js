@@ -302,7 +302,7 @@ app.post('/cedulas/:compraId/items/:itemId/fotos',    requireAuth, rolComprasL, 
 app.post('/cedulas/recorte', requireAuth, rolComprasL,
   express.raw({ type: ['image/*', 'application/octet-stream'], limit: '6mb' }), async (req, res) => {
     try {
-      const r = await recortarInterno({ imagen: req.body, modo: String(req.query.modo || '') })
+      const r = await recortarInterno({ imagen: req.body, modo: String(req.query.modo || ''), marco: req.query.marco === '1' })
       if (r.status !== 200) return res.status(r.status).json(r.body)
       res.set('Content-Type', 'image/png').set('Cache-Control', 'no-store').set('X-Recorte', r.tipo).send(r.png)
     } catch (e) {
