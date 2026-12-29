@@ -4,6 +4,7 @@ import { elaborarAltar, fuenteAltar, reglasAltar } from './altar-agentes.js'
 import { ajustesValidos } from './altar-foto.js'
 import { mesAnioAltar } from './pdf-plantillas/altar.js'
 import { imprimirLote } from './altar-lote.js'
+import { componerHoja } from './studio-retrato.js'
 import { GESTION_STUDIO, IMPRESION_STUDIO, LECTURA_STUDIO } from './studio-permisos.js'
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
@@ -110,6 +111,7 @@ async function terminar(db, p, version, elaborar) {
 }
 
 export async function procesarAltares(db = pool, elaborar = elaborarAltar) {
+  if (process.env.STUDIO_NOCHE_UNICA === 'true') return 0
   for (const p of await pedidos(db,null,null,true)) {
     if (!p.r.fotos.length) continue
     if (p.estado !== 'EN_COLA' && (!p.reglas.automatico || (p.vigente && !p.r.reintentar))) continue
@@ -120,6 +122,13 @@ export async function procesarAltares(db = pool, elaborar = elaborarAltar) {
     }
   }
   return 0
+}
+
+export const tallerAltares = {
+  consultar: async (db, id) => (await pedidos(db,id))[0],
+  reservar,
+  generar: (db, p, version, progreso) => terminar(db,p,version,(r,reglas) =>
+    elaborarAltar(r,{...reglas, humana:true},{progreso})),
 }
 
 // La foto ya está guardada. El aviso solo reduce la espera hasta el próximo sondeo.
@@ -204,7 +213,8 @@ export function rutasAltares(app, auth, rol, db = pool) {
         return res.status(409).json({error:'Alguno de los altares cambió o ya no está aprobado. Actualiza la lista.'})
       if (par[0].r.mascota===par[1].r.mascota)
         return res.status(409).json({error:'Elige dos mascotas distintas.'})
-      const pdf = await imprimirLote(par.map(p => p.r.binario))
+      const pdf = await componerHoja(()=>imprimirLote(par.map(p => p.r.binario)))
+      if (!pdf) return res.status(503).json({error:'Studio está preparando otra pieza. Intenta la hoja cuando termine.'})
       res.set('Content-Disposition','attachment; filename="altares-2.pdf"')
       return res.type('application/pdf').send(pdf)
     } catch (e) {

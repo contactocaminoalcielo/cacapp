@@ -1,6 +1,6 @@
 // Studio › Cola. Lo que hay por diseñar HOY, leído de producción: recordatorios
 // con foto, pendientes o en proceso. El estado físico sigue en Producción.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Camera, CameraOff, Eye, Loader2, RefreshCw, RotateCcw, Wand2 } from 'lucide-react'
 import { piezaDeFila, PIEZAS, tieneFotos, cargarTrabajos, cargarPhotobookPrueba, generarPhotobook, FOTOS_PHOTOBOOK } from '@/lib/studio'
 import { orbitApi } from '@/lib/orbitApi'
@@ -180,7 +180,8 @@ function BotonPrueba({ pieza, dato, abrir, soloLectura }) {
   )
 }
 
-const disponibles = PIEZAS.filter(p => p.etapa === 'disponible').map(p => p.clave)
+const Arte = lazy(() => import('@/components/produccion/ArtePersonalizado'))
+const disponibles = PIEZAS.filter(p => p.etapa === 'disponible' || p.etapa === 'arte').map(p => p.clave)
 
 export default function Cola({ cola, inicial, pedido = null, abrirImpreso = false, abrirHoja = false, pruebaId: pruebaFijada, cargando, error, recargar, onFiltrar, soloLectura = false, puedeImprimir = !soloLectura }) {
   const pruebaId = soloLectura ? null : pruebaFijada
@@ -282,6 +283,9 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
     const pieza = piezaDeFila(fila)
     if (talleres[pieza]) return <BotonPrueba soloLectura={soloLectura} pieza={pieza} dato={talleres[pieza].porId[fila.id]}
       abrir={() => setRevision({ pieza, id: fila.id })} />
+    if (pieza === 'cojin' || pieza === 'portarretrato') return soloLectura
+      ? <Etiqueta>Ver turno nocturno</Etiqueta>
+      : <Suspense fallback="Cargando…"><Arte item={fila} /></Suspense>
     if (pieza !== 'photobook') return <Etiqueta>Próximamente</Etiqueta>
     return <Diseno fila={fila} trabajo={trabajos.porItem[fila.id]} disponible={trabajos.disponible}
       pidiendo={pidiendo === fila.id} alGenerar={soloLectura ? null : () => generar(fila)}
@@ -297,10 +301,8 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
             {directa && !soloLectura ? 'Revisa el encuadre y la luz antes de aprobar el PDF. La generación conserva las fotos originales.'
               : individual ? 'El estado actual puede haber cambiado desde el cierre del turno.'
               : soloLectura ? 'Consulta el estado de los pedidos, las pruebas de diseño y los avisos de los agentes.'
-              : filtro === 'memopet' ? 'El turno automático va de 10 p. m. a 6 a. m. de Bogotá. Para adelantar un pedido, ábrelo y elige «Generar ahora».'
-              : filtro === 'pin' ? 'Con el piloto activo, Studio encuadra la foto elegida por la familia en cuanto la recibe y añade el nombre de la mascota.'
               : filtro === 'photobook' ? 'Orbit genera los tres diseños de 29 fotos entre las 10 p. m. y las 6 a. m. de Bogotá. Elige uno para descargar el PDF de dos páginas con guías de corte.'
-              : 'Revisa las pruebas y descarga los PDF aprobados. En Producción puedes actualizar el estado de cada pedido.'}
+              : 'Los diseños se preparan por mascota, de 10 p. m. a 6 a. m. de Bogotá. Revisa las pruebas antes de imprimir.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

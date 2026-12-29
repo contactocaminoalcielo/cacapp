@@ -219,9 +219,12 @@ export default function InformeNoche({ nombre, irA }) {
           Hola{primerNombre ? ', '+primerNombre : ''}. {resumen}
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => irA('cola')}
+          <button type="button" onClick={() => irA('turno')}
             className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl bg-[#F5C842] px-3.5 text-[13px] font-extrabold text-[#0B1D4F] hover:bg-[#FFDA70] focus-visible:outline-white">
-            Abrir cola <ArrowRight aria-hidden size={15}/>
+            Ver turno por mascota <ArrowRight aria-hidden size={15}/>
+          </button>
+          <button type="button" onClick={() => irA('cola')} className="inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-white/40 px-3 text-[13px] font-bold text-white hover:bg-white/10">
+            Abrir cola de diseños
           </button>
           {informe && <Escuchar key={informe.hasta+informe.texto} texto={informe.texto}/>}
         </div>

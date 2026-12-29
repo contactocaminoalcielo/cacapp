@@ -8,6 +8,8 @@ import {sql,idFor,read,validate,download} from '../src/cine-cola.js'
 import {sql as sqlShort,identify} from './rules.mjs'
 import {supervisor,registrarCanal} from '../src/supervisor-digital.js'
 import {cierreDiario} from './balance.mjs'
+import {atenderTurno} from '../src/cine-turno.js'
+import {ejecutarCalidad} from './turno.mjs'
 import {motivos,revision,fuentes,huella,originalesValidos,candidatas} from './reglas.mjs'
 const cerrar=cierreDiario({read,sql,idFor,sqlShort,identify})
 
@@ -28,6 +30,7 @@ async function canalActual(){
   if(r)listo=r.codigo==='OK'
 }
 const activo=process.env.CALIDAD_ACTIVA==='si' && !!canal
+const unico=process.env.STUDIO_NOCHE_UNICA==='true'
 const servicio=async (id=null,db=pool)=>(await db.query(candidatas,[id])).rows
 async function archivo(file){
   const hash=createHash('sha256')
@@ -153,9 +156,9 @@ async function guardar(d,o,url,uploadStarted){
     await db.query('COMMIT')
   }catch(e){await db.query('ROLLBACK');throw e}finally{db.release()}
 }
-async function procesar(d){
+async function procesar(d,corteActual=null){
   if(['SUBIENDO','VERIFICAR','PUBLICADO'].includes(d.previa))return
-  const o=await datos(d)
+  const o=corteActual??await datos(d)
   if(!o)return
   const espera=d.previa==='REVISION'&&d.anterior_detalle===esperaCanal
   if(d.anterior===o.corte && !(espera && listo))return
@@ -194,6 +197,10 @@ async function ciclo(){
     if(!(await db.query("SELECT pg_try_advisory_lock(hashtext('calidad-digital-v1')) ok")).rows[0].ok)return
     await canalActual().catch(()=>{listo=false;console.error('Comprobación de YouTube pendiente')})
     await cerrar(db).catch(()=>console.error('Cierre de digitales pendiente'))
+    if (unico) {
+      await atenderTurno({db,ejecutar:orden=>ejecutarCalidad(orden,{db,servicio,datos,procesar})})
+      return
+    }
     await db.query("UPDATE public.calidad_digital SET estado='VERIFICAR',detalle='Carga interrumpida. Consultar YouTube Studio.' WHERE estado='SUBIENDO'")
     for(const d of await servicio())try{await procesar(d)}catch{console.error('Revisión pendiente',d.tipo)}
   }finally{await db.query("SELECT pg_advisory_unlock(hashtext('calidad-digital-v1'))");db.release()}
@@ -208,6 +215,6 @@ if(process.argv.includes('--test')){
 }else if(activo){
   while(true){
     try{await ciclo()}catch{console.error('Revisar conexión de Calidad')}
-    await new Promise(r=>setTimeout(r,45000))
+    await new Promise(r=>setTimeout(r,unico?5000:45000))
   }
 }else throw Error('Sin activación')

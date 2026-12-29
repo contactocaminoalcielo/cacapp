@@ -282,7 +282,7 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar, soloLectura = 
   return <Modal open title={`Altar de ${nombre} · ${tituloPrueba('altar', estado, soloLectura)}`} onClose={cerrar} maxWidth="max-w-5xl">
     <div className="space-y-4">
       {motivo && <p className="text-sm font-semibold text-amber-900">{motivo}</p>}
-      {['PENDIENTE','EN_COLA'].includes(estado) && <p role="status">Orbit generará la prueba en cuanto llegue su turno.</p>}
+      {['PENDIENTE','EN_COLA'].includes(estado) && <p role="status">La prueba está en cola para el turno de 10 p. m. a 6 a. m. de Bogotá.</p>}
       {estado==='GENERANDO' && <p role="status">Preparando la prueba y el PDF…</p>}
       {!soloLectura && editar && original?.url ? <EditorFoto altar={altar} original={original.url} ocupado={ocupado}
         cancelar={()=>setEditar(false)} guardar={a=>accion('generar',a)}/> :

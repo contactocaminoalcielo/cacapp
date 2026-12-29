@@ -1,5 +1,9 @@
 # Producción nocturna de digitales
 
+Desde las migraciones 274 y 275, `STUDIO_NOCHE_UNICA=true` sustituye el planificador anterior por el [turno único de Orbit Studio](../../docs/Orbit_Context/MODULES/TURNO_STUDIO.md). El orden activo es vídeo, memorial, short y físicos por servicio. Incluye los controles de publicación y el informe del turno.
+
+## Planificador anterior con el interruptor desactivado
+
 El encargado de los turnos vive en el backend de Orbit. Revisa la hora de Bogotá cada 15 segundos. Las interfaces pueden recibir trabajos durante todo el día. Los motores solo empiezan en la ventana de las 22:00 a las 06:00. Para evitar que un proceso largo invada la mañana se reservan 45 minutos para video, 31 para short y 13 para memorial. Un proceso que exceda esa estimación puede terminar. Las piezas que queden en cola siguen disponibles la noche siguiente.
 
 Se agrupan las piezas disponibles por la huella del identificador del servicio. Se continúa el lote iniciado, luego la fecha de recepción de fotos más antigua. Dentro de cada lote van video, short y memorial. Las piezas ajenas al plan, retiradas o sin datos no bloquean las disponibles. Un error de generación conserva el tratamiento de revisión habitual y no se reintenta indefinidamente. La petición manual de memorial persiste en PENDIENTE con el encuadre. Antes de ejecutarla se vuelven a verificar el servicio y la selección.

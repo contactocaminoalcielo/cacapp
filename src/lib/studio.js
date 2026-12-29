@@ -74,7 +74,8 @@ export const PIEZAS = [
   { clave: 'pin',           nombre: 'Pin Esperanza', lema: 'Foto elegida y nombre',     patron: PATRON_PIN,              etapa: 'disponible' },
   { clave: 'postales',      nombre: 'Postales',      lema: 'Pareja con reverso común',  patron: /(?:^|[^\p{L}\p{N}_])postal(?:es)?(?![\p{L}\p{N}_])/iu, etapa: 'disponible' },
   { clave: 'afiche',        nombre: 'Afiche',        lema: 'Huella y corazón',          patron: /(?:^|[^\p{L}\p{N}_])afiches?(?![\p{L}\p{N}_])/iu, etapa: 'disponible' },
-  { clave: 'portarretrato', nombre: 'Portarretrato', lema: 'Su mejor foto, con dedicatoria', patron: /portarretrato|cristal/i, etapa: 'proxima' },
+  { clave: 'portarretrato', nombre: 'Cristal',       lema: 'Retrato y dedicatoria', patron: /^\s*(?:porta ?rr?etratos?|cristal)\b/i, etapa: 'arte' },
+  { clave: 'cojin',         nombre: 'Cojín',         lema: 'Retrato y nombre', patron: /^\s*coj[ií]n(?:es)?\b/i, etapa: 'arte' },
 ]
 
 // Lo digital (memorial, video, short) ya tiene su casa en Digitales: aquí no.
@@ -131,7 +132,7 @@ export const DISENO_INICIAL = {
 export const GENERAL_INICIAL = {
   // Mientras esto esté en prueba, nada se imprime sin que alguien lo apruebe.
   aprobacion_humana: true,
-  // Empezar a diseñar apenas la familia termina de subir las fotos.
+  // Encolar los diseños elegibles cuando la familia termina de subir las fotos.
   autopiloto: true,
 }
 

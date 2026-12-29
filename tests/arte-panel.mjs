@@ -129,7 +129,7 @@ try {
         datos.programa = body.estilo ? { estilo: body.estilo, estado: 'PENDIENTE' } : { estado: 'CANCELADO' }
         return route.fulfill({ json: { ok: true } })
       } else if (url.pathname === ruta + '/generar') {
-        versiones.unshift({ ...body, id: 'primera', numero: 1, estado: 'GENERANDO', vigente: true })
+        versiones.unshift({ ...body, id: 'primera', numero: 1, estado: 'EN_COLA', vigente: true })
       } else if (url.pathname === ruta + '/version/' + versiones[0].id) {
         if (body.accion === 'corregir') versiones.unshift({ ...versiones[0], ...body, id: 'segunda', numero: 2 })
         if (body.accion === 'seleccionar') versiones[0].estado = 'SELECCIONADO'
@@ -141,7 +141,7 @@ try {
     const boton = name => pagina.getByRole('button', { name, exact: true })
     const abrir = () => boton('Diseño personalizado con IA').click()
     const nombre = pagina.getByLabel('Nombre en el diseño')
-    const generar = boton('Generar con IA')
+    const generar = boton('Poner en cola con IA')
     const descargar = boton('Descargar PDF')
     const sinDesborde = async () => {
       const extra = await pagina.getByRole('dialog').last().evaluate(el => el.scrollWidth - el.clientWidth)
@@ -170,6 +170,12 @@ try {
     assert.equal(peticiones.length, 0, 'No debe generar si el nombre no cabe')
     await nombre.fill('Ámbar')
     await generar.click()
+    await pagina.getByText(/Versión 1 en cola nocturna/).waitFor()
+    assert.equal(await boton('Nueva variante').count(), 0)
+    assert.equal(await descargar.count(), 0)
+    assert.equal(peticiones.length, 1)
+    versiones[0].estado = 'GENERANDO'
+    await boton('Actualizar estado').click()
     await pagina.getByText(/Generando la versión/).waitFor()
     assert.equal(peticiones[0].foto_id, 'dos')
     assert.equal(peticiones[0].estilo, cristal ? 'estudio' : 'floral')

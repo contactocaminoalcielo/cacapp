@@ -35,6 +35,7 @@ export async function elaborarAltar(r, reglas, deps = {}) {
   const motivo = validarAltar(r)
   if (motivo) return {estado:'BLOQUEADO', motivo}
   const { equipo } = reglas
+  await deps.progreso?.('curador', 'Comprobando la foto del altar y localizando el primer plano.')
   const imagen = await leerRetrato(r, deps)
   if (!imagen) return {estado:'BLOQUEADO', motivo:'Reemplaza la imagen por un JPG, PNG o WebP válido en Producción.'}
   let sujeto = null
@@ -43,12 +44,15 @@ export async function elaborarAltar(r, reglas, deps = {}) {
   }
   // Medir nitidez sobre la foto recibida antes del revelado. Nunca maquillar alertas.
   const ajustes = r.ajustes || null
+  await deps.progreso?.('director', 'Preparando el estilo y el revelado del altar.')
   const preparada = await (deps.preparar || prepararFoto)(imagen, ajustes?.mejorar !== false)
   const foto = 'data:image/jpeg;base64,' + preparada.imagen.toString('base64')
   const completa = !sujeto || !equipo.maquetador.activo
+  await deps.progreso?.('maquetador', 'Encuadrando el retrato y creando la prueba de altar.')
   const {pdf, prueba, medidas:m} = await (deps.imprimir || imprimirAltar)(
     {nombre:r.nombre.trim(), fecha:r.fecha, fechaCompleta:r.fecha_completa, cantidad:r.cantidad, foto, estilo:reglas.estilo},
     {sujeto:completa ? null : sujeto, completa, ajustes})
+  await deps.progreso?.('revisor', 'Verificando el PDF, la prueba y la resolución.')
   if (pdf?.subarray(0,5).toString() !== '%PDF-' || !prueba?.length || !m.ppp) throw Error('PDF')
   const informe = []
   function evaluar(clave, texto, alerta = false) {

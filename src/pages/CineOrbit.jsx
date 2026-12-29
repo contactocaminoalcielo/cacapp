@@ -214,7 +214,9 @@ export default function CineOrbit({services,reload,openOrder,loading,refreshSupe
       const result=await orbitApi(base+endpoint,{method:'POST',body})
       if(endpoint==='google'||endpoint==='reconectar'){window.location.assign(result.url);return}
       if(endpoint.endsWith('/publicar'))verPrivada('')
-      await refresh();setMessage(label)
+      await refresh();setMessage(result?.estado==='COLA'
+        ? 'Publicación en cola nocturna. Consulta el resultado en Orbit Studio.'
+        : label)
     }catch(e){if(endpoint.endsWith('/publicar'))await refresh();setMessage(e.message)}finally{setBusy(false)}
   }
   async function connect(e){

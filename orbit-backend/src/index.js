@@ -50,6 +50,9 @@ import { despertarAltares, rutasAltares } from './studio-altares.js'
 import { rutasMemopets } from './studio-memopets.js'
 import { rutasImpresos } from './studio-impresos.js'
 import { informeNoche } from './studio-informe.js'
+import { rutasNoche } from './noche/rutas.js'
+import { iniciarNoche } from './noche/turno.js'
+import { nocturna } from './noche/cola.js'
 import { GESTION_STUDIO, LECTURA_STUDIO, permisoArchivoPhotobook } from './studio-permisos.js'
 import { certificadoEntregaPdf } from './pdf-plantillas/certificado-entrega.js'
 import { cedulaMascotaPdf } from './pdf-plantillas/cedula-mascota.js'
@@ -289,6 +292,7 @@ app.post('/cedulas/tanda', requireAuth, requireRol('COORDINADOR', 'ADMIN', 'PROD
 // Orbit Studio comparte el informe y las vistas previas con el equipo.
 const leerStudio = requireRol(...LECTURA_STUDIO)
 const rolStudio = requireRol(...GESTION_STUDIO)
+rutasNoche(app,pool,requireAuth,leerStudio,rolStudio)
 app.get('/studio/informe-noche', requireAuth, leerStudio, async (_req, res) => {
   res.set('Cache-Control', 'private, no-store')
   try { res.json(await informeNoche(pool)) }
@@ -1959,7 +1963,7 @@ app.post('/portal/imagenes/:codigo', async (req, res) => {
   try {
     const r = await recibirImagenesPortal({ codigo: req.params.codigo, payload: req.body || {}, contexto: contextoPeticion(req) })
     // Tras el COMMIT, un solo aviso despierta todos los talleres de impresión.
-    if (r.body?.recibido) void despertarAltares()
+    if (r.body?.recibido && !nocturna()) void despertarAltares()
     res.status(r.status).json(r.body)
   } catch (e) {
     errorInterno(res, 'portal/imagenes POST', e)
@@ -2645,7 +2649,8 @@ app.listen(PORT, () => {
   recuperarRendersHuerfanos()
   // Igual con la cola del photobook (Orbit Studio): lo que quedó a medias se marca.
   recuperarPhotobooks()
-  setInterval(publicarRevisados,30000).unref()
+  if (nocturna()) iniciarNoche()
+  else setInterval(publicarRevisados,30000).unref()
   const probarInstagram=supervisor(pool,'INSTAGRAM',async()=>{
     const r=await verificarInstagram()
     return r.ig_configurado?'OK':'INACTIVO'

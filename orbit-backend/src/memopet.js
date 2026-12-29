@@ -46,6 +46,7 @@ export function validarMemopet(r) {
 }
 
 export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
+  await deps.progreso?.('redactor', 'Comprobando los datos y la foto de la ficha.')
   const motivo = validarMemopet(r)
   if (motivo) return {estado:'BLOQUEADO', motivo}
   const recibida = await leerRetrato(r, deps)
@@ -57,6 +58,7 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   if (aspecto<1/6 || aspecto>6) return {estado:'BLOQUEADO',motivo:'La foto es demasiado alargada. Revisa la imagen en Producción.'}
 
   let sujeto
+  await deps.progreso?.('curador', 'Revisando el retrato y localizando la silueta.')
   if (equipo.curador.activo) {
     try { sujeto = await (deps.detectar || detectar)(imagen,'memopet') }
     catch { /* Se centra la foto y se exige revisión. */ }
@@ -68,6 +70,7 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   if (margen && (margen.width!==width || margen.height!==height))
     return {estado:'BLOQUEADO',motivo:'Cambió la foto. Restablece el encuadre automático.'}
   const relacion=margen ? (width+margen.left+margen.right)/(height+margen.top+margen.bottom) : aspecto
+  await deps.progreso?.('maquetador', 'Ajustando la foto dentro de la guía del corazón.')
   const objetivo=equipo.maquetador.activo ? sujeto : null
   // La mascota entera es el resultado normal. Acercar a la cara o mover la
   // foto son decisiones de una persona.
@@ -95,6 +98,7 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const medida = await medirRetrato(preparada.imagen,rect,cabeza)
   const referencia=encuadre.extension?.relleno ? await fondoDifuso(preparada.imagen,encuadre.extension)
     : await extenderBordes(preparada.imagen,encuadre.extension)
+  await deps.progreso?.('director', 'Comprobando la iluminación y el detalle de la fotografía.')
   const correccion=equipo.director.activo
     ? await corregirIluminacion(referencia,medida,rect,cabeza,encuadre.extension) : null
   const exigencia=10+equipo.curador.dial*.5
@@ -112,6 +116,7 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
   const resultado = await imprimirMemopet(r,enfoque?.imagen ?? iluminada,encuadre)
   if (resultado.motivo) return {estado:'BLOQUEADO',motivo:resultado.motivo}
   const {pdf,ppp,size} = resultado
+  await deps.progreso?.('revisor', 'Evaluando la resolución y el margen de corte de la prueba.')
   const informe = []
   function evaluar(clave, texto, alerta = false) {
     const {activo,instrucciones} = equipo[clave]

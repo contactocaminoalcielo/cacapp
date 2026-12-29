@@ -5,10 +5,10 @@
 // fotos que sube la familia y que el equipo solo imprima, arme y entregue.
 //
 // Los diseños se revisan en la cola sin cambiar el estado de Producción.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { AlertTriangle, ArrowLeft, Bot, HardDrive, ListChecks, Palette, Sparkles } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Bot, HardDrive, ListChecks, MoonStar, Palette, Sparkles } from 'lucide-react'
 import Topbar from '@/components/layout/Topbar'
 import { useAuth } from '@/contexts/AuthContext'
 import { getRoleConfig } from '@/lib/roles'
@@ -19,8 +19,11 @@ import Disenos from './studio/Disenos'
 import Cola from './studio/Cola'
 import './studio/studio.css'
 
+const Turno = lazy(() => import('./studio/Turno'))
+
 const VISTAS = [
   ['inicio',  'Inicio',  Sparkles],
+  ['turno',   'Turno nocturno', MoonStar],
   ['agentes', 'Agentes', Bot],
   ['disenos', 'Diseños', Palette],
   ['cola',    'Cola',    ListChecks],
@@ -77,7 +80,8 @@ function Taller({ personalData, rol }) {
   }, [])
 
   // Un pedido de anoche puede haber salido de Producción desde que se abrió Inicio.
-  useEffect(() => { cargarDatos() }, [cargarDatos, pedido])
+  const enTurno = vista === 'turno'
+  useEffect(() => { if (!enTurno) cargarDatos() }, [cargarDatos, pedido, enTurno])
 
   // Refrescar también cuando el portal agrega el primer trabajo automático.
   useEffect(() => {
@@ -155,7 +159,8 @@ function Taller({ personalData, rol }) {
         {vista === 'inicio' && (
           <Inicio soloLectura={soloLectura} nombre={personalData?.nombre || ''} config={config} piezas={piezas} cola={cola} cargando={cargando} errorCola={errorCola} irA={irA} />
         )}
-        {vista === 'agentes' && <Agentes soloLectura={soloLectura} valor={config.agentes} onGuardar={soloLectura ? undefined : v => guardar('agentes', v)} />}
+        {enTurno && <Suspense fallback={<p role="status">Cargando turno…</p>}><Turno soloLectura={soloLectura}/></Suspense>}
+        {vista === 'agentes' && <Agentes irA={irA} soloLectura={soloLectura} valor={config.agentes} onGuardar={soloLectura ? undefined : v => guardar('agentes', v)} />}
         {vista === 'disenos' && <Disenos soloLectura={soloLectura} valor={config.disenos} piezas={piezas} pieza={params.get('pieza')} irA={irA} onGuardar={soloLectura ? undefined : v => guardar('disenos', v)} />}
         {vista === 'cola' && <Cola key={pedido === null && !params.has('hoja') ? 'cola' : params.toString()}
           soloLectura={soloLectura} puedeImprimir={puedeImprimir}

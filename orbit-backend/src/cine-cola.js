@@ -301,9 +301,11 @@ export function queue({pool,root,privateDir,start,pilot,fetchPhoto=download}){
           const {job,folder,result}=await load(id)
           if(!job)await create(p,'normal',null)
           else await fs.unlink(path.join(folder,'retirado')).catch(e=>{if(e.code!=='ENOENT')throw e})
-          if(recuperableAnterior(job,result))await rescatar(id)
+          if(process.env.STUDIO_NOCHE_UNICA!=='true' && recuperableAnterior(job,result))await rescatar(id)
           issues.delete(id)
-          if(pilot&&eligible(p,start)&&job&&!job.mediaReleased&&!job.approval&&!job.upload)
+          // El piloto de métricas tiene coste. No barrer cortes históricos
+          // ni invocar proveedores fuera del único turno de procesamiento.
+          if(process.env.STUDIO_NOCHE_UNICA!=='true'&&pilot&&eligible(p,start)&&job&&!job.mediaReleased&&!job.approval&&!job.upload)
             await pilot.review(job.cut,result).catch(()=>console.error('Piloto de video no disponible'))
         }catch(e){issues.set(id,e.safe?e.message:'La descarga falló. Se reintentará automáticamente.')}
       }

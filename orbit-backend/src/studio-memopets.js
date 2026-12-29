@@ -4,6 +4,7 @@ import sharp from 'sharp'
 import { restantes } from '../memorial/noche.mjs'
 import { pool, log } from './db.js'
 import { despertarAltares } from './studio-altares.js'
+import { componerHoja } from './studio-retrato.js'
 import { GESTION_STUDIO, IMPRESION_STUDIO, LECTURA_STUDIO } from './studio-permisos.js'
 import { VERSION_MOLDE, colocarFoto, ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO } from './memopet-geometria.js'
 import { MAX_COPIAS } from './memopet-hoja.js'
@@ -135,6 +136,7 @@ async function reservar(db, {r, reglas, vigente, estado}, manual = false) {
 }
 
 export async function procesarMemopets(db = pool, elaborar = elaborarMemopet, ahora = Date.now) {
+  if (process.env.STUDIO_NOCHE_UNICA === 'true') return 0
   // EN_COLA corresponde a una solicitud explícita de Studio, incluso con el
   // piloto pausado. El horario del piloto se vuelve a comprobar al reservar.
   const soloManuales = !enTurnoMemopet(ahora())
@@ -146,6 +148,13 @@ export async function procesarMemopets(db = pool, elaborar = elaborarMemopet, ah
     }
     const version = await reservar(db,p)
     if (!version) continue
+    await terminar(db,p,version,elaborar)
+    return 1
+  }
+  return 0
+}
+
+async function terminar(db,{r,reglas},version,elaborar) {
     const inicio = Date.now()
     let resultado
     try {
@@ -160,9 +169,13 @@ export async function procesarMemopets(db = pool, elaborar = elaborarMemopet, ah
       WHERE item=$1 AND version=$2 AND estado='GENERANDO'`,
     [r.id,version,resultado.estado,JSON.stringify(resultado.informe || []),resultado.motivo,
       resultado.pdf,resultado.original,resultado.encuadre,Date.now()-inicio])
-    return 1
-  }
-  return 0
+}
+
+export const tallerMemopets = {
+  consultar: async (db, id) => (await pedidos(db,{ids:[id]}))[0],
+  reservar,
+  generar: (db, p, version, progreso) => terminar(db,p,version,(r,reglas) =>
+    elaborarMemopet(r,{...reglas, humana:true},{progreso})),
 }
 
 // Todas las copias reutilizan el mismo JPEG. Extraerlo conserva el ajuste
@@ -299,7 +312,8 @@ export function rutasMemopets(app, auth, rol, db = pool) {
         return res.status(400).json({error:'La cantidad supera las copias aprobadas.'})
       if (lote.some(p => !p.r.binario) || copias.reduce((n,c) => n+c,0)>MAX_COPIAS)
         return res.status(413).json({error:'Divide el lote en partes de hasta 40 copias y 40 MB.'})
-      const pdf = await imprimirLoteMemopets(lote.map(p => p.r.binario),copias)
+      const pdf = await componerHoja(()=>imprimirLoteMemopets(lote.map(p => p.r.binario),copias))
+      if (!pdf) return res.status(503).json({error:'Studio está preparando otra pieza. Intenta la hoja cuando termine.'})
       res.set('Content-Disposition','attachment; filename="memopets.pdf"')
       return res.type('application/pdf').send(pdf)
     } finally { componiendo = false }

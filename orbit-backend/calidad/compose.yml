@@ -21,7 +21,9 @@ services:
       PGPASSWORD: ${PGPASSWORD:?}
       CANAL: UC8p1lP83a1Z9VAUs2Bc4u2w
       CALIDAD_ACTIVA: "si"
+      STUDIO_NOCHE_UNICA: ${STUDIO_NOCHE_UNICA:-false}
     volumes:
+      - /opt/orbit-noche/turnos:/turnos:ro
       - memorial_data:/memoriales:ro
       - /opt/orbit-cine/model:/model:ro
       - /opt/orbit-cine/cola:/cola:ro

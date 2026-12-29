@@ -1,5 +1,7 @@
 # Cojines y cristales en Producción
 
+Con el [turno único de Studio](./TURNO_STUDIO.md) activo, tanto la generación manual como la automática quedan en cola hasta la noche. En este modo, las migraciones 274 y 275 y el coordinador son necesarios. La reserva se guarda con la recepción, el envío a OpenAI sólo se intenta en el turno asignado. La edición de textos y la aprobación humana siguen disponibles durante el día.
+
 ## Uso en el tablero
 
 En **Producción**, abre la línea de **Cojín**, **Cristal** o **Portarretrato** y pulsa **Diseño personalizado con IA**. Portarretrato es el nombre interno del cristal (migración 212). Se toma la línea concreta, incluidas las compras sin servicio. Las versiones corresponden a esa línea, incluso si se fabrican varias unidades iguales. Los roles habilitados son PRODUCTOR, COORDINADOR y ADMIN.

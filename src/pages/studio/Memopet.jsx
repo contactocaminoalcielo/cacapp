@@ -394,11 +394,7 @@ export function RevisarMemopet({ memopet, actualizar, cerrar, soloLectura = fals
   return <Modal open title={<span className="[overflow-wrap:anywhere]">Memopet de {nombre || 'la mascota'} · {tituloPrueba('memopet', estado, soloLectura)}</span>} onClose={cerrar} maxWidth="max-w-5xl">
     <div className="space-y-4 text-sm">
       {motivo && <p className="font-semibold text-amber-900">{motivo}</p>}
-      {estado === 'PENDIENTE' && <>
-        <p>Orbit preparará la prueba en el turno de 10 p. m. a 6 a. m. de Bogotá.{!soloLectura && ' También puedes adelantar este pedido.'}</p>
-        {!soloLectura && <Button type="button" className="min-h-11" disabled={ocupado} onClick={() => accion('generar')}>Generar ahora</Button>}
-      </>}
-      {estado === 'EN_COLA' && <p role="status">Orbit generará la prueba en cuanto termine el trabajo en curso.</p>}
+      {['EN_COLA','PENDIENTE'].includes(estado) && <p role="status">Orbit preparará la prueba en el turno de 10 p. m. a 6 a. m. de Bogotá.</p>}
       {estado === 'GENERANDO' && <p role="status">Preparando el encuadre y el PDF…</p>}
       {rutas.original && !original && <p role="status">Cargando la foto…</p>}
       {original?.error && <>

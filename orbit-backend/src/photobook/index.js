@@ -38,7 +38,7 @@ async function configCurador() {
     const c = rows[0]?.valor?.equipo?.curador
     return { activo: c?.activo !== false, nivel: c?.nivel || 'equilibrado', instrucciones: String(c?.instrucciones || '').slice(0, 1500) }
   } catch {
-    return { activo: true, nivel: 'equilibrado', instrucciones: '' }
+    return { activo: process.env.STUDIO_NOCHE_UNICA !== 'true', nivel: 'equilibrado', instrucciones: '' }
   }
 }
 
@@ -70,7 +70,7 @@ const indicesValidos = (indices, fotos) => Array.isArray(indices) && indices.len
   new Set(indices).size === CANTIDAD && indices.every(i => Number.isInteger(i) && i >= 0 && i < fotos.length)
 
 // ─── El trabajo ──────────────────────────────────────────────────────────────
-async function generar(id, { servicio_recordatorio_id: srId, resultado }) {
+async function generar(id, { servicio_recordatorio_id: srId, resultado }, progreso) {
   const inicio = performance.now()
   const inicioUTC = new Date().toISOString()
   const reintentos = []
@@ -97,6 +97,7 @@ async function generar(id, { servicio_recordatorio_id: srId, resultado }) {
 
   // No entregar una versión incompleta si falla una descarga o el revelado.
   const fotos = []
+  await progreso?.('curador', 'Comprobando la selección y las 29 fotos del pedido.')
   for (const { indice, url } of seleccion) {
     await marcar(id, { estado: 'GENERANDO', progreso: 'Mejorando las fotos (' + (fotos.length + 1) + ' de ' + seleccion.length + ')' })
     try {
@@ -117,6 +118,7 @@ async function generar(id, { servicio_recordatorio_id: srId, resultado }) {
 
   const preparadas = performance.now()
   const cfg = await configCurador()
+  if (cfg.activo) await progreso?.('curador', 'Localizando los rostros y comprobando el encuadre.')
   await marcar(id, { progreso: cfg.activo ? 'El Curador está mirando las fotos' : 'Curador apagado: encuadre centrado' })
   const lecturas = await curar(fotos, {
     ...cfg, mascota: item.mascota, especie: item.especie,
@@ -129,11 +131,16 @@ async function generar(id, { servicio_recordatorio_id: srId, resultado }) {
 
   const analizadas = performance.now()
   await fs.promises.mkdir(carpeta(id), { recursive: true })
+  await progreso?.('director', 'Preparando las tres propuestas oficiales y sus portadas.')
   const versiones = await generarOficiales({
     fotos, nombre: item.mascota, carpeta: carpeta(id),
-    progreso: texto => marcar(id, { progreso: texto }),
+    progreso: async texto => {
+      await marcar(id, { progreso: texto })
+      await progreso?.(texto.startsWith('Armando') ? 'maquetador' : 'preprensa', texto)
+    },
   })
 
+  await progreso?.('revisor', 'Verificando el pedido, los pliegos y las vistas previas.')
   const final = await datosDelItem(item.id)
   if (!final || fuente(item) !== fuente(final) || final.origen === 'REMOVIDO' ||
       ['CANCELADO', 'ENTREGADO'].includes(final.estado_servicio) ||
@@ -173,6 +180,7 @@ async function borrarAnteriores(srId, actual) {
 // El coordinador nocturno conserva el bloqueo compartido mientras se genera
 // el pedido. Solo el código del servidor ve los identificadores internos.
 export async function photobooksNocturnos() {
+  if (process.env.STUDIO_NOCHE_UNICA === 'true') return []
   try {
     const { rows } = await pool.query(
       `SELECT t.id, sr.servicio_id, t.created_at
@@ -190,6 +198,12 @@ export async function photobooksNocturnos() {
 }
 
 export async function ejecutarPhotobook({ id }) {
+  if (process.env.STUDIO_NOCHE_UNICA === 'true') return false
+  return procesarLibroNocturno(id)
+}
+
+// La cola única espera esta promesa bajo el mismo turno que todos los motores.
+export async function procesarLibroNocturno(id, progreso) {
   if (restantes(Date.now()) < MARGEN_PHOTOBOOK) return false
   const { rows } = await pool.query(
     `UPDATE public.studio_trabajos SET estado = 'GENERANDO', progreso = 'Revisando las fotos', updated_at = now()
@@ -197,12 +211,12 @@ export async function ejecutarPhotobook({ id }) {
         AND COALESCE((resultado->>'reintentar_desde')::timestamptz, '-infinity') <= now()
       RETURNING servicio_recordatorio_id, resultado`, [id])
   if (!rows[0]) return false
-  return procesarReserva(id, rows[0])
+  return procesarReserva(id, rows[0], progreso)
 }
 
-async function procesarReserva(id, reserva) {
+async function procesarReserva(id, reserva, progreso) {
   try {
-    await generar(id, reserva)
+    await generar(id, reserva, progreso)
     return true
   } catch (e) {
     // Solo antes del Curador: no repetir llamadas de IA ni una impresión ya terminada.
@@ -224,6 +238,9 @@ async function procesarReserva(id, reserva) {
 
 /** Los pedidos programados sin iniciar sobreviven al reinicio. */
 export async function recuperarPhotobooks() {
+  // Otra réplica de la API puede reiniciarse con el trabajador en plena
+  // composición. Sólo el dueño del turno puede conciliar ese intento.
+  if (process.env.STUDIO_NOCHE_UNICA === 'true') return
   try {
     const { rowCount } = await pool.query(
       `UPDATE public.studio_trabajos

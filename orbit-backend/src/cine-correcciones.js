@@ -55,7 +55,7 @@ export function correcciones({pool,jobs,root,privateDir,google,enabled,digest}){
     if(!r.permiso||!['public','unlisted'].includes(r.visibilidad))
       fail('Falta autorización vigente para subir esta película a YouTube.',403)
     const revision=hash(JSON.stringify([id,c.cut,c.digest,c.expires,r.id,r.url_publica,r.permiso,r.visibilidad,account.id]))
-    return {state:'lista',service,revision,privacy:r.visibilidad,channel:account.id,
+    return {state:'lista',service,item:p.item,revision,privacy:r.visibilidad,channel:account.id,
       previous:r.url_publica,piece:r.id,permission:r.permiso,quality:r.calidad,delivery:r.entrega}
   }
 
@@ -110,7 +110,7 @@ export function correcciones({pool,jobs,root,privateDir,google,enabled,digest}){
     }catch(e){await db.query('ROLLBACK');throw e}
   }
 
-  async function start(cut,body,actor){
+  async function start(cut,body,actor,{preparar=false,turno=false}={}){
     if(!actor||body?.checked!==true||body.onlyPet!==true||body.publish!==true||
        !/^[a-f0-9]{64}$/.test(body.digest)||typeof body.revision!=='string')
       fail('Confirma la revisión de la película, sin datos privados ni personas que la familia no haya aceptado.',422)
@@ -153,6 +153,10 @@ export function correcciones({pool,jobs,root,privateDir,google,enabled,digest}){
       if(resume && (body.verifyOnly!==true||saved.revision!==x.revision||!videoId.test(saved.video||'')))
         fail('Ya se inició esta carga. Verifica el video antes de repetirla.')
       if(!resume&&body.verifyOnly)fail(cambiado)
+      if(preparar){
+        await release()
+        return {service:x.service,item:x.item}
+      }
       const file=path.join(folder(c),'video.mp4')
       if(!resume&&await digest(file)!==c.digest)fail('La película cambió. Revisa la corrección actual.')
       const entry=resume?{...saved,verifiedBy:actor}:{...x,cut,digest:c.digest,actor,at:Date.now(),onlyPet:true}
@@ -184,6 +188,11 @@ export function correcciones({pool,jobs,root,privateDir,google,enabled,digest}){
           entry.reason=e.safe?e.message:'No se pudo confirmar la operación con YouTube.'
           await save(started?'verificar':'error')
         }
+      }
+      if(turno){
+        await process()
+        await release()
+        return entry.state==='publicada'
       }
       process().finally(release).catch(()=>console.error('Revisar registro de corrección de YouTube'))
     }catch(e){await release();throw e}

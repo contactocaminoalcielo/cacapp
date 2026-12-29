@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import { pool, log } from './db.js'
 import { despertarAltares } from './studio-altares.js'
-import { reglasRetrato, leerRetrato } from './studio-retrato.js'
+import { reglasRetrato, leerRetrato, componerHoja } from './studio-retrato.js'
 import { buscarAlternativas, buscarAlternativasLote } from './impresos/fuentes.js'
 import { catalogo, firmaCatalogo } from './impresos/sustituciones.js'
 import { ajustesValidos, elaborarImpreso, fondoPostal } from './impresos/motor.js'
@@ -133,12 +133,20 @@ async function reservar(db,{r,fuente,fotos,vigente,estado},manual=false) {
 }
 
 export async function procesarImpresos(db=pool, elaborar=elaborarImpreso) {
+  if (process.env.STUDIO_NOCHE_UNICA === 'true') return 0
   for (const pedido of await pedidos(db)) {
     const {r,reglas,estado} = pedido
     if (estado!=='EN_COLA' && !(reglas.automatico &&
         (estado==='PENDIENTE' || (estado==='ERROR' && r.reintentar && r.intentos<3)))) continue
     const version = await reservar(db,pedido)
     if (!version) continue
+    await terminar(db,pedido,version,elaborar)
+    return 1
+  }
+  return 0
+}
+
+async function terminar(db,{r,reglas},version,elaborar) {
     const inicio = Date.now()
     let salida
     try {
@@ -153,9 +161,13 @@ export async function procesarImpresos(db=pool, elaborar=elaborarImpreso) {
       WHERE item=$1 AND version=$2 AND estado='GENERANDO'`,
       [r.id,version,salida.estado,JSON.stringify(salida.informe || []),salida.motivo,salida.pdf,salida.prueba,
         salida.encuadres ? JSON.stringify(salida.encuadres) : null,Date.now()-inicio])
-    return 1
-  }
-  return 0
+}
+
+export const tallerImpresos = {
+  consultar: async (db, id) => (await pedidos(db,[id]))[0],
+  reservar,
+  generar: (db, p, version, progreso) => terminar(db,p,version,(r,reglas) =>
+    elaborarImpreso(r,{...reglas, humana:true},{progreso})),
 }
 
 export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
@@ -256,7 +268,8 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
         return res.status(400).json({error:'La cantidad supera los pines del pedido.'})
       const piezas = lote.map(({r},i)=>({binario:r.binario,cantidad:items[i].copias}))
       if (piezas.some(p=>!p.binario)) return res.status(413).json({error:'El lote supera los 40 MB. Elige menos pedidos.'})
-      const pdf = await lotePines(piezas)
+      const pdf = await componerHoja(()=>lotePines(piezas))
+      if (!pdf) return res.status(503).json({error:'Studio está preparando otra pieza. Intenta la hoja cuando termine.'})
       if (pdf.length>MAX_LOTE) return res.status(413).json({error:'El PDF supera los 40 MB. Elige menos pedidos.'})
       res.set('Content-Disposition','attachment; filename="pines-esperanza.pdf"')
       res.type('application/pdf').send(pdf)
@@ -293,7 +306,8 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
       const filas = lote.map(({r},i)=>({binario:r.binario,cantidad:hoja ? items[i].cantidad : r.cantidad}))
       if (filas.some(f=>!f.binario) || filas.reduce((n,f)=>n+f.cantidad,0)>40)
         return res.status(413).json({error:'Divide el lote en grupos de hasta 40 parejas y 40 MB.'})
-      const pdf = await lotePostales(filas,{prueba})
+      const pdf = await componerHoja(()=>lotePostales(filas,{prueba}))
+      if (!pdf) return res.status(503).json({error:'Studio está preparando otra pieza. Intenta la hoja cuando termine.'})
       if (hoja && pdf.length>MAX_LOTE) return res.status(413).json({error:'La hoja supera los 40 MB. Elige menos pedidos.'})
       res.set('Content-Disposition',prueba ? 'attachment; filename="postales-prueba.pdf"' : 'attachment; filename="postales.pdf"')
       res.type('application/pdf').send(pdf)

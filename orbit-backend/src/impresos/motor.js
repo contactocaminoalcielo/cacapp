@@ -72,6 +72,7 @@ async function revelar(imagen, marco, e, ajuste, rostro) {
 export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   const motivo = validar(r)
   if (motivo) return {estado:'BLOQUEADO',motivo}
+  await deps.progreso?.('redactor', 'Verificando el nombre y los textos de la plantilla.')
   const nombre = r.nombre.trim().normalize('NFC')
   const pin = r.pieza==='pin'
   const fondo = fondoPostal(r)
@@ -82,6 +83,7 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   // Analizar en serie y conservar solo bytes comprimidos hasta asignar
   // cada marco. No volver a descargar originales al ordenar el afiche.
   const entradas = []
+  await deps.progreso?.('curador', 'Revisando las fotos seleccionadas y su nitidez.')
   for (const i of marcos.keys()) {
     const ajuste = r.ajustes?.fotos[i] || {}
     const indice = ajuste.indice ?? i%r.fotos.length
@@ -99,8 +101,10 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   }
   // Un primer plano cortado del pin se señala para revisión. La elección de
   // la familia no se reemplaza por fotos de otros productos del servicio.
+  await deps.progreso?.('director', 'Comprobando la distribución de las fotos y sus marcos.')
   const pendientes=!pin && !r.ajustes && equipo.curador.activo && equipo.director.activo
     ? await sustituir(r,entradas,deps) : undefined
+  await deps.progreso?.('maquetador', 'Calculando el encuadre y preparando la impresión.')
   const {seleccion,opciones}=await distribuir(entradas,marcos,{
     activo:equipo.maquetador.activo,minimo,
     ordenar:!pin && equipo.curador.activo && equipo.director.activo && !r.ajustes && elegidas.size===marcos.length,
@@ -131,6 +135,7 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
     encuadres.push(encuadre)
   }
 
+  await deps.progreso?.('preprensa', 'Componiendo la prueba y el PDF de impresión.')
   const salida = await imprimir({...r,nombre},fotos,plantilla)
   if (salida.motivo) return {estado:'BLOQUEADO',motivo:salida.motivo}
   const informe = []
@@ -138,6 +143,7 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
     const {activo,instrucciones} = equipo[clave]
     informe.push({clave,activo,texto,indicacion:activo ? instrucciones : '',revisar:!activo || !!instrucciones || alerta,...datos})
   }
+  await deps.progreso?.('revisor', pin ? 'Revisando el rostro y el nombre del pin.' : 'Comprobando encuadres y resolución.')
   if (pin) {
     const base={...salida,encuadre:encuadres[0]}
     const componer=async (e,posicion)=>{

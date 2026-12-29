@@ -34,7 +34,7 @@ function Regla({ icono: Icono, titulo, texto, activo, onChange, color, soloLectu
   )
 }
 
-export default function Agentes({ valor, onGuardar, soloLectura = false }) {
+export default function Agentes({ valor, onGuardar, irA, soloLectura = false }) {
   const [borrador, setBorrador] = useState(valor)
   useEffect(() => setBorrador(valor), [valor, soloLectura])
   const datos = soloLectura ? valor : borrador
@@ -70,15 +70,19 @@ export default function Agentes({ valor, onGuardar, soloLectura = false }) {
       </div>
 
       <section className="studio-card grid divide-y divide-gray-100 md:grid-cols-2 md:divide-x md:divide-y-0">
-        <Regla icono={ShieldCheck} color="#059669" titulo="Aprobación humana"
-          texto="Cuando está activa, el equipo revisa cada prueba antes de imprimir. Si está desactivada, Orbit puede aprobar altares, Memopets, pines, postales y afiches sin avisos ni ajustes manuales. El equipo sigue eligiendo el photobook."
-          soloLectura={soloLectura} activo={datos.general.aprobacion_humana} onChange={v => general('aprobacion_humana', v)} />
+        <Regla icono={ShieldCheck} color="#059669" titulo="Revisión humana obligatoria"
+          texto="Los diseños del turno quedan como pruebas para revisar. El equipo debe autorizar cada pieza antes de imprimir."
+          soloLectura activo />
         <Regla icono={Rocket} color="#7C4DDB" titulo="Piloto automático"
-          texto="Prepara pines Esperanza, postales, afiches y altares al recibir las fotos del catálogo. Programa los Memopets y los photobooks con sus 29 fotos para el turno de 10 p. m. a 6 a. m. de Bogotá."
+          texto="Con las fotos completas, los diseños elegibles pasan a la cola de 10 p. m. a 6 a. m. de Bogotá. Las solicitudes manuales también esperan su turno."
           soloLectura={soloLectura} activo={datos.general.autopiloto} onChange={v => general('autopiloto', v)} />
       </section>
 
       <div className="space-y-1.5 rounded-xl bg-blue-50 p-4 text-[13px] leading-5 text-blue-950">
+        {irA && <button type="button" disabled={sucio} onClick={() => irA('turno')}
+          className="min-h-10 rounded-lg bg-white px-3 font-bold text-blue-800 enabled:cursor-pointer disabled:opacity-60">
+          {sucio ? 'Guarda los cambios antes de consultar el turno' : 'Ver actividad de los agentes por mascota'}
+        </button>}
         <p>En los impresos, la exigencia del Curador fija el detalle mínimo y el rigor de Calidad determina la resolución mínima. Un agente apagado, una alerta o una instrucción escrita requieren revisión humana.</p>
         <p>En el <strong>afiche</strong>, el Curador compara cómo encaja cada foto y cuánto detalle conserva en los seis espacios, incluido el corazón. En las <strong>postales</strong>, compara ambos encuadres para equilibrar la pareja. Respeta las fotos que asignes a mano.</p>
         <p>Orbit ajusta la luz, el color y la nitidez. Si el rostro no cabe completo, intenta centrar los ojos o la zona con más detalle y te pide revisar el recorte.</p>

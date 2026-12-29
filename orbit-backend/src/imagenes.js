@@ -786,10 +786,15 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
 
     const permisos = primeras.length ? (await aislado(client, 'permiso de arte por pieza', () =>
       registrarPermisos(client, s, clienteId, primeras, entradas, deps.config))).valor || new Map() : new Map()
+    const nocturno = deps.config.STUDIO_NOCHE_UNICA === 'true'
+    if (nocturno && deps.config.ARTE_IA_PORTAL === 'true') {
+      await aislado(client, 'cola de arte', () => alRecibirFotos(
+        {...deps,pool:client,enEntrega:true},s.id,primeras,entradas,declinados,permisos))
+    }
     await client.query('COMMIT')
     // Sólo la primera entrega del portal, con autorización de IA por ítem.
     // La carga de la familia ya terminó y nunca espera por el proveedor.
-    if (deps.config.ARTE_IA_PORTAL === 'true') {
+    if (!nocturno && deps.config.ARTE_IA_PORTAL === 'true') {
       (deps.alRecibirFotos || alRecibirFotos)(deps, s.id, primeras, entradas, declinados, permisos)
         .catch(e => log('[arte] No se pudo consultar la programación', e.code))
     }

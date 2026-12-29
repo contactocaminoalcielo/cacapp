@@ -56,7 +56,7 @@ export function rutasArte({ pool, config = process.env, archivos = almacenamient
   router.get(base + '/imagen/:version', manejar(async req => {
     const item = await pedido(req)
     const v = (await versionesItem(pool, item)).find(x => x.id === req.params.version)
-    exigir(v && !['ERROR','GENERANDO'].includes(v.estado), 'Imagen no disponible.', 404)
+    exigir(v && !['ERROR','EN_COLA','GENERANDO'].includes(v.estado), 'Imagen no disponible.', 404)
     return archivos.leer(v.base_id)
   }))
 

@@ -104,19 +104,24 @@ test('Pruebas de altar, impresos y Memopet conservan los avisos y separan aproba
   }
 })
 
-test('Solo gestión puede adelantar o reintentar pedidos', () => {
+test('Ningún rol adelanta piezas a la cola nocturna y solo gestión puede reintentar', () => {
   for (const tipo of ['altar', 'memopet', 'afiche', 'postales']) {
     assert.equal(tituloPrueba(tipo,'PAUSADO',true), 'En pausa')
     assert.equal(tituloPrueba(tipo,'ERROR',true), 'Error de generación')
     assert.equal(tituloPrueba(tipo,'ERROR'), 'Reintentar')
   }
   for (const [componente,campo,estado] of [
-    [RevisarMemopet,'memopet','PENDIENTE'], [RevisarMemopet,'memopet','ERROR'],
+    [RevisarMemopet,'memopet','ERROR'],
     [RevisarAltar,'altar','BLOQUEADO'], [RevisarImpreso,'pieza','PAUSADO'],
   ]) {
     const props = {[campo]:{...datos, estado, pieza:'afiche'}}
     assert.match(render(componente, props), modificar)
     for (const p of [consulta, productor]) assert.doesNotMatch(render(componente,{...props,...p}), modificar)
+  }
+  for (const estado of ['EN_COLA','PENDIENTE']) for (const rol of [{}, consulta, productor]) {
+    const html = render(RevisarMemopet, {memopet:{...datos, estado}, ...rol})
+    assert.match(html, /10 p\. m\. a 6 a\. m\. de Bogotá/)
+    assert.doesNotMatch(html, modificar)
   }
 })
 

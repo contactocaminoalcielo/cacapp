@@ -51,6 +51,7 @@ process.once('SIGINT', detener)
 
 const db = await pool.connect()
 let monitor
+let cerrarTurno
 db.on('error', e => {
   log('[studio/altar] conexión perdida', e.code || e.name)
   process.exitCode = 1
@@ -63,8 +64,20 @@ try {
   await db.query('LISTEN orbit_altar')
   await pulso()
   monitor = setInterval(pulso, 30000)
-  log('[studio/altar] escuchando altares, Memopets, postales y afiches')
+  if (process.env.STUDIO_NOCHE_UNICA === 'true') {
+    // No alternar barridos por producto. El proceso conserva su límite de CPU,
+    // memoria y su exclusión frente a versiones anteriores del mismo trabajador.
+    const { iniciarFisicos } = await import('./noche/turno.js')
+    if (!parar) cerrarTurno = iniciarFisicos()
+    log('[studio/altar] esperando el turno único de Studio')
+  } else {
+    log('[studio/altar] escuchando altares, Memopets, postales y afiches')
+  }
   while (!parar) {
+    if (cerrarTurno) {
+      await esperar(SONDEO_MS)
+      continue
+    }
     aviso = false
     let hecho = false
     for (let i=0; i<colas.length && !hecho && !parar; i++) {
@@ -86,6 +99,8 @@ try {
     }
   }
 } finally {
+  // Conservar el bloqueo y Chromium hasta que termine el último PDF.
+  if (cerrarTurno) await cerrarTurno()
   clearInterval(monitor)
   db.release(true)
   await cerrarPdf()

@@ -64,14 +64,12 @@ function Equipo({ agentes, irA, soloLectura }) {
       <p className="flex items-start gap-2">
         <Clock3 size={16} aria-hidden className="mt-0.5 shrink-0 text-blue-700"/>
         <span>{general.autopiloto
-          ? <><strong>Piloto activo.</strong> Pines Esperanza, postales, afiches y altares al recibir las fotos. Memopets y photobooks de 10 p. m. a 6 a. m. de Bogotá.</>
+          ? <><strong>Piloto activo.</strong> Las solicitudes con fotos entran en cola para el turno de 10 p. m. a 6 a. m. de Bogotá.</>
           : <><strong>Piloto en pausa.</strong> {soloLectura ? 'Quienes gestionan Studio pueden solicitar diseños desde la cola.' : 'Puedes solicitar los diseños desde la cola.'}</>}</span>
       </p>
       <p className="flex items-start gap-2">
         <ShieldCheck size={17} aria-hidden className="mt-0.5 shrink-0 text-blue-700"/>
-        <span>{general.aprobacion_humana
-          ? <><strong>Aprobación humana.</strong> El equipo revisa la prueba antes de descargar el PDF de imprenta.</>
-          : <><strong>Aprobación automática</strong> de altares, Memopets, pines, postales y afiches sin alertas ni ajustes manuales. El equipo elige el photobook.</>}</span>
+        <span><strong>Aprobación humana.</strong> El equipo revisa las pruebas del turno antes de imprimir.</span>
       </p>
     </div>
   </section>
@@ -113,7 +111,8 @@ export default function Inicio({ nombre, config, piezas, cola, cargando, errorCo
                       </div>
                       <p className="text-xs text-slate-600">{p.lema || ' '}</p>
                       <div className="mt-2.5 flex flex-wrap gap-1">
-                        {p.etapa === 'disponible' ? <Etiqueta tono="verde">PDF disponible</Etiqueta> :
+                        {p.etapa === 'arte' ? <Etiqueta tono="azul">Arte con permiso</Etiqueta> :
+                          p.etapa === 'disponible' ? <Etiqueta tono="verde">PDF disponible</Etiqueta> :
                           <Etiqueta tono={primera ? 'oro' : 'gris'}>{primera ? 'En construcción' : 'Próximamente'}</Etiqueta>}
                         {p.fotos ? <Etiqueta tono="azul">{p.fotos} foto{p.fotos > 1 ? 's' : ''}</Etiqueta> : null}
                         {!errorCola && p.pendientes > 0 && <Etiqueta tono="ambar">{p.pendientes} por hacer</Etiqueta>}

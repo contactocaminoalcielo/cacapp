@@ -1,3 +1,11 @@
+import { exclusivo } from '../memorial/noche.mjs'
+
+// La agrupación de PDFs ya preparados se solicita desde Producción. No crea un
+// diseño de IA, pero su uso de CPU sí tiene que respetar al render en curso.
+export function componerHoja(fn) {
+  return process.env.STUDIO_NOCHE_UNICA === 'true' ? exclusivo('/turnos',fn) : fn()
+}
+
 const STORAGE = (process.env.STORAGE_PUBLIC_BASE || 'https://db.orbitacac.com/storage/v1/').replace(/\/+$/, '')
 const RECORTE = process.env.RECORTE_URL || 'http://orbit-recorte:8789'
 const ROLES = ['curador','director','maquetador','redactor','revisor','preprensa']

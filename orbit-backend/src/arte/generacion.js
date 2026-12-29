@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { encolar } from '../noche/cola.js'
 import { readFileSync } from 'node:fs'
 import { ErrorProveedor, MODELO_ARTE, editarFoto } from './proveedor.js'
 import { almacenamiento, leerFoto, destinoFoto } from './archivos.js'
@@ -27,13 +28,16 @@ function limite(valor, respaldo) {
   return Number.isSafeInteger(n) && n > 0 ? n : 0
 }
 
-async function comprobarCupo(db, item, config) {
+export async function comprobarCupo(db, item, config) {
   // El bloqueo dura sólo hasta confirmar la reserva, nunca durante la edición.
   await db.query("SELECT pg_advisory_xact_lock(hashtext('orbit.arte.cupo'))")
   const { rows: [uso] } = await db.query(`SELECT count(*) AS total,
      count(*) FILTER (WHERE ${item.columna}=$1) AS linea,
      count(*) FILTER (WHERE estado='GENERANDO' AND creado_en>now()-interval '8 minutes') AS activos
-    FROM public.arte_versiones WHERE solicitud_id IS NOT NULL AND creado_en>now()-interval '24 hours'`, [item.id])
+    FROM public.arte_versiones v WHERE solicitud_id IS NOT NULL AND estado<>'EN_COLA'
+      AND (intento_en IS NOT NULL OR NOT EXISTS (
+        SELECT 1 FROM public.studio_noche_piezas n WHERE n.item_id=v.id::text AND n.tipo IN ('COJIN','CRISTAL')))
+      AND coalesce(intento_en,creado_en)>now()-interval '24 hours'`, [item.id])
   exigir(uso.total < limite(config.ARTE_LIMITE_DIARIO, 20) && uso.linea < limite(config.ARTE_LIMITE_ITEM, 4),
     'Se alcanzó el límite de generaciones en 24 horas. Revisa las versiones existentes.', 429)
   exigir(uso.activos < 3, 'Hay tres diseños en proceso. Espera a que terminen.', 429)
@@ -58,7 +62,7 @@ export async function reservar(db, item, versiones, b, actor, config, auth, port
   // primera terminó, no cobrar la segunda sin que haya visto la nueva versión.
   exigir((b.ultima_version ?? null) === (versiones[0]?.id ?? null),
     'Hay otra versión más reciente. Vuelve a consultar antes de generar.', 409)
-  exigir(!versiones.some(v => ['GENERANDO','APROBADO'].includes(v.estado)),
+  exigir(!versiones.some(v => ['EN_COLA','GENERANDO','APROBADO'].includes(v.estado)),
     'Ya hay una edición en curso o un arte aprobado.', 409)
   validarEstilo(item, b)
   const [nombre, dedicatoria] = textos(item, b)
@@ -67,15 +71,26 @@ export async function reservar(db, item, versiones, b, actor, config, auth, port
   destinoFoto(item, foto, config, auth)
   exigir(['CLIENTE','INTERNA'].includes(b.eleccion), 'Confirma quién eligió la foto.')
   const motivo = b.eleccion === 'INTERNA' ? explicacion(b.motivo) : null
-  await comprobarCupo(db, item, config)
+  const noche = config.STUDIO_NOCHE_UNICA === 'true'
+  if (!noche) await comprobarCupo(db, item, config)
   const id = randomUUID()
   await db.query(`INSERT INTO public.arte_versiones
     (id, ${item.columna}, numero, solicitud_id, base_id, tipo, estilo, modelo, foto, eleccion, motivo,
      permiso_ia, revision, nombre_pedido, nombre, dedicatoria, estado, creado_por, permiso_id)
-    VALUES ($1,$2,$3,$4,$1,$5,$6,$7,$8,$9,$10,true,$11,$12,$13,$14,'GENERANDO',$15,$16)`,
+    VALUES ($1,$2,$3,$4,$1,$5,$6,$7,$8,$9,$10,true,$11,$12,$13,$14,$17,$15,$16)`,
   [id, item.id, (versiones[0]?.numero || 0) + 1, b.solicitud_id, item.tipo, b.estilo, MODELO_ARTE,
-    foto, b.eleccion, motivo, item.revision, item.nombre, nombre, dedicatoria, actor, permisoId])
+    foto, b.eleccion, motivo, item.revision, item.nombre, nombre, dedicatoria, actor, permisoId,noche?'EN_COLA':'GENERANDO'])
   await evento(db, id, !actor ? 'GENERAR_FAMILIA' : portal ? 'GENERAR_PORTAL' : 'GENERAR', actor)
+  if (noche) {
+    // La sesión sirve sólo para leer la evidencia privada ahora. Nunca se encola.
+    const privada = item.compra && foto.startsWith('compras-recordatorios/')
+    if (privada) await db.query('INSERT INTO public.studio_noche_fuentes(version_id,foto) VALUES($1,$2)',
+      [id,await leerFoto(item,foto,config,auth)])
+    await encolar(db,[{servicio_id:item.pedido_id,origen:item.compra?'compra':'servicio',
+      tipo:item.tipo.toUpperCase(),item_id:id,agente:'Arte personalizado',
+      datos:{linea:item.id,version:id,portal,privada,permiso:permiso?.id}}])
+    return {id}
+  }
   return { id, trabajo: { id, item, foto, estilo: b.estilo, portal, permiso: permiso?.id } }
 }
 
@@ -150,8 +165,8 @@ async function reservarPortal(db, servicioId, id, programa, recibida, permisoId,
   return resultado.trabajo
 }
 
-// Sólo se llama tras el COMMIT de una entrega nueva del portal. Nunca se recorre
-// el histórico ni se escucha cualquier UPDATE de foto. Un fallo no reenvía nada.
+// En modo nocturno se reserva en la misma transacción que la entrega.
+// Sin esa opción se conserva el procesamiento posterior al COMMIT.
 export async function alRecibirFotos(deps, servicioId, items, entradas, declinados, permisos = new Map()) {
   const { pool, config } = deps
   const { rows } = await pool.query(`SELECT id,servicio_item_id FROM public.arte_programas
@@ -170,8 +185,14 @@ export async function alRecibirFotos(deps, servicioId, items, entradas, declinad
       // URL distinta o constancia fallida siempre prevalecen sobre el programa.
       exigir(entrada?.arte_ia === undefined || permisos.has(id),
         'No consta el permiso de la familia para esta foto. Prepara el diseño manualmente.')
-      const trabajo = await transaccion(pool, db =>
-        reservarPortal(db, servicioId, id, p, nueva, permisos.get(id), config))
+      const reservarUna = db => reservarPortal(db, servicioId, id, p, nueva, permisos.get(id), config)
+      let trabajo
+      if (deps.enEntrega) {
+        await pool.query('SAVEPOINT reservar_arte')
+        try { trabajo = await reservarUna(pool) }
+        catch(e) { await pool.query('ROLLBACK TO SAVEPOINT reservar_arte'); throw e }
+        finally { await pool.query('RELEASE SAVEPOINT reservar_arte') }
+      } else trabajo = await transaccion(pool,reservarUna)
       if (trabajo) trabajos.push(trabajo)
     } catch (e) {
       if (!p) continue

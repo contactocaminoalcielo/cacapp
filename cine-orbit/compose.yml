@@ -22,6 +22,7 @@ services:
       CINE_PUBLICAR: ${CINE_PUBLICAR:-no}
       CINE_DESDE: ${CINE_DESDE:-}
       CINE_PILOTO: ${CINE_PILOTO:-no}
+      STUDIO_NOCHE_UNICA: ${STUDIO_NOCHE_UNICA:-false}
       WHATSAPP_OPERATIONAL_TRANSPORT: META
       WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
       WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v26.0}
@@ -31,6 +32,7 @@ services:
       - /opt/orbit-cine/cola:/cola
       - /opt/orbit-cine/privado:/privado
       - /opt/orbit-cine/keys:/keys:ro
+      - /opt/orbit-noche/turnos:/turnos:ro
   cine-motor:
     image: orbit-cine-render:rapido1
     restart: unless-stopped

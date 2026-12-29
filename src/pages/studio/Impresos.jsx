@@ -430,7 +430,9 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,p
     title={<span className="break-words">{titulo(pieza)} de {nombre || 'la mascota'} · {editar ? ajustar : tituloPrueba(pieza.pieza, estado, soloLectura)}</span>}>
     <div className="space-y-4 text-sm text-slate-700">
       {pieza.motivo && <p role="alert" className="text-amber-900">{pieza.motivo}</p>}
-      {['EN_COLA','PENDIENTE','GENERANDO'].includes(estado) &&
+      {['EN_COLA','PENDIENTE'].includes(estado) &&
+        <p role="status">El diseño queda en cola para el turno de 10 p. m. a 6 a. m. de Bogotá.</p>}
+      {estado === 'GENERANDO' &&
         <p role="status">Orbit está preparando las fotos y el PDF. Puedes cerrar esta ventana y volver a la cola.</p>}
       {!soloLectura && ['ERROR','BLOQUEADO','PAUSADO'].includes(estado) && <Button type="button" className="min-h-11" disabled={ocupado} onClick={()=>accion('generar')}>
         <RefreshCw size={16}/>{pin && estado==='BLOQUEADO' && pieza.ajustes ? 'Restablecer y volver a generar' : version ? 'Volver a generar' : 'Generar PDF'}

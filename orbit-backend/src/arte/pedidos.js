@@ -68,7 +68,7 @@ export async function versionesItem(db, item) {
   // Al reiniciar el contenedor no se vuelve a cobrar una edición interrumpida.
   await db.query(`UPDATE public.arte_versiones
     SET estado='ERROR', error='El proceso se interrumpió. Verifica el consumo antes de generar otra versión.'
-    WHERE ${item.columna}=$1 AND estado='GENERANDO' AND creado_en < now() - interval '8 minutes'`, [item.id])
+    WHERE ${item.columna}=$1 AND estado='GENERANDO' AND coalesce(intento_en,creado_en) < now() - interval '8 minutes'`, [item.id])
   const { rows } = await db.query(`SELECT * FROM public.arte_versiones WHERE ${item.columna}=$1 ORDER BY numero DESC`, [item.id])
   return rows
 }
@@ -131,6 +131,17 @@ export async function evento(db, id, accion, actor, motivo = null) {
 export async function cambiarVersion(db, item, versiones, id, b, actor) {
   const v = versiones.find(v => v.id === id)
   exigir(v, 'Versión no encontrada.', 404)
+  if (b.accion==='descartar' && v.estado==='EN_COLA' && item.editable) {
+    const {rowCount}=await db.query(`UPDATE public.studio_noche_piezas
+      SET estado='REVISION',motivo='Solicitud retirada antes de la edición.',agente='Producción',
+      actualizado_en=now(),continuar=false,actor=$3
+      WHERE servicio_id=$1 AND item_id=$2 AND estado IN ('COLA','PENDIENTE')`,[item.pedido_id,id,actor])
+    exigir(rowCount,'Ya empezó la preparación. Actualiza el estado antes de continuar.',409)
+    await evento(db,id,'DESCARTAR',actor,explicacion(b.motivo))
+    await db.query("UPDATE public.arte_versiones SET estado='ERROR',error='Solicitud retirada antes de generar.' WHERE id=$1",[id])
+    await db.query('DELETE FROM public.studio_noche_fuentes WHERE version_id=$1',[id])
+    return {id}
+  }
   exigir(item.editable && ['BORRADOR','SELECCIONADO','APROBADO'].includes(v.estado),
     'Esta versión ya no permite cambios.', 409)
   if (b.accion === 'descartar') {
@@ -139,7 +150,7 @@ export async function cambiarVersion(db, item, versiones, id, b, actor) {
     return { id }
   }
   exigir(vigente(item,v), 'Cambió el pedido o la foto. Actualiza las versiones.', 409)
-  exigir(!versiones.some(x => ['GENERANDO','APROBADO'].includes(x.estado)),
+  exigir(!versiones.some(x => ['EN_COLA','GENERANDO','APROBADO'].includes(x.estado)),
     'Ya existe una versión aprobada o en proceso.', 409)
   switch (b.accion) {
     case 'corregir': {
@@ -170,6 +181,9 @@ export async function cambiarVersion(db, item, versiones, id, b, actor) {
       await db.query(`UPDATE public.arte_versiones SET estado='APROBADO', autorizacion=$2, evidencia=$3,
         aprobado_por=$4, aprobado_en=now() WHERE id=$1`, [id, b.autorizacion, explicacion(b.evidencia), actor])
       await evento(db, id, 'APROBAR', actor)
+      await db.query(`UPDATE public.studio_noche_piezas SET estado='LISTO',agente='Producción',
+        motivo='Diseño revisado y aprobado para impresión.',actor=$3,actualizado_en=now()
+        WHERE servicio_id=$1 AND item_id=$2 AND estado IN ('LISTO','REVISION')`,[item.pedido_id,v.base_id,actor])
       break
     default: throw new ErrorArte(400, 'Acción desconocida.')
   }

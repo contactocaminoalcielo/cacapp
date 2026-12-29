@@ -77,7 +77,8 @@ async function curarLote(lote, { modelo, mascota, especie, instrucciones }) {
           `Son ${lote.length} fotos, numeradas ${lote.map(f => f.n).join(', ')}.` +
           (instrucciones ? `\n\nIndicaciones del equipo del estudio:\n${instrucciones}` : ''),
   })
-  const texto = await llamarClaude({ system: SISTEMA, content, maxTokens: 6000, model: modelo, canal: 'STUDIO' })
+  const texto = await llamarClaude({ system: SISTEMA, content, maxTokens: 6000, model: modelo, canal: 'STUDIO',
+    signal: AbortSignal.timeout(90000) })
   const json = leerJson(texto)
   return new Map((json?.fotos || []).map(it => [Number(it?.n), it]))
 }
@@ -102,9 +103,9 @@ export async function curar(fotos, o = {}) {
       }
     } catch (e) {
       // Un lote que falla no tumba el libro: esas fotos quedan con encuadre neutro.
-      log(MOD, `lote ${i / LOTE + 1} falló:`, e.message)
+      log(MOD, `lote ${i / LOTE + 1} falló:`, e.code || e.name)
     }
-    o.alAvanzar?.(Math.min(i + LOTE, numeradas.length), numeradas.length)
+    await o.alAvanzar?.(Math.min(i + LOTE, numeradas.length), numeradas.length)
   }
   return salida
 }

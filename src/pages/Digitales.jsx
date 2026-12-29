@@ -271,8 +271,9 @@ export default function Digitales() {
   const accion = async (key, fn, okTexto) => {
     setBusyKey(key, true)
     try {
-      await fn()
-      if (okTexto) flash('ok', okTexto)
+      const resultado = await fn()
+      if (resultado?.estado === 'COLA') flash('ok', 'Publicación en cola nocturna. Consulta el resultado en Orbit Studio.')
+      else if (okTexto) flash('ok', okTexto)
       await cargar()
     } catch (e) { flash('err', e.message) }
     finally { setBusyKey(key, false) }

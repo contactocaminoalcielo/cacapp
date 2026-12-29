@@ -626,10 +626,12 @@ async function runRender(piezaId, payload) {
       resolve()
     }
 
+    let agotado = false
     const guardia = setTimeout(() => {
+      agotado = true
       matarGrupo(child)
       limpiarTemporalesViejos()
-      terminar(false, `El render pasó de ${Math.round(RENDER_HARD_MS / 1000)} s y se canceló. Vuelve a intentarlo.`)
+      // Conservar el candado hasta 'close', incluso al cancelar el grupo.
     }, RENDER_HARD_MS)
 
     // spawn puede fallar sin llegar a arrancar (ENOENT, memoria). Sin este
@@ -637,6 +639,7 @@ async function runRender(piezaId, payload) {
     child.on('error', (e) => terminar(false, `No se pudo lanzar el render: ${e.message}`))
 
     child.on('close', (code) => {
+      if (agotado) return terminar(false, 'Se canceló el render por tiempo agotado. Revisa antes de reintentar.')
       let ok = false, error = null, control = null
       try {
         const last = out.trim().split('\n').pop() || '{}'
@@ -693,7 +696,7 @@ async function memorialesNocturnos(){
   return rows.map(p=>({...p,tipo:'MEMORIAL',lote:lote(p.id),fecha:+new Date(p.received)}))
 }
 
-async function ejecutarMemorial(p){
+export async function ejecutarMemorial(p){
   const reserva=p.control_auto
   const r=await prepararMemorial({servicioId:p.id,personalId:p.generado_por,formato:p.formato,
     automatico:!reserva&&!p.rescatar,reserva,rescateAnterior:!!p.rescatar})
@@ -707,6 +710,7 @@ async function ejecutarMemorial(p){
 }
 
 export async function siguienteMemorial(){
+  if (process.env.STUDIO_NOCHE_UNICA === 'true') return
   return coordinar({
     memoriales: async () => [...await memorialesNocturnos(), ...await photobooksNocturnos()],
     ejecutar: p => p.tipo === 'PHOTOBOOK' ? ejecutarPhotobook(p) : ejecutarMemorial(p),
@@ -727,7 +731,7 @@ export async function recuperarRendersHuerfanos() {
   } catch (e) { log('[digitales] recuperarRendersHuerfanos ERROR', e.message) }
   // Mismo motivo: lo que dejaron a medias los renders que no cerraron solos.
   await limpiarTemporalesViejos()
-  temporizadorHerbario ??= iniciarCola({siguiente:siguienteMemorial,log})
+  if (process.env.STUDIO_NOCHE_UNICA !== 'true') temporizadorHerbario ??= iniciarCola({siguiente:siguienteMemorial,log})
 }
 
 export async function aprobarMemorial({ id, personalId, generadoEn }) {

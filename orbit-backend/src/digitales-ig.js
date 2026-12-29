@@ -72,13 +72,35 @@ const vigente = `p.servicio_id=s.id AND p.tipo='MEMORIAL' AND p.plataforma='INST
   AND ${permisoSQL}`
 
 export async function publicarInstagram(args) { return ejecutar(args,false) }
-async function ejecutar({id, personalId, revision},auto) {
+// Únicamente el coordinador bajo flock. Se revalidan corte, titular, permiso y cuenta.
+export async function publicarMemorialNocturno(p, mandato) {
+  if (mandato && (mandato.id !== p.id || !mandato.actor || mandato.aprobado_en !== p.aprobado_en?.toISOString()))
+    return error(409,'Cambió la aprobación. Revisa el corte del memorial.')
+  return ejecutar({id:p.id,personalId:mandato?.actor,
+    revision:{solo_mascota:true,aprobado_en:p.aprobado_en.toISOString()}}, !mandato, true)
+}
+async function ejecutar({id, personalId, revision},auto, turno=false) {
   const cfg = estadoIG()
   if (!cfg.ig_configurado) return error(403,'La publicación en Instagram está pausada.')
   const actor = uuidOrNull(personalId)
   if ((!actor && !auto) || !uuidOrNull(id)) return error(403,'Identificación no válida.')
   const {rows} = await pool.query('SELECT aprobado_en FROM public.piezas_digitales WHERE id=$1',[id])
   if (!confirmaRevision(revision,rows[0])) return error(409,'Confirma el corte aprobado y que solo aparece la mascota.')
+  if (!turno && process.env.STUDIO_NOCHE_UNICA==='true') {
+    if (auto) return error(409,'Publicación reservada a la cola nocturna.')
+    const pieza = await pool.query(`SELECT p.servicio_id, sr.id AS item_id FROM public.piezas_digitales p
+      JOIN public.servicios s ON p.servicio_id=s.id JOIN public.mascotas m ON m.id_mascota=s.mascota_id
+      JOIN public.config_operativa c ON c.modulo='DIGITALES' AND c.clave='recordatorios_tipo'
+      JOIN public.servicio_recordatorios sr ON sr.servicio_id=s.id AND sr.recordatorio_id::text=c.valor->>'MEMORIAL'
+        AND sr.origen IS DISTINCT FROM 'REMOVIDO' AND sr.estado NOT IN ('NA','ENTREGADO')
+      WHERE p.id=$1 AND p.estado='APROBADO' AND p.publicacion_media_id IS NULL AND ${vigente}`,[id,cfg.ig_desde])
+    if(pieza.rowCount!==1) return error(409,'Revisa la autorización de Instagram y la aprobación vigente.')
+    const {encolar}=await import('./noche/cola.js')
+    const reserva=await encolar(pool,[{...pieza.rows[0],fecha:new Date(),tipo:'MEMORIAL',agente:'Instagram',
+      fase:'PUBLICAR',manual:true,datos:{ig:{actor,id,aprobado_en:rows[0].aprobado_en.toISOString()}}}])
+    if(!reserva.length)return error(409,'Este memorial ya tiene un turno. Consulta el seguimiento antes de repetir.')
+    return {status:202,body:{ok:true,estado:'COLA',mensaje:'Publicación reservada para el turno nocturno.'}}
+  }
   const config = await cargarConfigDigitales()
   const reserva = await pool.query(
     `UPDATE public.piezas_digitales p SET estado='PUBLICANDO',error=NULL,updated_at=now()
@@ -107,6 +129,10 @@ async function ejecutar({id, personalId, revision},auto) {
       `UPDATE public.piezas_digitales SET publicacion_media_id=$2, updated_at=now()
          WHERE id=$1 AND estado='PUBLICANDO' AND publicacion_media_id IS NULL`, [id,resultado.id])
     if (!guardado.rowCount) return error(409,'La pieza cambió. No se publicará.')
+    if (turno) {
+      await esperarContenedor(id,resultado.id,actor,cfg.ig_desde)
+      return {status:200,body:{ok:true}}
+    }
     esperarContenedor(id,resultado.id,actor,cfg.ig_desde).catch(()=>log('[digitales/ig] revisar contenedor',id))
     return {status:200,body:{ok:true,estado:'PUBLICANDO'}}
   } catch {
@@ -164,6 +190,7 @@ async function esperarContenedor(id,contenedor,actor,desde) {
 
 let ocupada=false
 export async function publicarRevisados(){
+  if(process.env.STUDIO_NOCHE_UNICA==='true')return
   if(ocupada || !estadoIG().ig_configurado)return
   ocupada=true
   try{

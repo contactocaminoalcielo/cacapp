@@ -14,7 +14,7 @@ const ESTILOS = {
   cristal: { natural: 'Fondo natural', estudio: 'Retrato de estudio' },
 }
 const ESTADOS = {
-  GENERANDO: 'Generando', ERROR: 'Falló', BORRADOR: 'Borrador',
+  EN_COLA: 'En cola nocturna', GENERANDO: 'Generando', ERROR: 'Falló', BORRADOR: 'Borrador',
   SELECCIONADO: 'Seleccionado', APROBADO: 'Aprobado', DESCARTADO: 'Descartado',
 }
 const campo = 'block text-xs font-bold text-ink2 space-y-1 [&>span]:block'
@@ -152,10 +152,9 @@ function Programacion({ datos, enviar, ocupado }) {
     <div className="space-y-3 bg-blue-50 p-4 rounded-xl text-ink">
       <p className="text-sm font-bold">Borrador programado · {ESTILOS[tipo][programa.estilo]}</p>
       {datos.fotos.length > 0 ? <p className="text-xs">
-        Ya hay fotos. Actualiza el estado para ver si comenzó el borrador. Si sigue pendiente, cancela la
-        programación para elegir la foto y generar manualmente.
-      </p> : <p className="text-xs">Cuando la familia envíe una sola foto para este recordatorio por el portal, Orbit generará
-        un único borrador pendiente de revisión. Si la familia elige el diseño sin IA, se respetará su decisión.</p>
+        Ya hay fotos. Actualiza el estado para comprobar si la solicitud entró en la cola nocturna.
+      </p> : <p className="text-xs">Cuando la familia envíe una sola foto autorizada por el portal,
+        Orbit pondrá un único borrador en la cola nocturna para revisión. Si la familia elige el diseño sin IA, se respetará su decisión.</p>
       }
       <Button variant="secondary" disabled={ocupado} onClick={() => enviar('/cancelar', {})}>Cancelar programación</Button>
     </div>
@@ -168,13 +167,13 @@ function Programacion({ datos, enviar, ocupado }) {
         {datos.familia_automatica ? <>
           <p className="text-sm font-bold">Borrador automático con permiso de la familia</p>
           <p className="text-xs">No necesitas programarlo. Cuando la familia entregue una foto y autorice el uso de IA
-            para esta pieza, Orbit creará un borrador {tipo === 'cojin' ? 'dorado' : 'natural'} para revisar.
+            para esta pieza, Orbit programará un borrador {tipo === 'cojin' ? 'dorado' : 'natural'} para el turno nocturno.
             Si no lo autoriza, prepara el diseño manualmente.</p>
           <p className="text-xs font-bold pt-2">Opcional · Programa otro estilo si ya tienes autorización expresa.</p>
         </> : <>
         <p className="text-sm font-bold">Prepara el primer borrador antes de recibir la foto</p>
-        <p className="text-xs">Si la familia envía una sola foto para este recordatorio por el portal, Orbit generará
-          un borrador con los datos del pedido. Si envía varias, podrás elegir aquí. La aprobación y el envío a la familia
+        <p className="text-xs">Si la familia envía una sola foto para este recordatorio por el portal, Orbit programará
+          un borrador para el turno nocturno. Si envía varias, podrás elegir aquí. La aprobación y el envío a la familia
           quedan a cargo de Producción.</p>
         </>}
       </div>
@@ -280,9 +279,9 @@ function Generacion({ datos, base, inicial, enviar, ocupado }) {
                 onChange={e => setPermiso(e.target.checked)} />
               <span>Confirmo que hay autorización para enviar esta foto a OpenAI y procesarla con IA.</span>
             </label>
-            <p>Cada generación tiene costo y crea una sola versión. Revisa los rasgos de la mascota antes de aprobar.</p>
+            <p>La solicitud entrará en la cola de 10 p. m. a 6 a. m. de Bogotá. El costo se aplica al intentar la edición. Revisa el resultado antes de aprobar.</p>
             <Button className="w-full" disabled={ocupado || !puede} onClick={generar}>
-              <Sparkles size={15} /> Generar con IA
+              <Sparkles size={15} /> Poner en cola con IA
             </Button>
           </div>
         ) : <p className={aviso}>La generación con IA no está configurada en el servidor.</p>}
@@ -311,12 +310,16 @@ function Revision({ datos, base, version, enviar, ocupado, bloquear, alDescargar
   const canvas = previa?.canvas
   const cambio = nombre.trim() !== version.nombre || dedicatoria.trim() !== (version.dedicatoria || '')
   const editable = datos.editable && vigente && !bloquear && ['BORRADOR', 'SELECCIONADO'].includes(estado)
-  const puedeRetirar = datos.editable && ['BORRADOR', 'SELECCIONADO', 'APROBADO'].includes(estado)
+  const puedeRetirar = datos.editable && ['EN_COLA', 'BORRADOR', 'SELECCIONADO', 'APROBADO'].includes(estado)
   const accion = body => enviar(`/version/${id}`, body)
   const error = imagen?.error || previa?.error
   const numFoto = fotos.findIndex(f => f.id === version.foto_id) + 1
   return (
     <div className="space-y-4">
+      {estado === 'EN_COLA' && <p role="status" className="rounded-xl bg-blue-50 p-3 text-[13px] text-blue-900">
+        Versión {numero} en cola nocturna. Orbit la preparará por turno, de 10 p. m. a 6 a. m. de Bogotá.
+        Puedes cerrar esta ventana y volver después. Al terminar quedará pendiente de revisión.
+      </p>}
       {estado === 'GENERANDO' && <p className="bg-blue-50 rounded-xl p-3">
         <Espera>Generando la versión {numero}… Puedes cerrar esta ventana y volver después.</Espera>
       </p>}
@@ -417,13 +420,13 @@ function Editor({ base, cerrar }) {
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const versiones = datos?.versiones || []
-  const generando = versiones.find(v => v.estado === 'GENERANDO')
+  const generando = versiones.find(v => ['GENERANDO','EN_COLA'].includes(v.estado))
   const aprobado = versiones.find(v => v.estado === 'APROBADO')
   const version = versiones.find(v => v.id === versionId)
 
   async function cargar(id) {
     const lista = await orbitApi(base)
-    const preferida = ['GENERANDO', 'APROBADO', 'SELECCIONADO']
+    const preferida = ['GENERANDO', 'EN_COLA', 'APROBADO', 'SELECCIONADO']
       .map(e => lista.versiones.find(v => v.estado === e)).find(Boolean)
     setVersionId(id || preferida?.id || lista.versiones[0]?.id || '')
     setDatos(lista)
@@ -431,7 +434,7 @@ function Editor({ base, cerrar }) {
   }
   useEffect(() => { cargar().catch(e => setError(e.message)) }, [base])
   useEffect(() => {
-    if (!generando || ocupado || error) return
+    if (generando?.estado !== 'GENERANDO' || ocupado || error) return
     let vivo = true
     const timer = setTimeout(async () => {
       try {
@@ -475,7 +478,7 @@ function Editor({ base, cerrar }) {
       title={datos ? `${formato(datos.tipo)} · ${datos.nombre}` : 'Diseño personalizado'}>
       <div className="space-y-4">
         {!datos && !error && <Espera>Consultando recordatorio…</Espera>}
-        {(datos?.programa?.estado === 'PENDIENTE' || (datos?.permiso_familia && !versiones.length)) && (
+        {(generando?.estado === 'EN_COLA' || datos?.programa?.estado === 'PENDIENTE' || (datos?.permiso_familia && !versiones.length)) && (
           <Button size="sm" variant="ghost" disabled={ocupado}
             onClick={() => ejecutar(() => cargar())}>Actualizar estado</Button>
         )}
@@ -483,7 +486,7 @@ function Editor({ base, cerrar }) {
           {datos.permiso_familia === true && (
             <p className="text-xs text-ink2 bg-blue-50 p-3 rounded-lg">
               La familia autorizó un borrador con esta foto en el portal.
-              {!versiones.length && ' Actualiza el estado antes de generar. Si no aparece un borrador, revisa el límite de uso o continúa manualmente.'}
+              {!versiones.length && ' Actualiza el estado antes de solicitar otra versión. Si no aparece la solicitud, revisa el turno nocturno.'}
             </p>
           )}
           {versiones.length > 0 && <div className="flex flex-wrap items-end gap-3">

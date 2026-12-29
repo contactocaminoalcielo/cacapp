@@ -1,7 +1,7 @@
 # orbit-backend — se une a la red de Supabase para hablar directo con Postgres.
 # El puerto solo se expone en localhost; nginx hace el proxy público (api.orbitacac.com).
 services:
-  # Mismo código, proceso sin puerto ni acceso a los volúmenes del taller.
+  # Proceso de impresos sin puerto. Comparte los PDF del taller y su turno.
   # Solo las credenciales de PostgreSQL y de revisión visual, sin cargar todo .env.
   orbit-altar:
     build: .
@@ -24,7 +24,15 @@ services:
       RECORTE_URL: ${RECORTE_URL:-http://orbit-recorte:8789}
       CLAUDE_KEY: ${CLAUDE_KEY:-}
       STUDIO_PIN_VISION: ${STUDIO_PIN_VISION:-0}
+      STUDIO_NOCHE_UNICA: ${STUDIO_NOCHE_UNICA:-false}
+      STUDIO_DATA_DIR: /data/studio
+      STUDIO_MODELO_RAPIDO: ${STUDIO_MODELO_RAPIDO:-}
+      STUDIO_MODELO_EQUILIBRADO: ${STUDIO_MODELO_EQUILIBRADO:-}
+      STUDIO_MODELO_MAXIMO: ${STUDIO_MODELO_MAXIMO:-}
       STORAGE_PUBLIC_BASE: ${STORAGE_PUBLIC_BASE:-https://db.orbitacac.com/storage/v1/}
+    volumes:
+      - studio_data:/data/studio
+      - /opt/orbit-noche/turnos:/turnos:ro
     networks:
       - supabase_default
 

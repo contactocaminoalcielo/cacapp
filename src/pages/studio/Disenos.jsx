@@ -195,7 +195,7 @@ export default function Disenos({ valor, piezas, onGuardar, pieza, irA, soloLect
               onClick={() => irA('disenos',p.clave)}
               className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 text-[12.5px] font-bold ${activa
                 ? 'bg-[#0B1D4F] text-white shadow' : disponible ? 'cursor-pointer bg-white text-[#1A5CD8]' : 'cursor-not-allowed border border-dashed border-gray-300 bg-white/60 text-gray-400'}`}>
-              {p.clave === 'photobook' && <BookOpen size={14} />}{p.nombre}{!disponible && <span className="font-semibold"> · pronto</span>}
+              {p.clave === 'photobook' && <BookOpen size={14} />}{p.nombre}{!disponible && <span className="font-semibold">{p.etapa === 'arte' ? ' · ver en Cola' : ' · pronto'}</span>}
             </button>
           )
         })}

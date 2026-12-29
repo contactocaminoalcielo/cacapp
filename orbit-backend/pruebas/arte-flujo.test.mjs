@@ -104,8 +104,68 @@ async function cluster(t) {
   const sql = await readFile(new URL('../../migrations/272_arte_personalizado.sql', import.meta.url), 'utf8')
   await pool.query(sql)
   await pool.query(sql) // también debe ser reejecutable
+  await pool.query(await readFile(new URL('../../migrations/274_studio_noche_unica.sql',import.meta.url),'utf8'))
+  await pool.query(await readFile(new URL('../../migrations/275_noche_calidad.sql',import.meta.url),'utf8'))
   return { pool, backend, dir }
 }
+
+test('dos mascotas completas, control global de turno, orden, recuperación, incidencias y mañana', {skip:!bin}, async t=>{
+  const {pool,backend}=await cluster(t)
+  const {encolar,orden,cabecera}=await import('../src/noche/cola.js')
+  const {avanzar}=await import('../src/noche/turno.js')
+  const {informe}=await import('../src/noche/rutas.js')
+  const servicios=[uuid(),uuid()]
+  const noche=Date.parse('2026-12-30T03:05:00Z')
+  const solicitudes=servicios.flatMap((s,i)=>orden.map(tipo=>({tipo,servicio_id:s,item_id:uuid(),
+    fecha:new Date(noche-50000+i*10000),agente:'Selección'})))
+  const entradas=await Promise.all(Array.from({length:6},()=>encolar(backend,solicitudes)))
+  assert.equal(entradas.flat().length,orden.length*2)
+  await pool.query('UPDATE studio_noche SET desde=now(),pulso_api=now(),pulso_taller=now(),sincronizado_en=clock_timestamp()')
+  const pasos=[]
+  let activo=0,max=0
+  const ejecutar=async(db,p,{progreso})=>{
+    await progreso({agente:'Prueba',motivo:'Validación de la pieza'})
+    if(p.estado==='COLA'){
+      activo++;max=Math.max(max,activo)
+      pasos.push([p.servicio_id,p.tipo,p.fase])
+      return {estado:'ESPERA',motivo:'Simulando trabajo asíncrono'}
+    }
+    activo--
+    return p.fase==='PUBLICAR'?{estado:'PUBLICADO',enlace:'https://www.youtube.com/watch?v=aaaaaaaaaaa'}:{estado:'LISTO'}
+  }
+  const api=(opts={})=>avanzar(backend,{ejecutar,ahora:noche,escribir:async()=>{},...opts})
+  await api({ahora:Date.parse('2026-12-29T22:00:00Z')})
+  await api({ahora:Date.parse('2026-12-30T10:55:00Z')})
+  await api({capacidad:false})
+  await pool.query('UPDATE studio_noche SET pausa=true')
+  await api()
+  assert.equal(pasos.length,0)
+  await pool.query('UPDATE studio_noche SET pausa=false')
+  await api()
+  const primero=await cabecera(backend)
+  assert.equal(primero.estado,'ESPERA')
+  await assert.rejects(pool.query("UPDATE studio_noche_piezas SET estado='EN_CURSO' WHERE id<>$1",[primero.id]),{code:'23505'})
+  await api({fisico:true})
+  assert.equal(pasos.length,1)
+  for(let i=0;i<90 && await cabecera(backend);i++){
+    await api()
+    await api({fisico:true})
+  }
+  const esperado=servicios.flatMap(s=>orden.flatMap((tipo,i)=>i<3?[[s,tipo,'GENERAR'],[s,tipo,'PUBLICAR']]:[[s,tipo,'GENERAR']]))
+  assert.deepEqual(pasos,esperado)
+  assert.equal(max,1)
+  assert.equal((await encolar(backend,solicitudes)).length,0)
+  const manana=await informe(backend,true)
+  assert.equal(manana.casos.length,2)
+  assert.ok(manana.casos.every(c=>c.piezas.length===orden.length && c.piezas.every(p=>p.eventos.length>=3)))
+  assert.ok(manana.casos[0].piezas[0].enlace)
+  assert.equal((await informe(backend)).casos[0].piezas[0].enlace,null)
+  const [extra]=await encolar(backend,[{tipo:'COJIN',item_id:uuid(),servicio_id:uuid()}])
+  await pool.query("UPDATE studio_noche_piezas SET estado='EN_CURSO' WHERE id=$1",[extra.id])
+  await api({ejecutar:async(_db,p)=>{assert.equal(p.estado,'EN_CURSO');throw new Error('interrupción simulada')}})
+  assert.equal((await pool.query('select estado from studio_noche_piezas where id=$1',[extra.id])).rows[0].estado,'REVISION')
+  assert.equal(await cabecera(backend),undefined)
+})
 
 test('migración, rutas, generación manual y programada', { skip: !bin && 'Define ARTE_PG_BIN' }, async t => {
   const { pool, backend, dir } = await cluster(t)
@@ -545,6 +605,28 @@ test('migración, rutas, generación manual y programada', { skip: !bin && 'Defi
         assert.deepEqual(await resumen(id), { estado:'EN_PROCESO', imagenes_cliente_urls:[url] })
         await listo(id)
       } finally { portal.editar = deps.editar }
+    })
+
+    await t.test('la entrega nocturna encola una única vez, revisa permisos y no cobra en horario de recepción', async () => {
+      const {ejecutarArte}=await import('../src/noche/arte.js')
+      config.STUDIO_NOCHE_UNICA='true'
+      await q('UPDATE studio_noche SET desde=now()')
+      const {s,enviar,payload}=await crearPedido(cojin,cristal)
+      const prev=ediciones.length
+      const rr=await Promise.all([enviar(),enviar(),enviar()])
+      assert.equal(rr.filter(x=>x.recibido).length,1)
+      assert.equal(ediciones.length,prev)
+      const {rows}=await q('SELECT * FROM studio_noche_piezas WHERE servicio_id=$1 ORDER BY tipo',[s])
+      assert.deepEqual(rows.map(x=>x.tipo),['COJIN','CRISTAL'])
+      assert.equal((await q('select count(*) from studio_noche_recepciones where servicio_id=$1',[s])).rows[0].count,'1')
+      const hacer=tarea=>ejecutarArte(backend,tarea,{...deps,config,progreso:async()=>{}})
+      assert.equal((await hacer(rows[0])).estado,'REVISION')
+      assert.equal((await hacer(rows[0])).estado,'REVISION')
+      assert.equal(ediciones.length,prev+1)
+      await q('UPDATE servicio_recordatorios SET imagen_cliente_url=null WHERE id=$1',[payload.recordatorios[1].sr_id])
+      assert.equal((await hacer(rows[1])).estado,'REVISION')
+      assert.equal(ediciones.length,prev+1)
+      delete config.STUDIO_NOCHE_UNICA
     })
 
     await t.test('si no se puede registrar el permiso se conserva la entrega y tampoco se ejecuta el programa', async () => {

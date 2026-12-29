@@ -15,7 +15,7 @@ const youtube=google(privateDir,master)
 const start=process.env.CINE_DESDE
 const enabled=process.env.CINE_PUBLICAR==='si'&&Number.isFinite(Date.parse(start))
 const reviews=process.env.CINE_PILOTO==='si'?pilot(privateDir,connections.review,async()=>!!(await connections.info()).accounts.claude):null
-const {app,jobs}=cineApi({pool,connections,start,pilot:reviews,requireAuth,requireRol,google:youtube,
+const {app,jobs,publicarTurno}=cineApi({pool,connections,start,pilot:reviews,requireAuth,requireRol,google:youtube,
   root:'/cola',privateDir,enabled,prepare:prepararEnvioAutomatico})
 async function tick(){
   try{
@@ -24,9 +24,23 @@ async function tick(){
   }catch{console.error('Error del planificador de video.')}
 }
 app.listen(8795,()=>{
+  if(process.env.STUDIO_NOCHE_UNICA==='true'){
+    let ocupado=false
+    const atender=async()=>{
+      if(ocupado)return
+      ocupado=true
+      try{await publicarTurno()}catch{console.error('Revisar turno nocturno de Cine.')}
+      finally{ocupado=false}
+    }
+    setInterval(atender,5000).unref()
+  }
   if(process.env.CINE_PRODUCIR==='si'){
     jobs.sync()
     setInterval(()=>jobs.sync(),300000)
-    if(enabled){tick();setInterval(tick,300000)}
+    if(enabled){
+      // El despliegue del taller nunca adelanta una entrega por WhatsApp.
+      if(process.env.STUDIO_NOCHE_UNICA!=='true')tick()
+      setInterval(tick,300000)
+    }
   }
 })
