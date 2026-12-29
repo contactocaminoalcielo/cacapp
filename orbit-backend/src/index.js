@@ -4,6 +4,7 @@ import express from 'express'
 import { rutasRedes } from './redes/index.js'
 import { arrancarRedes } from './redes/cola.js'
 import { pool, log } from './db.js'
+import { rutasArte } from './arte/rutas.js'
 import { requireJob, requireAuth, requireRol, tokenIgual } from './auth.js'
 import { generarPropuesta } from './jobs/propuesta.js'
 import { limpiezaTenjo } from './jobs/limpieza-tenjo.js'
@@ -2113,6 +2114,8 @@ app.post('/portal/visita/:codigo/restos', async (req, res) => {
     errorInterno(res, 'portal/visita/restos POST', e)
   }
 })
+
+app.use('/produccion/arte', requireAuth, rutasArte({ pool }))
 
 // ── Tablero Producción–Diseño: cenizarios de restos cálcicos (migración 205) ──
 // Seguimiento aparte de los recordatorios: no mueve el estado del servicio.

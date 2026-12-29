@@ -1,5 +1,7 @@
 # Módulo Diseños
 
+[Cojines y cristales en Producción](./ARTE_PERSONALIZADO.md) describe el primer borrador automático con permiso específico de la familia, la programación opcional, la revisión y la activación del servidor.
+
 ## Propósito
 Gestionar recordatorios personalizados y aprobaciones del cliente.
 

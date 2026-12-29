@@ -19,6 +19,7 @@ import { useConfirm } from '@/contexts/ConfirmContext'
 import { db, dbTodo } from '@/lib/supabase'
 import { actualizarItem, ESTADOS_ITEM, rotuloOrigen, esCedula, descargarCertificadoCompra } from '@/lib/comprasRecordatorios'
 import { ExternalLink, Truck, FileDown } from 'lucide-react'
+import DisenoItem from './DisenoItem'
 
 /** Color que distingue en el tablero lo que es una compra sin servicio. */
 export const COMPRA_COLOR = { borde: '#A78BFA', fuerte: '#7C3AED', suave: '#F5F3FF', texto: '#5B21B6' }
@@ -185,6 +186,7 @@ export function ModalItemCompra({ item, personal, onClose, onSaved, onAbrirCompr
         {pideFotos(item) && !tieneFotos(item) && (
           <p className="text-[12px] font-semibold text-amber-700">Todavía no tiene foto: se adjunta en el detalle de la compra.</p>
         )}
+        <DisenoItem item={item} />
         {item.datos_cliente && Object.keys(item.datos_cliente).length > 0 && (
           <div>
             <label className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block mb-1">Textos del cliente</label>

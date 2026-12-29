@@ -82,6 +82,23 @@ function itemListo(item, fotos, textos) {
   return recListo(item.recordatorios, fotos[item.id], textos[item.id])
 }
 
+// El servidor ofrece este permiso por línea. Una versión desconocida no se
+// interpreta con el texto de la v1. La elección queda ligada al File concreto.
+function fotoParaArte(item, files) {
+  return item.arte_ia === 'v1' && maxFotosCliente(item.recordatorios) === 1 && files?.length === 1
+    ? files[0] : null
+}
+
+function ResumenArte({ item, fotos, permisosArte }) {
+  const foto = fotoParaArte(item, fotos[item.id])
+  if (!foto) return null
+  return (
+    <span className="block mt-1 text-[13px] leading-5" style={{ color: HONDO }}>
+      {permisosArte[item.id] === foto ? 'Borrador con IA autorizado' : 'Diseño sin IA'}
+    </span>
+  )
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 export default function FotosCliente({ codigo: codigoProp }) {
   const [fase,        setFase]       = useState(codigoProp ? 'cargando' : 'entrada')
@@ -92,6 +109,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
   const [ausencia,    setAusencia]   = useState(null)   // vacaciones/cierre (migr. 254)
   const [items,       setItems]      = useState([])
   const [fotos,       setFotos]      = useState({})
+  const [permisosArte, setPermisosArte] = useState({})
   const [textos,      setTextos]     = useState({})
   const [comentarios, setComentarios]= useState('')
   const [entrega,     setEntrega]    = useState({ direccion: '', barrio: '', localidad: '', recibe: '', telefono: '', telefono_adicional: '', horarios: '' })
@@ -225,6 +243,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
   }
 
   function toggleDeclinado(id, v) {
+    if (v) setPermisosArte(p => ({ ...p, [id]: null }))
     setDeclinados(prev => { const n = new Set(prev); v ? n.add(id) : n.delete(id); return n })
   }
 
@@ -269,6 +288,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
       const it = (r.items || []).map(x => ({ ...x, id: x.sr_id,
         recordatorios: { ...x.recordatorio, nombre: x.recordatorio?.nombre_cliente || x.recordatorio?.nombre } }))
       setItems(it)
+      setPermisosArte({})
       setEleccion(null)
       setModal(null)
       setIncluye(Array.isArray(r.incluye) ? r.incluye : [])
@@ -353,7 +373,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
         const r = await portalPermiso(codigo, {autorizacion, declinados:[...declinados]})
         if (r.ya_recibido) { setFase('ya_procesado'); return }
         if (!r.ok || !r.pase) {
-          if (r.error === 'falta_autorizacion') { setEleccion(null); setModal({clave:alcance.clave}) }
+          if (r.error === 'falta_autorizacion') { setEleccion(null); setPermisosArte({}); setModal({clave:alcance.clave}) }
           throw new Error(r.mensaje || 'No se pudo comprobar la autorización. Tus fotos siguen en tu dispositivo.')
         }
         pase = r.pase
@@ -365,7 +385,13 @@ export default function FotosCliente({ codigo: codigoProp }) {
         const files = (fotos[item.id] || []).filter(Boolean)
         const urls  = []
         for (const f of files) urls.push(await subirArchivo(item.id, f, archivos?.[item.id]?.[urls.length]))
-        recordatorios.push({ sr_id: item.id, urls, textos: textos[item.id] || {} })
+        const entrada = { sr_id: item.id, urls, textos: textos[item.id] || {} }
+        const foto = fotoParaArte(item, fotos[item.id])
+        // También se envía la negativa para que prevalezca sobre cualquier programación previa.
+        if (foto && urls.length === 1) {
+          entrada.arte_ia = { version: 'v1', autorizo: permisosArte[item.id] === foto, url: urls[0] }
+        }
+        recordatorios.push(entrada)
       }
 
       // Ofertas: el navegador solo dice SÍ o NO en cada una. El precio y el ítem
@@ -410,7 +436,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
       }
       const r = await portalRecibir(codigo, payload)
       if (r.ok || r.ya_recibido) { setPlazo(r.plazo || null); setFase('enviado'); return }
-      if (r.error === 'permiso_vencido') { setEleccion(null); setModal({clave:alcance.clave}); return }
+      if (r.error === 'permiso_vencido') { setEleccion(null); setPermisosArte({}); setModal({clave:alcance.clave}); return }
       if (r.error === 'incompleto')
         throw new Error('Faltan imágenes o datos: ' + (r.faltantes || []).join(', '))
       if (r.error === 'entrega_incompleta')
@@ -515,7 +541,12 @@ export default function FotosCliente({ codigo: codigoProp }) {
                   mascota={mascota}
                   files={fotos[itemActual.id] || []}
                   textosVals={textos[itemActual.id] || {}}
-                  onFilesChange={f => setFotos(p => ({ ...p, [itemActual.id]: f }))}
+                  permisoArte={permisosArte[itemActual.id]}
+                  onPermisoArte={foto => setPermisosArte(p => ({ ...p, [itemActual.id]: foto }))}
+                  onFilesChange={f => {
+                    setPermisosArte(p => ({ ...p, [itemActual.id]: null }))
+                    setFotos(p => ({ ...p, [itemActual.id]: f }))
+                  }}
                   onTextosChange={v => setTextos(p => ({ ...p, [itemActual.id]: v }))}
                   declined={declinados.has(itemActual.id)}
                   onToggleDeclined={v => toggleDeclinado(itemActual.id, v)}
@@ -548,6 +579,7 @@ export default function FotosCliente({ codigo: codigoProp }) {
                 <PasoFinal
                   mascota={mascota}
                   items={items} fotos={fotos} textos={textos} declinados={declinados}
+                  permisosArte={permisosArte}
                   catalogo={catalogo} interes={interes} setInteres={setInteres}
                   esCompostaje={preguntarAnticipados}
                   anticipados={anticipados} setAnticipados={setAnticipados}
@@ -654,11 +686,12 @@ export default function FotosCliente({ codigo: codigoProp }) {
 
       {modal && modal.clave === alcance.clave && <PermisoFotos key={modal.clave} mascota={mascota}
         alcance={alcance} aceptado={autorizo} elegir={!!modal.el} cancelar={() => setModal(null)}
-        confirmar={v => {setEleccion(v); setModal(null); if (modal.el?.isConnected) modal.el.click()}} />}
+        confirmar={v => {if (!v) setPermisosArte({}); setEleccion(v); setModal(null); if (modal.el?.isConnected) modal.el.click()}} />}
       {confirmando && autorizo && (
         <ConfirmacionesEnvio
           mascota={mascota}
           items={items} fotos={fotos} declinados={declinados}
+          permisosArte={permisosArte}
           entrega={entrega} pedirEntrega={pedirEntrega}
           ofertas={ofertas} ofertaResp={ofertaResp}
           onCancelar={() => setConfirmando(false)}
@@ -684,7 +717,7 @@ function iniTextos(rec) {
 // ── Captura reutilizable: fotos + campos de texto de UN recordatorio ─────────
 // La usan el paso de recordatorio del plan y el paso de oferta aceptada, para
 // que el cliente vea exactamente la misma mecánica en ambos.
-function CapturaRecordatorio({ permiso, rec, mascota, files, textosVals, onFilesChange, onTextosChange }) {
+function CapturaRecordatorio({ permiso, rec, mascota, files, textosVals, onFilesChange, onTextosChange, vistaCompleta }) {
   const maxFotos = maxFotosCliente(rec)
   const campos   = rec?.campos_texto || []
   const arreglo  = Array.from({ length: maxFotos }, (_, i) => files?.[i] ?? null)
@@ -736,7 +769,7 @@ function CapturaRecordatorio({ permiso, rec, mascota, files, textosVals, onFiles
                 <AnimatePresence mode="popLayout">
                   {arreglo[0] ? (
                     <motion.div key="con-foto" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0">
-                      <img src={URL.createObjectURL(arreglo[0])} alt="Foto cargada" className="w-full h-full object-cover" />
+                      <img src={URL.createObjectURL(arreglo[0])} alt="Foto cargada" className={`w-full h-full ${vistaCompleta ? 'object-contain' : 'object-cover'}`} />
                       <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 18, delay: 0.05 }}
                         className="absolute top-3 right-3 w-12 h-12 rounded-full flex items-center justify-center shadow-lg" style={{ background: G }}>
                         <Check size={24} color="#fff" strokeWidth={3} />
@@ -967,9 +1000,10 @@ function PortadaPlan({ mascota, plan, incluye, onEmpezar, ausencia }) {
   )
 }
 
-function PasoItem({ permiso, item, mascota, files, textosVals, onFilesChange, onTextosChange, declined, onToggleDeclined }) {
+function PasoItem({ permiso, item, mascota, files, textosVals, onFilesChange, onTextosChange, declined, onToggleDeclined, permisoArte, onPermisoArte }) {
   const rec    = item.recordatorios
   const nombre = rec?.nombre || 'Recordatorio'
+  const foto = fotoParaArte(item, files)
   const [confirmar, setConfirmar] = useState(false) // confirmación de "no deseo"
 
   // Recordatorio declinado: ocultamos la carga y ofrecemos reactivarlo.
@@ -1024,8 +1058,19 @@ function PasoItem({ permiso, item, mascota, files, textosVals, onFilesChange, on
         )}
         <div className="mt-3">
           <CapturaRecordatorio permiso={permiso}
-            rec={rec} mascota={mascota} files={files} textosVals={textosVals}
+            rec={rec} mascota={mascota} files={files} textosVals={textosVals} vistaCompleta={!!foto}
             onFilesChange={onFilesChange} onTextosChange={onTextosChange} />
+          {foto && (
+            <div className="mt-4 rounded-2xl border p-4 text-sm leading-5" style={{ background: PAPEL, borderColor: BORD, color: HONDO }}>
+              <p className="font-bold">Diseño con IA · Opcional</p>
+              <label className="flex cursor-pointer items-start gap-3 py-3">
+                <input type="checkbox" className="cac-foco mt-0.5 h-5 w-5 shrink-0" style={{ accentColor: G }}
+                  checked={permisoArte === foto} onChange={e => onPermisoArte(e.target.checked ? foto : null)} />
+                <span>Autorizo a Camino al Cielo a enviar esta foto completa a OpenAI para crear con inteligencia artificial un borrador de este recordatorio. Si aparecen personas, cuento con su permiso para este uso.</span>
+              </label>
+              <p>Si dejas la casilla vacía, el equipo preparará el diseño sin IA.</p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1359,7 +1404,7 @@ function PasoEntrega({ mascota, entrega, setEntrega }) {
 }
 
 // ── PasoFinal ─────────────────────────────────────────────────────────────────
-function PasoFinal({ mascota, items, fotos, textos, declinados, catalogo, interes, setInteres, esCompostaje, anticipados, setAnticipados, comentarios, setComentarios, entrega, pedirEntrega, onIrEntrega, ofertas, ofertaResp, onIrOferta, onQuiereOferta, plantaInfo, plantaSel, extrasPlanta, onIrPlanta, onGoTo }) {
+function PasoFinal({ mascota, items, fotos, textos, declinados, permisosArte, catalogo, interes, setInteres, esCompostaje, anticipados, setAnticipados, comentarios, setComentarios, entrega, pedirEntrega, onIrEntrega, ofertas, ofertaResp, onIrOferta, onQuiereOferta, plantaInfo, plantaSel, extrasPlanta, onIrPlanta, onGoTo }) {
   const [abierto, setAbierto] = useState(false)
 
   return (
@@ -1393,6 +1438,7 @@ function PasoFinal({ mascota, items, fotos, textos, declinados, catalogo, intere
                   ) : maxF > 0 && (
                     <span className="ml-2 text-[12px] font-semibold" style={{ color: nF === maxF ? G : '#F59E0B' }}>{nF}/{maxF} foto{maxF > 1 ? 's' : ''}</span>
                   )}
+                  {!declined && <ResumenArte item={it} fotos={fotos} permisosArte={permisosArte} />}
                 </span>
                 <button onClick={() => onGoTo(idx)} className="text-[13px] font-bold px-4 py-2 rounded-xl transition-all flex-shrink-0" style={{ background: G_LITE, color: G }}>Editar</button>
               </div>
@@ -1557,7 +1603,7 @@ function PasoFinal({ mascota, items, fotos, textos, declinados, catalogo, intere
 //   2. ¿Los datos de entrega están correctos?  (solo si hay entrega física)
 //   3. ¿Confirmas que NO quieres la oferta?    (una por cada oferta rechazada)
 // Cada una permite devolverse a corregir en vez de seguir de largo.
-function ConfirmacionesEnvio({ mascota, items, fotos, declinados, entrega, pedirEntrega, ofertas, ofertaResp, onCancelar, onCorregirEntrega, onQuieroOferta, onConfirmado }) {
+function ConfirmacionesEnvio({ mascota, items, fotos, declinados, permisosArte, entrega, pedirEntrega, ofertas, ofertaResp, onCancelar, onCorregirEntrega, onQuieroOferta, onConfirmado }) {
   const aceptadas  = ofertas.filter(of => ofertaResp[of.id] === true)
   const rechazadas = ofertas.filter(of => ofertaResp[of.id] === false)
   const pasos = [{ tipo: 'fotos' }]
@@ -1606,7 +1652,10 @@ function ConfirmacionesEnvio({ mascota, items, fotos, declinados, entrega, pedir
                   const nF   = (fotos[it.id] || []).filter(Boolean).length
                   return (
                     <div key={it.id} className="flex items-center justify-between px-4 py-3" style={{ borderColor: BORD }}>
-                      <span className={`text-[14px] ${declined ? 'text-gray-400' : 'text-gray-700'}`}>{it.recordatorios?.nombre}</span>
+                      <span className={`text-[14px] ${declined ? 'text-gray-400' : 'text-gray-700'}`}>
+                        {it.recordatorios?.nombre}
+                        {!declined && <ResumenArte item={it} fotos={fotos} permisosArte={permisosArte} />}
+                      </span>
                       <span className="text-[13px] font-bold" style={{ color: declined ? '#9CA3AF' : G }}>
                         {declined ? 'No deseado' : maxF > 0 ? `${nF}/${maxF}` : 'Listo'}
                       </span>

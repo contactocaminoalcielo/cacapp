@@ -836,6 +836,7 @@ export async function actualizarItem(req, res) {
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {})
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message })
+    if (e.code === 'P0261') return res.status(409).json({ error: e.message })
     log(MOD, 'actualizarItem', e.message)
     res.status(500).json({ error: 'No se pudo actualizar la línea' })
   } finally {

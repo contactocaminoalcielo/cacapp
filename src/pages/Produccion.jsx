@@ -29,6 +29,7 @@ import { piezaDeFila } from '@/lib/studio'
 import FotoCofreRestos from '@/components/imagenes/FotoCofreRestos'
 import { mapaFotosCofre } from '@/lib/fotoCofreRestos'
 import { cargarItemsCompras, aItemsTablero, ModalItemCompra, MarcaCompra, COMPRA_COLOR, ADICIONAL_COLOR, colorCompra, esAdicional } from '@/components/produccion/ComprasEnProduccion'
+import DisenoItem from '@/components/produccion/DisenoItem'
 import CenizariosRestos from '@/components/produccion/CenizariosRestos'
 import { cargarRestosCalcicos, PanelRestosCalcicos } from '@/components/produccion/FiltroRestosCalcicos'
 import { cargarPlantasCompets, idsDeEspecie, PanelEspeciePlanta } from '@/components/produccion/FiltroEspeciePlanta'
@@ -191,7 +192,11 @@ function ModalItem({ item, personal, maquinas, fotos_ok, fotoCofre = null, onClo
         ? (item.fecha_fin_prod || today()) : null,
     }
     const { error } = await db.from('servicio_recordatorios').update(patch).eq('id', item.id)
-    if (error) { setSaving(false); await showAlert(parsearErrorDB(error), { title: 'Error' }); return }
+    if (error) {
+      setSaving(false)
+      await showAlert(error.code === 'P0261' ? error.message : parsearErrorDB(error), { title: 'No se pudo guardar' })
+      return
+    }
 
     // ── Recalcular estado del servicio dinámicamente ─────────────────────────
     const svcId = item.servicio_id
@@ -290,6 +295,7 @@ function ModalItem({ item, personal, maquinas, fotos_ok, fotoCofre = null, onClo
           <FotoCofreRestos url={fotoCofre.url} en={fotoCofre.en}
             mascota={item.servicios?.mascotas?.nombre} />
         )}
+        <DisenoItem item={{ ...item, ...fotos }} />
 
         {/* Estado */}
         <div>

@@ -40,6 +40,8 @@ services:
       - TZ=America/Bogota
       - MEMORIAL_DATA_DIR=/data/memoriales
       - STUDIO_DATA_DIR=/data/studio
+      - ARTE_DATA_DIR=/data/arte
+      - ARTE_OPENAI_API_KEY_FILE=/run/secrets/orbit_arte/ARTE_OPENAI_API_KEY
     ports:
       - "127.0.0.1:8787:8787"
       # Audio de las llamadas de WhatsApp (WebRTC). A diferencia del 8787, estos
@@ -62,6 +64,14 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - arte_data:/data/arte
+      # Rotación de clave sin reconstruir la imagen ni compartirla con los workers.
+      - type: bind
+        source: /etc/orbit/arte
+        target: /run/secrets/orbit_arte
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - supabase_default
 
@@ -72,3 +82,4 @@ networks:
 volumes:
   memorial_data:
   studio_data:
+  arte_data:

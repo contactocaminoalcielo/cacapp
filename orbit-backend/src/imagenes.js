@@ -13,6 +13,8 @@
 import { pool, log } from './db.js'
 import { validarDecision, prepararCarga, comprobarCarga } from './permiso-carga.js'
 import { autorizaIG, permisosYT, marcarMemoriales, FINALIDAD } from './ig-permisos.js'
+import { alRecibirFotos, automatico } from './arte/generacion.js'
+import { ofrecerArte, primerasFotos, registrarPermisos } from './arte/familia.js'
 import {
   cargarConfigImagenes, construirEnlace, mensajeSolicitud, requiereImagen, itemsPortal, incluyePortal,
   plantillaSolicitud, mensajeSolicitudCompetsSinRec, plazoEntrega, mensajeRecibido,
@@ -331,10 +333,10 @@ async function hayEntregaFisica(client, s, config) {
   return rows[0]?.tiene === true
 }
 
-export async function datosPortal({ codigo }) {
+export async function datosPortal({ codigo }, deps = { pool, config: process.env }) {
   const cod = (codigo || '').trim().toUpperCase()
   if (!cod) return { status: 400, body: { ok: false, error: 'Código requerido' } }
-  const client = await pool.connect()
+  const client = await deps.pool.connect()
   try {
     const { rows } = await client.query(
       `SELECT s.id, s.estado, s.created_at, s.fecha_imagenes_recibidas, s.plan_id,
@@ -371,6 +373,10 @@ export async function datosPortal({ codigo }) {
 
     const items = (yaRecibido || fueraDeVentana) ? [] : await itemsPortal(client, s.id, soloAdicional)
     await marcarMemoriales(client, items, s)
+    if (automatico(deps.config)) {
+      try { await ofrecerArte(client, items, s, deps.config) }
+      catch (e) { log('[arte] Opción de diseño omitida en el portal', e.code) }
+    }
 
     // Portada "lo que incluye tu plan". Es informativa: si falla, el portal sigue
     // sin ella (las fotos son lo principal).
@@ -426,10 +432,11 @@ export async function datosPortal({ codigo }) {
 
 // ─── Portal público: recepción transaccional de imágenes/textos (POST) ──────
 // payload: { recordatorios:[{sr_id, urls:[], textos:{}}], comentarios, anticipados, adicional_interes:{recordatorio_id?, texto?}, entrega:{direccion,barrio,localidad,recibe,telefono,telefono_adicional,horarios} }
-export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {}, preparar = false }) {
+export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {}, preparar = false },
+  deps = { pool, config: process.env }) {
   const cod = (codigo || '').trim().toUpperCase()
   if (!cod) return { status: 400, body: { ok: false, error: 'Código requerido' } }
-  const client = await pool.connect()
+  const client = await deps.pool.connect()
   try {
     await client.query('BEGIN')
     await lockClave(client, `fotos:${cod}`)
@@ -605,6 +612,13 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
       }
     }
 
+    // Si se apaga el automatismo entre abrir y enviar, conservar la decisión
+    // que la familia ya tomó. Un fallo en arte jamás invalida la entrega.
+    const revisarArte = deps.config.ARTE_IA_PORTAL === 'true' ||
+      items.some(i => entradas.get(i.sr_id)?.arte_ia !== undefined)
+    const primeras = revisarArte ? (await aislado(client, 'primera foto de arte', () =>
+      primerasFotos(client, s.id, items, payload.recordatorios || [], declinados))).valor || [] : []
+
     // Persistir cada recordatorio. Los declinados → 'NA' (no entran a producción);
     // el resto → 'EN_PROCESO' con sus imágenes/textos.
     for (const item of items) {
@@ -770,7 +784,15 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
       ))
     }
 
+    const permisos = primeras.length ? (await aislado(client, 'permiso de arte por pieza', () =>
+      registrarPermisos(client, s, clienteId, primeras, entradas, deps.config))).valor || new Map() : new Map()
     await client.query('COMMIT')
+    // Sólo la primera entrega del portal, con autorización de IA por ítem.
+    // La carga de la familia ya terminó y nunca espera por el proveedor.
+    if (deps.config.ARTE_IA_PORTAL === 'true') {
+      (deps.alRecibirFotos || alRecibirFotos)(deps, s.id, primeras, entradas, declinados, permisos)
+        .catch(e => log('[arte] No se pudo consultar la programación', e.code))
+    }
     log('[imagenes/recibir]', cod, 'RECIBIDO', items.length, 'items',
         respuestas.length
           ? `ofertas=${respuestas.map(r => `${r.oferta.titulo}:${r.acepta ? 'ACEPTADA' : 'RECHAZADA'}`).join(', ')}`
@@ -799,7 +821,7 @@ export async function recibirImagenesPortal({ codigo, payload = {}, contexto = {
     }
     // Fuera de la transacción y sin esperar: el WhatsApp no puede demorar ni
     // tumbar la respuesta del portal; si falla queda en el log.
-    if (hayRecordatorios) avisarRecibido(s.id, plazo).catch(e =>
+    if (hayRecordatorios) (deps.avisarRecibido || avisarRecibido)(s.id, plazo).catch(e =>
       log('[imagenes/recibir] aviso de recibido FALLÓ', cod, e.message))
 
     return { status: 200, body: {
