@@ -8,7 +8,7 @@ import { transformWithOxc } from 'vite'
 
 // Los paneles se prueban con sus vistas reales, sin sesión ni portal al DOM.
 const paneles = new Map()
-for (const nombre of ['../Studio', 'Inicio', 'InformeNoche', 'Agentes', 'Disenos', 'Altar', 'VistaLibro', 'ui']) {
+for (const nombre of ['../Studio', 'Inicio', 'InformeNoche', 'Agentes', 'Disenos', 'Altar', 'SolicitudPrueba', 'VistaLibro', 'ui']) {
   const url = new URL('../src/pages/studio/' + nombre + '.jsx', import.meta.url)
   const { code } = await transformWithOxc(await readFile(url, 'utf8'), nombre + '.jsx')
   paneles.set(url.href, code)

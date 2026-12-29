@@ -216,7 +216,7 @@ function Generacion({ datos, base, inicial, enviar, ocupado }) {
     && (eleccion === 'CLIENTE' || valido(motivo))
     && nombre.trim() && nombre.length <= 80 && dedicatoria.length <= 600
 
-  function generar() {
+  function generar(urgente) {
     const body = {
       foto_id: fotoId, estilo, nombre: nombre.trim(), dedicatoria: dedicatoria.trim(),
       ultima_version: datos.versiones[0]?.id ?? null,
@@ -225,7 +225,7 @@ function Generacion({ datos, base, inicial, enviar, ocupado }) {
     // Si se pierde la respuesta, el mismo intento conserva su clave.
     const clave = JSON.stringify(body)
     if (solicitud.current?.clave !== clave) solicitud.current = { clave, id: crypto.randomUUID() }
-    enviar('/generar', { ...body, solicitud_id: solicitud.current.id })
+    enviar('/generar', { ...body, solicitud_id: solicitud.current.id, ...(urgente ? {urgente:true} : {}) })
   }
 
   if (datos.permiso_familia === false) return (
@@ -279,9 +279,12 @@ function Generacion({ datos, base, inicial, enviar, ocupado }) {
                 onChange={e => setPermiso(e.target.checked)} />
               <span>Confirmo que hay autorización para enviar esta foto a OpenAI y procesarla con IA.</span>
             </label>
-            <p>La solicitud entrará en la cola de 10 p. m. a 6 a. m. de Bogotá. El costo se aplica al intentar la edición. Revisa el resultado antes de aprobar.</p>
-            <Button className="w-full" disabled={ocupado || !puede} onClick={generar}>
+            <p>Puedes programar el borrador para la noche o pedirlo ahora. El costo se aplica al intentar la edición. Revisa el resultado antes de aprobar.</p>
+            <Button className="w-full" disabled={ocupado || !puede} onClick={() => generar(false)}>
               <Sparkles size={15} /> Poner en cola con IA
+            </Button>
+            <Button className="w-full" variant="secondary" disabled={ocupado || !puede} onClick={() => generar(true)}>
+              Generar ahora
             </Button>
           </div>
         ) : <p className={aviso}>La generación con IA no está configurada en el servidor.</p>}
@@ -316,10 +319,14 @@ function Revision({ datos, base, version, enviar, ocupado, bloquear, alDescargar
   const numFoto = fotos.findIndex(f => f.id === version.foto_id) + 1
   return (
     <div className="space-y-4">
-      {estado === 'EN_COLA' && <p role="status" className="rounded-xl bg-blue-50 p-3 text-[13px] text-blue-900">
-        Versión {numero} en cola nocturna. Orbit la preparará por turno, de 10 p. m. a 6 a. m. de Bogotá.
-        Puedes cerrar esta ventana y volver después. Al terminar quedará pendiente de revisión.
-      </p>}
+      {estado === 'EN_COLA' && <div className="space-y-2 rounded-xl bg-blue-50 p-3 text-[13px] text-blue-900">
+        <p role="status">{version.espera || (version.urgente
+          ? 'Versión '+numero+' en cola prioritaria. Se preparará al quedar libre el taller.'
+          : 'Versión '+numero+' en cola nocturna. Orbit la preparará entre las 10 p. m. y las 6 a. m. de Bogotá.')}</p>
+        {!version.espera && !version.urgente && datos.configurado && datos.editable && vigente &&
+          <Button disabled={ocupado} onClick={() => accion({accion:'adelantar'})}>Generar ahora</Button>}
+        <p>Se conserva la misma solicitud y su costo. El borrador quedará pendiente de revisión.</p>
+      </div>}
       {estado === 'GENERANDO' && <p className="bg-blue-50 rounded-xl p-3">
         <Espera>Generando la versión {numero}… Puedes cerrar esta ventana y volver después.</Espera>
       </p>}
@@ -434,7 +441,7 @@ function Editor({ base, cerrar }) {
   }
   useEffect(() => { cargar().catch(e => setError(e.message)) }, [base])
   useEffect(() => {
-    if (generando?.estado !== 'GENERANDO' || ocupado || error) return
+    if ((generando?.estado !== 'GENERANDO' && !generando?.urgente) || generando?.espera || ocupado || error) return
     let vivo = true
     const timer = setTimeout(async () => {
       try {
@@ -495,7 +502,7 @@ function Editor({ base, cerrar }) {
               <Select value={versionId} disabled={ocupado} onChange={e => { setVersionId(e.target.value); setError('') }}>
                 {!versionId && <option value="">Nueva variante</option>}
                 {versiones.map(v => <option value={v.id} key={v.id}>
-                  v{v.numero} · {ESTILOS[datos.tipo][v.estilo]} · {ESTADOS[v.estado]}{!v.vigente ? ' · No vigente' : ''}
+                  v{v.numero} · {ESTILOS[datos.tipo][v.estilo]} · {v.espera ? 'Pendiente' : v.urgente ? 'En cola prioritaria' : ESTADOS[v.estado]}{!v.vigente ? ' · No vigente' : ''}
                 </option>)}
               </Select>
             </label>

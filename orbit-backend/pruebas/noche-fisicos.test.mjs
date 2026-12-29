@@ -2,14 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { createServer } from 'node:net'
 import pg from 'pg'
+import express from 'express'
+import { requireRol } from '../src/auth.js'
+import { encolar } from '../src/noche/cola.js'
+import { avanzar } from '../src/noche/turno.js'
 import { ejecutarFisico, listarFisicos } from '../src/noche/fisicos.js'
-import { procesarAltares, tallerAltares } from '../src/studio-altares.js'
-import { procesarMemopets, tallerMemopets } from '../src/studio-memopets.js'
-import { procesarImpresos, tallerImpresos } from '../src/studio-impresos.js'
+import { procesarAltares, rutasAltares, tallerAltares } from '../src/studio-altares.js'
+import { procesarMemopets, rutasMemopets, tallerMemopets } from '../src/studio-memopets.js'
+import { procesarImpresos, rutasImpresos, tallerImpresos } from '../src/studio-impresos.js'
 import { ejecutarPhotobook, photobooksNocturnos, recuperarPhotobooks } from '../src/photobook/index.js'
 import { pool } from '../src/db.js'
 
@@ -35,13 +40,18 @@ test('los barridos anteriores y la recuperación de otra réplica no toman ningu
 })
 
 // Clúster desechable sin usar variables de conexión, fotos ni APIs de Orbit.
-async function pruebasPG(t) {
+async function pruebasPG(t,conTurno=false) {
   const dir=await mkdtemp(join(tmpdir(),'studio-fisicos-'))
   const path=join(dir,'pg')
-  const user='studio_prueba', password=uuid(), port=50000+Math.floor(Math.random()*13000)
+  const user='studio_prueba', password=uuid()
   const run=(cmd,...args)=>execFileSync(join(bin,cmd),args,{windowsHide:true,timeout:90000,stdio:'ignore'})
   await writeFile(join(dir,'pw'),password+'\n',{mode:0o600})
   run('initdb','-D',path,'-U',user,'--no-sync','--locale=C','-E','UTF8','--auth=scram-sha-256','--pwfile='+join(dir,'pw'))
+  // En Windows un puerto aleatorio puede estar excluido por el sistema.
+  const s=createServer()
+  await new Promise((ok,fallo)=>s.once('error',fallo).listen(0,'127.0.0.1',ok))
+  const port=s.address().port
+  await new Promise(ok=>s.close(ok))
   run('pg_ctl','-D',path,'-l',join(dir,'pg.log'),'-o',`-h 127.0.0.1 -p ${port}`,'-w','start')
   const db=new pg.Pool({host:'127.0.0.1',user,password,port,database:'postgres'})
   t.after(async()=>{await db.end();run('pg_ctl','-D',path,'-w','stop');await rm(dir,{recursive:true,force:true})})
@@ -60,10 +70,8 @@ async function pruebasPG(t) {
       servicio_id uuid,recordatorio_id uuid,estado text DEFAULT 'EN_PROCESO',origen text,created_at timestamptz DEFAULT now(),
       cantidad integer DEFAULT 1,imagenes_cliente_urls text[],imagen_cliente_url text);
     CREATE TABLE studio_config(clave text,valor jsonb);
-    CREATE TABLE studio_noche_recepciones(servicio_id uuid,fecha timestamptz);
-    CREATE TABLE studio_noche_piezas(servicio_id uuid,tipo text,item_id text);
     CREATE TABLE studio_altares(item uuid,numero int,version uuid NOT NULL,actualizado timestamptz DEFAULT now(),
-      estado text,fuente text,foto_clave text,informe jsonb,motivo text,intentos int,
+      estado text,fuente text,foto_clave text,informe jsonb DEFAULT '[]',motivo text,intentos int,
       ajustes jsonb,encuadre jsonb,encuadres jsonb,original bytea,PRIMARY KEY(item,numero));
     CREATE TABLE studio_memopets(LIKE studio_altares INCLUDING ALL);
     CREATE TABLE studio_impresos(LIKE studio_altares INCLUDING ALL);
@@ -71,6 +79,20 @@ async function pruebasPG(t) {
       pieza text,estado text,created_at timestamptz DEFAULT now(),progreso text,resultado jsonb);
     INSERT INTO studio_config VALUES ('agentes','{"general":{"aprobacion_humana":false}}');
   `)
+  if (conTurno) {
+    await db.query(`
+      CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE orbit_backend;
+      ALTER TABLE servicios ADD COLUMN fecha_imagenes_recibidas timestamptz;
+      CREATE TABLE arte_versiones(id uuid PRIMARY KEY,servicio_item_id uuid,compra_item_id uuid,
+        estado text CHECK(estado IN ('BORRADOR','APROBADO')));
+    `)
+    await db.query(await readFile(new URL('../../migrations/274_studio_noche_unica.sql',import.meta.url),'utf8'))
+  } else {
+    await db.query(`
+      CREATE TABLE studio_noche_recepciones(servicio_id uuid,fecha timestamptz);
+      CREATE TABLE studio_noche_piezas(servicio_id uuid,tipo text,item_id text,datos jsonb DEFAULT '{}');
+    `)
+  }
   return db
 }
 
@@ -152,4 +174,96 @@ test('dos servicios, seis clases de prueba, consentimiento operativo, recuperaci
   assert.equal(registrados.length,5)
   await db.query("INSERT INTO studio_noche_piezas VALUES ($1,'AFICHE',$2)",[viejo,manual])
   assert.equal((await listarFisicos(db,desde)).some(p=>p.servicio_id===viejo),false)
+})
+
+test('Producción adelanta de día solo la prueba solicitada y el turno nocturno no la repite', {skip:!bin},async t=>{
+  const anterior=process.env.STUDIO_NOCHE_UNICA
+  t.after(()=>{ if (anterior===undefined) delete process.env.STUDIO_NOCHE_UNICA; else process.env.STUDIO_NOCHE_UNICA=anterior })
+  process.env.STUDIO_NOCHE_UNICA='true'
+  t.mock.method(pool,'query',()=>assert.fail('conexión real'))
+  const db=await pruebasPG(t,true)
+  const servicio=uuid()
+  await db.query("UPDATE studio_noche SET desde=now()-interval '1 day'")
+  await db.query('INSERT INTO servicios(id,fecha_imagenes_recibidas) VALUES ($1,now())',[servicio])
+  await db.query("INSERT INTO mascotas SELECT mascota_id,'Luna','2026-12-20',gen_random_uuid() FROM servicios")
+  await db.query('INSERT INTO recordatorios(id,nombre) SELECT gen_random_uuid(),unnest($1::text[])',
+    [nombres.filter(n=>n!=='Photobook')])
+  await db.query(`INSERT INTO servicio_recordatorios(servicio_id,recordatorio_id,imagenes_cliente_urls)
+    SELECT $1,id,array['prueba.jpg'] FROM recordatorios`,[servicio])
+  const automaticas=await listarFisicos(db,'2000-01-01')
+  assert.equal(automaticas.length,5)
+  await encolar(db,automaticas)
+  const app=express()
+  app.use(express.json())
+  const auth=(req,res,next)=>{req.personal={id:sesion,rol:req.get('rol')};next()}
+  for(const rutas of [rutasAltares,rutasMemopets,rutasImpresos]) rutas(app,auth,requireRol,db)
+  const server=app.listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve))
+  t.after(()=>server.close())
+  const api=(ruta,body,rol='PRODUCTOR')=>fetch('http://127.0.0.1:'+server.address().port+'/studio/'+ruta,{
+    method:body?'POST':'GET',headers:{rol,'Content-Type':'application/json'},body:body && JSON.stringify(body),
+  })
+  const talleres={},generadas=[]
+  const ejecutar=(tx,p,ctx)=>ejecutarFisico(tx,p,{...ctx,talleres})
+  const paso=ahora=>avanzar(db,{fisico:true,ahora,ejecutar})
+  for(const tipo of ['MEMOPET','POSTAL','AFICHE','PIN','ALTAR']){
+    const [ruta,taller]=tipo==='ALTAR'?['altares',tallerAltares]:
+      tipo==='MEMOPET'?['memopets',tallerMemopets]:['impresos',tallerImpresos]
+    const linea=automaticas.find(p=>p.tipo===tipo).datos.linea
+    const detalle=ruta+'/'+linea
+    const solicitar=(version=null,rol='PRODUCTOR')=>api(detalle+'/generar',{version,urgente:true},rol)
+    talleres[tipo]={...taller,async generar(tx,p,version){
+      assert.equal(p.r.id,linea)
+      generadas.push(tipo)
+      await tx.query(`UPDATE studio_${ruta} SET estado='REVISION',informe='[]' WHERE version=$1`,[version])
+    }}
+    assert.equal((await solicitar(null,'TECNICO')).status,403)
+    assert.equal((await solicitar(null,'OPERARIO')).status,403)
+    if(tipo==='MEMOPET'){
+      const sinPermiso=await solicitar()
+      assert.equal(sinPermiso.status,409)
+      assert.match((await sinPermiso.json()).error,/autorización/)
+      assert.equal((await db.query('SELECT 1 FROM studio_memopets')).rowCount,0)
+      await db.query(`INSERT INTO autorizaciones_datos(servicio_id,cliente_id,accion)
+        SELECT s.id,m.cliente_id,'AUTORIZA' FROM servicios s JOIN mascotas m ON s.mascota_id=m.id_mascota`)
+      await db.query('UPDATE studio_noche SET pausa=true')
+      assert.equal((await solicitar()).status,409)
+      assert.equal((await db.query('SELECT 1 FROM studio_memopets')).rowCount,0)
+      await db.query('UPDATE studio_noche SET pausa=false')
+    }
+    let anterior=null
+    if(tipo==='POSTAL'){
+      // Una reserva manual de la interfaz anterior debe conservar su versión.
+      const cola=await api(detalle+'/generar',{version:null})
+      assert.equal(cola.status,202)
+      anterior=(await cola.json()).version
+      await encolar(db,await listarFisicos(db,'2000-01-01'))
+      assert.equal((await (await api(detalle)).json()).urgente,false)
+      assert.equal((await solicitar(uuid())).status,409)
+    }
+    const respuestas=anterior ? [await solicitar(anterior),await solicitar(anterior)]
+      : await Promise.all([solicitar(),solicitar()])
+    assert.deepEqual(respuestas.map(r=>r.status).sort(),[202,409],tipo)
+    const {version,urgente}=await respuestas.find(r=>r.status===202).json()
+    if(anterior) assert.equal(version,anterior)
+    assert.equal(urgente,true)
+    const prueba=await (await api(detalle)).json()
+    assert.equal(prueba.estado,'EN_COLA')
+    assert.equal(prueba.urgente,true)
+    assert.equal((await (await api(ruta)).json()).find(p=>p.id===linea).urgente,true)
+    assert.equal((await solicitar(version)).status,409)
+    const total=generadas.length
+    await paso(dia)
+    assert.equal(generadas.length,total+1,tipo)
+    assert.equal(generadas.at(-1),tipo)
+    assert.equal((await (await api(detalle)).json()).estado,'REVISION')
+    assert.equal((await db.query(`SELECT 1 FROM studio_${ruta} WHERE item=$1`,[linea])).rowCount,1)
+    await paso(dia)
+    assert.equal(generadas.length,total+1)
+  }
+  assert.equal(generadas.length,5)
+  await encolar(db,await listarFisicos(db,'2000-01-01'))
+  await db.query('UPDATE studio_noche SET sincronizado_en=clock_timestamp()')
+  for(let i=0;i<6;i++) await paso(nocturna)
+  assert.equal(generadas.length,5)
 })

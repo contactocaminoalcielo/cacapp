@@ -5,12 +5,13 @@ import { readFile } from 'node:fs/promises'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { transformWithOxc } from 'vite'
-import { tituloPrueba } from '../src/pages/studio/estadoPrueba.js'
+import { solicitudPrueba, tituloPrueba } from '../src/pages/studio/estadoPrueba.js'
+import { getRoleConfig } from '../src/lib/roles.js'
 
 // Renderiza la misma cola y sus diálogos sin iniciar sesión ni solicitar fotos.
 const estudio = new URL('../src/pages/studio/', import.meta.url)
 const archivos = new Map()
-for (const nombre of ['Cola','Altar','Impresos','Memopet','Comparador','HojaPostales','HojaPines','ui']) {
+for (const nombre of ['Cola','Altar','Impresos','Memopet','SolicitudPrueba','Comparador','HojaPostales','HojaPines','ui']) {
   const url = new URL(nombre + '.jsx', estudio)
   const { code } = await transformWithOxc(await readFile(url, 'utf8'), nombre + '.jsx')
   const internos = { Cola:'Diseno', Memopet:'Prueba' }
@@ -57,7 +58,8 @@ modulos.deregister()
 
 const render = (tipo, props) => renderToStaticMarkup(createElement(tipo, props))
 const consulta = { soloLectura:true }
-const productor = { soloLectura:true, puedeImprimir:true }
+const productor = { soloLectura:!getRoleConfig('PRODUCTOR').gestionaStudio, puedeImprimir:true }
+const soloImprime = { soloLectura:true, puedeImprimir:true }
 const datos = {
   id:'pedido', nombre:'Luna', version:'v1', cantidad:2, recibidas:1, referencia:true,
   informe:[{ clave:'curador', activo:true, revisar:true, texto:'Revisar la nitidez' }],
@@ -92,7 +94,7 @@ test('Pruebas de altar, impresos y Memopet conservan los avisos y separan aproba
   ]) {
     const revision = {...datos, estado:'REVISION'}
     const aprobado = {...datos, estado:'APROBADO'}
-    for (const p of [consulta, productor]) {
+    for (const p of [consulta, soloImprime]) {
       const html = mostrar(revision,p)
       assert.match(html,/Revisar la nitidez/)
       assert.doesNotMatch(html,modificar)
@@ -104,24 +106,62 @@ test('Pruebas de altar, impresos y Memopet conservan los avisos y separan aproba
   }
 })
 
-test('Ningún rol adelanta piezas a la cola nocturna y solo gestión puede reintentar', () => {
-  for (const tipo of ['altar', 'memopet', 'afiche', 'postales']) {
+test('Producción adelanta solo el pedido seleccionado y evita duplicar una urgencia', () => {
+  for (const tipo of ['altar', 'memopet', 'afiche', 'postales', 'pin']) {
     assert.equal(tituloPrueba(tipo,'PAUSADO',true), 'En pausa')
     assert.equal(tituloPrueba(tipo,'ERROR',true), 'Error de generación')
     assert.equal(tituloPrueba(tipo,'ERROR'), 'Reintentar')
+    assert.equal(tituloPrueba(tipo,'EN_COLA',false,true), 'En cola prioritaria')
+    const [componente,campo] = tipo === 'altar' ? [RevisarAltar,'altar']
+      : tipo === 'memopet' ? [RevisarMemopet,'memopet'] : [RevisarImpreso,'pieza']
+    const prueba = (estado, rol, urgente = false) => render(componente,{
+      [campo]:{ ...datos, estado, urgente, pieza:tipo }, ...rol,
+    })
+    for (const estado of ['PENDIENTE','EN_COLA','PAUSADO']) {
+      assert.equal(tituloPrueba(tipo,estado), 'Adelantar pedido')
+      for (const rol of [productor, {}]) {
+        const html = prueba(estado, rol)
+        assert.equal(html.split('Generar ahora').length,2)
+        assert.match(html,/solo esta pieza/)
+      }
+      for (const rol of [consulta, soloImprime]) assert.doesNotMatch(prueba(estado,rol),modificar)
+    }
+    for (const estado of ['SIN_FOTO','GENERANDO','APROBADO','REVISION']) {
+      assert.doesNotMatch(prueba(estado,productor),/Generar ahora/)
+    }
+    const urgente = prueba('EN_COLA', productor, true)
+    assert.match(urgente,/Solicitud prioritaria recibida/)
+    assert.doesNotMatch(urgente,/Generar ahora|turno de 10/)
   }
+})
+
+test('Solo gestión puede reintentar y solo las órdenes de generación piden prioridad', () => {
+  const ajustes = { x:36, y:50, zoom:1.1, modo:'manual' }
+  assert.deepEqual(solicitudPrueba('generar', null), {version:null, urgente:true})
+  assert.deepEqual(solicitudPrueba('generar', 'v1'), {version:'v1', urgente:true})
+  assert.deepEqual(solicitudPrueba('generar', 'v1', ajustes), {version:'v1', urgente:true, ajustes})
+  assert.deepEqual(solicitudPrueba('aprobar', 'v1'), {version:'v1'})
   for (const [componente,campo,estado] of [
     [RevisarMemopet,'memopet','ERROR'],
     [RevisarAltar,'altar','BLOQUEADO'], [RevisarImpreso,'pieza','PAUSADO'],
   ]) {
     const props = {[campo]:{...datos, estado, pieza:'afiche'}}
     assert.match(render(componente, props), modificar)
-    for (const p of [consulta, productor]) assert.doesNotMatch(render(componente,{...props,...p}), modificar)
+    for (const p of [consulta, soloImprime]) assert.doesNotMatch(render(componente,{...props,...p}), modificar)
   }
-  for (const estado of ['EN_COLA','PENDIENTE']) for (const rol of [{}, consulta, productor]) {
-    const html = render(RevisarMemopet, {memopet:{...datos, estado}, ...rol})
-    assert.match(html, /10 p\. m\. a 6 a\. m\. de Bogotá/)
-    assert.doesNotMatch(html, modificar)
+})
+
+test('Photobook conserva la opción nocturna y permite adelantar sólo las solicitudes pendientes', () => {
+  const base = { disponible:true, fila:{cantidad_fotos:29}, alGenerar:()=>{}, alAdelantar:()=>{} }
+  const pedido = { id:'libro', estado:'EN_COLA', resultado:{automatico:true} }
+  assert.match(render(Diseno,base),/Programar 3 diseños.*Generar ahora/)
+  assert.match(render(Diseno,{...base,trabajo:pedido}),/En cola nocturna.*Generar ahora/)
+  assert.doesNotMatch(render(Diseno,{...base,trabajo:pedido,alAdelantar:null}),/Generar ahora/)
+  const urgente = render(Diseno,{...base,trabajo:{...pedido,resultado:{urgente:true}}})
+  assert.match(urgente,/En cola prioritaria/)
+  assert.doesNotMatch(urgente,/Generar ahora/)
+  for (const cantidad_fotos of [28,30]) {
+    assert.doesNotMatch(render(Diseno,{...base,fila:{cantidad_fotos}}),/Generar ahora/)
   }
 })
 

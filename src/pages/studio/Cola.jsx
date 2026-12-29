@@ -28,10 +28,15 @@ const fecha = v => {
 const ESTADO = { PENDIENTE: 'Pendiente', EN_PROCESO: 'En proceso' }
 
 /** La celda «Diseño» de un photobook: generar → cómo va → comparar los diseños. */
-function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
+function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer, alAdelantar }) {
   const nFotos = fila.cantidad_fotos ?? fila.imagenes_cliente_urls?.length ?? 0
   if (!disponible) return <Etiqueta>Sin generar</Etiqueta>
-  if (trabajo?.estado === 'EN_COLA') return <Etiqueta tono="azul">En cola nocturna</Etiqueta>
+  if (trabajo?.estado === 'EN_COLA') return trabajo.resultado?.urgente
+    ? <Etiqueta tono="azul">En cola prioritaria</Etiqueta>
+    : <div className="flex flex-wrap items-center justify-end gap-2">
+        <Etiqueta tono="azul">En cola nocturna</Etiqueta>
+        {alAdelantar && <Button size="sm" disabled={pidiendo} onClick={() => alAdelantar(trabajo.id)}>Generar ahora</Button>}
+      </div>
   if (trabajo?.estado === 'GENERANDO')
     return (
       <span className="inline-flex items-center justify-end gap-1.5 text-[12px] font-semibold text-[#1A5CD8]" role="status">
@@ -40,9 +45,12 @@ function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
     )
   if (trabajo?.estado === 'LISTO')
     return (
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {trabajo.elegida ? <Etiqueta tono="verde">Elegida la {trabajo.elegida}</Etiqueta> : <Etiqueta tono="oro">Por escoger</Etiqueta>}
         <Button size="sm" variant={trabajo.elegida ? 'secondary' : 'primary'} onClick={alVer}><Eye size={13} /> Ver versiones</Button>
+        {alAdelantar && !trabajo.elegida && <Button size="sm" variant="secondary" onClick={() => alAdelantar()} disabled={pidiendo}>
+          Regenerar ahora
+        </Button>}
         {alGenerar && <button type="button" onClick={alGenerar} disabled={pidiendo} title="Volver a generar" aria-label="Volver a generar el photobook"
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50">
           <RotateCcw size={13} />
@@ -58,6 +66,8 @@ function Diseno({ fila, trabajo, disponible, pidiendo, alGenerar, alVer }) {
       <Button size="sm" onClick={alGenerar} disabled={pidiendo}>
         {pidiendo ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />} {nFotos > FOTOS_PHOTOBOOK ? 'Seleccionar 29' : trabajo?.estado === 'ERROR' ? 'Reprogramar' : 'Programar 3 diseños'}
       </Button>
+      {alAdelantar && nFotos===FOTOS_PHOTOBOOK && <Button size="sm" variant="secondary" disabled={pidiendo}
+        onClick={() => alAdelantar()}>Generar ahora</Button>}
       {trabajo?.estado === 'ERROR' && <span className="max-w-[230px] text-right text-[11.5px] leading-snug text-red-600">{trabajo.error}</span>}
     </div>
   )
@@ -91,6 +101,7 @@ function Seleccion({ fila, onClose, alGenerar }) {
         <span role="status" className="text-sm">{elegidas.length} de 29 marcadas</span>
         <Button variant="secondary" onClick={() => setElegidas([])}>Desmarcar todas</Button>
         <Button disabled={!llena} onClick={() => alGenerar([...elegidas].sort((a, b) => a - b))}>Programar 3 diseños</Button>
+        <Button variant="secondary" disabled={!llena} onClick={() => alGenerar([...elegidas].sort((a,b) => a-b),true)}>Generar ahora</Button>
       </div>
     </Modal>
   )
@@ -175,7 +186,7 @@ function BotonPrueba({ pieza, dato, abrir, soloLectura }) {
     <button type="button" onClick={abrir} disabled={!dato || dato.estado === 'SIN_FOTO'}
       className="min-h-11 cursor-pointer rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:cursor-default disabled:bg-gray-100 disabled:text-gray-600">
       {dato?.estado === 'SIN_FOTO' && esImpreso(pieza) && pieza!=='pin'
-        ? `${dato.recibidas} de ${dato.esperadas} fotos` : tituloPrueba(pieza, dato?.estado, soloLectura)}
+        ? `${dato.recibidas} de ${dato.esperadas} fotos` : tituloPrueba(pieza, dato?.estado, soloLectura, dato?.urgente)}
     </button>
   )
 }
@@ -210,7 +221,7 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
 
   // Un enlace de Producción abre la vista sin enviar ninguna orden de generación.
   // La fila debe seguir en la cola y coincidir con la pieza del enlace.
-  const directa = individual && abrirImpreso && esImpreso(filtro)
+  const directa = individual && abrirImpreso && (esImpreso(filtro) || filtro==='altar' || filtro==='memopet')
   const [revision, setRevision] = useState(() => directa ? {id:pedido.toLowerCase(),pieza:filtro} : null)
   const id = individual && !actual ? null : revision?.id
   const altares = usePruebas('/studio/altares', visible('altar'), revision?.pieza === 'altar', cargando)
@@ -234,21 +245,22 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
   }, [mostrarLibros, leerTrabajos, cola])
 
   // Mientras haya algo generándose se vuelve a mirar cada 4 s; si no, nada.
-  const hayVivos = mostrarLibros && Object.values(trabajos.porItem).some(t => t.estado === 'GENERANDO')
+  const hayVivos = mostrarLibros && Object.values(trabajos.porItem).some(t =>
+    t.estado === 'GENERANDO' || (t.estado==='EN_COLA' && t.resultado?.urgente))
   useEffect(() => {
     if (!hayVivos) return
     return sondearVisible(4000, leerTrabajos, { inmediato: false })
   }, [hayVivos, leerTrabajos])
 
-  const generar = async (fila, indices) => {
-    if (soloLectura) return
+  const generar = async (fila, indices, urgente = false, trabajoId) => {
+    if (soloLectura || pidiendo) return
     const cantidad = fila.imagenes_cliente_urls?.length || 0
-    if (!indices && cantidad > FOTOS_PHOTOBOOK) return setSeleccion(fila)
+    if (!trabajoId && !indices && cantidad > FOTOS_PHOTOBOOK) return setSeleccion(fila)
     if (cantidad < FOTOS_PHOTOBOOK) return setAviso('Completa las 29 fotos del pedido antes de volver a generar.')
     setSeleccion(null)
     setPidiendo(fila.id); setAviso('')
-    try { await generarPhotobook(fila.id, indices) }
-    catch (e) { if (e.status !== 409) setAviso(e.message) }     // 409 = ya se está generando
+    try { await generarPhotobook(fila.id, indices, urgente, trabajoId) }
+    catch (e) { setAviso(e.message) }
     await leerTrabajos()
     setPidiendo('')
   }
@@ -288,7 +300,8 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
       : <Suspense fallback="Cargando…"><Arte item={fila} /></Suspense>
     if (pieza !== 'photobook') return <Etiqueta>Próximamente</Etiqueta>
     return <Diseno fila={fila} trabajo={trabajos.porItem[fila.id]} disponible={trabajos.disponible}
-      pidiendo={pidiendo === fila.id} alGenerar={soloLectura ? null : () => generar(fila)}
+      pidiendo={!!pidiendo} alGenerar={soloLectura ? null : () => generar(fila)}
+      alAdelantar={soloLectura ? null : trabajoId => generar(fila,undefined,true,trabajoId)}
       alVer={() => setViendo({ trabajo: trabajos.porItem[fila.id], mascota: fila.servicios?.mascotas?.nombre || 'la mascota' })} />
   }
 
@@ -301,8 +314,8 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
             {directa && !soloLectura ? 'Revisa el encuadre y la luz antes de aprobar el PDF. La generación conserva las fotos originales.'
               : individual ? 'El estado actual puede haber cambiado desde el cierre del turno.'
               : soloLectura ? 'Consulta el estado de los pedidos, las pruebas de diseño y los avisos de los agentes.'
-              : filtro === 'photobook' ? 'Orbit genera los tres diseños de 29 fotos entre las 10 p. m. y las 6 a. m. de Bogotá. Elige uno para descargar el PDF de dos páginas con guías de corte.'
-              : 'Los diseños se preparan por mascota, de 10 p. m. a 6 a. m. de Bogotá. Revisa las pruebas antes de imprimir.'}
+              : filtro === 'photobook' ? 'Programa los tres diseños para la noche o elige Generar ahora. Si el pedido ya está en cola, se conservan las 29 fotos elegidas.'
+              : 'El turno automático va de 10 p. m. a 6 a. m. de Bogotá. Para una urgencia, abre el pedido y elige Generar ahora. El taller terminará la pieza en curso antes de empezar.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -319,9 +332,9 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
       {esImpreso(revision?.pieza) && impresos.porId[id]?.pieza===revision.pieza && impresos.porId[id].estado!=='SIN_FOTO' && <RevisarImpreso {...permisos}
         key={id+'-'+impresos.porId[id].version} pieza={impresos.porId[id]} fila={cola.find(f=>f.id===id)}
         actualizar={impresos.actualizar} cerrar={() => setRevision(null)} />}
-      {revision?.pieza === 'memopet' && memopets.porId[id] && <RevisarMemopet {...permisos} key={id+'-'+memopets.porId[id].version}
+      {revision?.pieza === 'memopet' && memopets.porId[id] && memopets.porId[id].estado!=='SIN_FOTO' && <RevisarMemopet {...permisos} key={id+'-'+memopets.porId[id].version}
         memopet={memopets.porId[id]} actualizar={memopets.actualizar} cerrar={() => setRevision(null)} />}
-      {revision?.pieza === 'altar' && altares.porId[id] && <RevisarAltar {...permisos} key={id+'-'+altares.porId[id].version} altar={altares.porId[id]} actualizar={altares.actualizar} cerrar={() => setRevision(null)}
+      {revision?.pieza === 'altar' && altares.porId[id] && altares.porId[id].estado!=='SIN_FOTO' && <RevisarAltar {...permisos} key={id+'-'+altares.porId[id].version} altar={altares.porId[id]} actualizar={altares.actualizar} cerrar={() => setRevision(null)}
         nombre={cola.find(f => f.id === id)?.servicios?.mascotas?.nombre || 'la mascota'} />}
       {error && (
         <div role="alert" className="flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
@@ -452,7 +465,7 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
       </section>}
 
       {!soloLectura && seleccion && (!individual || actual) && (
-        <Seleccion fila={seleccion} onClose={() => setSeleccion(null)} alGenerar={indices => generar(seleccion, indices)} />
+        <Seleccion fila={seleccion} onClose={() => setSeleccion(null)} alGenerar={(indices,urgente) => generar(seleccion, indices, urgente)} />
       )}
       {viendo && (!individual || actual) && (
         <Comparador soloLectura={soloLectura} trabajo={viendo.trabajo} mascota={viendo.mascota}

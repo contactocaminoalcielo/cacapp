@@ -2,6 +2,14 @@
 
 En **Studio → Turno nocturno** se puede ver la cola durante el día. **Último cierre** filtra la actividad del último turno ya terminado según Bogotá. Se muestran los tiempos, el responsable y los eventos de cada pieza, incluidas las razones de revisión, bloqueos y fallos. Los enlaces a destinos confirmados se ofrecen a quienes gestionan Studio. El historial se conserva en PostgreSQL. La vista muestra todos los pendientes de ejecución y hasta 100 servicios recientes de los últimos 30 días, con hasta 30 eventos por pieza.
 
+## Adelantar un pedido
+
+Producción, Coordinación y Administración pueden adelantar un recordatorio desde **Studio → Cola**. En un Memopet, altar, postal, pin o afiche, elige **Adelantar pedido → Generar ahora**. Si existe una reserva, se mantienen la misma versión, la foto y los ajustes. En el photobook puedes generar los tres diseños en el momento o programarlos para la noche. Si llegaron más de 29 fotos, selecciona 29 antes de generar.
+
+Para un cojín o cristal, abre el diseño de arte personalizado. **Generar ahora** requiere la misma autorización para IA y respeta los límites de consumo. Al adelantar una edición que ya estaba en cola se conserva el intento reservado.
+
+Las urgencias quedan identificadas en **Turno nocturno** y se procesan en orden de solicitud, una vez libre el equipo. Se respetan la pausa general, la autorización de la familia, los límites del servidor y la revisión antes de imprimir. Los demás pedidos conservan el turno automático. La acción no adelanta videos, memoriales, shorts ni publicaciones.
+
 ## Recepción y orden
 
 La primera transición de un servicio a fotos recibidas crea una fila en `studio_noche_recepciones`. La fecha original del servicio sólo guardaba el día. El disparador no reconstruye registros pasados. La entrega no espera a ningún motor. Cada 45 segundos se concilian las líneas del pedido y las solicitudes manuales existentes. Se conserva la reserva explícita de un photobook, un trabajo de taller o un memorial. Un aviso antiguo de Cine o Short sin una recepción nueva queda pendiente de comprobación manual, sin publicación automática.

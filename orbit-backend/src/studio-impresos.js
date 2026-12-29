@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import { pool, log } from './db.js'
-import { despertarAltares } from './studio-altares.js'
+import { solicitarPrueba, sqlUrgente } from './studio-solicitud.js'
 import { reglasRetrato, leerRetrato, componerHoja } from './studio-retrato.js'
 import { buscarAlternativas, buscarAlternativasLote } from './impresos/fuentes.js'
 import { catalogo, firmaCatalogo } from './impresos/sustituciones.js'
@@ -41,6 +41,7 @@ async function pedidos(db,ids=null,accion='lista') {
         ORDER BY l.url_nueva) AS reutilizadas,
       (SELECT valor FROM public.studio_config WHERE clave='agentes') AS config,
       t.numero,t.version,t.fuente,t.foto_clave,t.estado,t.intentos,t.ajustes,t.encuadres,t.informe,t.motivo,
+      ${sqlUrgente('t')} AS urgente,
       t.estado='GENERANDO' AND t.actualizado<now()-interval '20 minutes' AS interrumpido,
       t.estado='ERROR' AND t.actualizado<now()-interval '2 minutes' AS reintentar
       ${archivo}
@@ -104,6 +105,7 @@ async function pedidos(db,ids=null,accion='lista') {
 
 function resumen({r,estado,vigente}) {
   return {id:r.id,mascota:r.mascota,pieza:r.pieza,nombre:r.nombre,cantidad:r.cantidad,estado,version:vigente ? r.version : null,
+    ...(estado==='EN_COLA' ? {urgente:r.urgente} : {}),
     recibidas:r.fotos.length,esperadas:r.max_fotos,fondo:fondoPostal(r),ajustes:r.ajustes,
     encuadres:vigente && r.encuadres ? r.encuadres.map(e=>{
       if (!e.sustitucion) return e
@@ -205,17 +207,15 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
   }))
   app.get(base+'/:id',auth,lectura,ruta('detalle',(p,_req,res)=>res.json(resumen(p))))
   app.post(base+'/:id/generar',auth,taller,ruta('generar',async (p,req,res)=>{
-    if (!['PAUSADO','PENDIENTE','ERROR','BLOQUEADO','REVISION'].includes(p.estado)) return cambio(res)
+    if (!['PAUSADO','PENDIENTE','ERROR','BLOQUEADO','REVISION','EN_COLA'].includes(p.estado)) return cambio(res)
     if (req.body?.ajustes!==undefined) {
       if (p.estado!=='REVISION' || !ajustesValidos(req.body.ajustes,p.r))
         return res.status(400).json({error:'Revisa los ajustes de las fotos.'})
       p.r.ajustes = req.body.ajustes
     }
     if (p.r.pieza==='pin' && p.estado==='BLOQUEADO') p.r.ajustes=null
-    const version = await reservar(db,p,true)
-    if (!version) return cambio(res)
-    void despertarAltares(db)
-    res.status(202).json({estado:'EN_COLA',version})
+    const tipo = {postales:'POSTAL', afiche:'AFICHE', pin:'PIN'}[p.r.pieza]
+    return solicitarPrueba(db,p,tipo,reservar,req,res)
   }))
   app.post(base+'/:id/aprobar',auth,taller,ruta('aprobar',async (p,req,res)=>{
     const {rowCount} = await db.query(`UPDATE public.studio_impresos SET estado='APROBADO',

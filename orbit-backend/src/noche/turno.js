@@ -4,6 +4,7 @@ import {pool,log} from '../db.js'
 import {exclusivo,lista,restantes,lote} from '../../memorial/noche.mjs'
 import {nocturna,cabecera,encolar,margen,taller,digitales,progreso,resultado,iniciar} from './cola.js'
 import {sinAutorizacion} from './arte.js'
+import {esUrgente,tiposUrgentes} from './urgencias.js'
 
 const dir='/turnos'
 const avisos='/avisos'
@@ -25,8 +26,11 @@ async function motor(db,p,ctx) {
 export async function avanzar(db,{fisico=false,ahora=Date.now(),videos,shorts,ejecutar=motor,
   escribir=turnoMotor,capacidad=true}={}) {
   const {rows:[c]}=await db.query('SELECT *,now() AS reloj FROM public.studio_noche')
-  if (!c?.desde || c.pausa || !restantes(ahora)) return
+  if (!c?.desde || c.pausa) return
+  const noche=restantes(ahora)
   const p=await cabecera(db)
+  const urgente=esUrgente(p)
+  if (!noche && !urgente) return
   if (!p) {
     if (c.servicio_actual && !fisico) await db.query('UPDATE public.studio_noche SET servicio_actual=null')
     return
@@ -34,7 +38,7 @@ export async function avanzar(db,{fisico=false,ahora=Date.now(),videos,shorts,ej
   // Las entradas recién recibidas deben esperar a que se incorporen TODAS
   // sus piezas. Si falla un inventario, se retiene el orden hasta revisarlo.
   if (!capacidad) return
-  if (p.estado==='COLA' && (!c.sincronizado_en || p.creado_en>c.sincronizado_en ||
+  if (!urgente && p.estado==='COLA' && (!c.sincronizado_en || p.creado_en>c.sincronizado_en ||
       +c.reloj - +c.sincronizado_en > 180000 ||
       restantes(ahora) < (p.fase==='GENERAR'?margen(p.tipo):300))) return
   if (taller(p.tipo)!==fisico) {
@@ -100,6 +104,9 @@ async function inventario() {
   try {
     await db.query('BEGIN')
     await sincronizarDigitales(db,ds)
+    // Serializar la incorporación de la foto con una reserva urgente que
+    // se haya podido confirmar desde que se tomó el inventario.
+    await db.query('SELECT id FROM public.studio_noche FOR UPDATE')
     await encolar(db,[...ds,...fs,...manuales])
     await db.query(`UPDATE public.studio_noche SET sincronizado_en=$1,incidencia=$2`,[corte,
       !motores.videos || !motores.shorts ? 'Hay un motor sin señal reciente. Revisa Cine y Short.' : null])
@@ -124,7 +131,14 @@ function iniciarMotor(fisico) {
     await pool.query(`UPDATE public.studio_noche SET ${fisico?'pulso_taller':'pulso_api'}=clock_timestamp()`)
   },pulso,avisar)
   const cerrarCiclo=programar(async()=>{
-    if (!restantes(Date.now())) return
+    if (!restantes(Date.now())) {
+      // La excepción diurna sólo se abre para diseños individuales solicitados
+      // por el taller. No se entrega un turno de publicación ni de vídeo.
+      const {rowCount}=await pool.query(`SELECT 1 FROM public.studio_noche_piezas
+        WHERE estado IN ('COLA','EN_CURSO','ESPERA') AND fase='GENERAR'
+          AND tipo=ANY($1::text[]) AND datos @> '{"urgente":true}' LIMIT 1`,[tiposUrgentes])
+      if (!rowCount) return
+    }
     // Punto único de exclusión de los motores Python, Calidad y ambos Node.
     // El lock se conserva durante TODA la llamada esperada, sin TTL.
     await exclusivo(dir,async()=>{

@@ -24,7 +24,7 @@ export async function informe(db,gestion=false) {
   )
   SELECT p.id,p.servicio_id,p.tipo,p.origen,coalesce(p.datos->>'linea',p.item_id) AS item_id,
     p.fecha,p.estado,p.fase,p.agente,p.motivo,p.enlace,p.actualizado_en,p.continuar,
-    p.datos->'agentes' AS agentes,m.nombre AS mascota,
+    p.datos->'agentes' AS agentes,p.datos @> '{"urgente":true}' AS urgente,m.nombre AS mascota,
     (SELECT json_agg(e) FROM (SELECT fecha,agente,estado,fase,motivo FROM public.studio_noche_eventos
        WHERE pieza_id=p.id ORDER BY id DESC LIMIT 30) e) AS eventos
     FROM public.studio_noche_piezas p JOIN recientes r ON r.servicio_id=p.servicio_id
@@ -43,10 +43,12 @@ export async function informe(db,gestion=false) {
     casos.set(servicio_id,caso)
   }
   const cola=x=>prioridad.indexOf(x.estado)<3
+  const posicion=x=>['EN_CURSO','ESPERA'].includes(x.estado) ? 0
+    : x.piezas.some(p=>p.estado==='COLA' && p.urgente) ? 1 : x.servicio_id===c.servicio_actual ? 2 : 3
   const retraso=+c.actualizado_en - +c.pulso_taller>180000 || +c.actualizado_en - +c.pulso_api>180000
   return {...c,activo:nocturna() && !!c.desde,horario:!!restantes(Date.now()),
     incidencia:c.incidencia || (retraso?'Falta la señal reciente del coordinador o el taller.':null),
-    casos:[...casos.values()].sort((a,b)=>Number(b.servicio_id===c.servicio_actual)-Number(a.servicio_id===c.servicio_actual)
+    casos:[...casos.values()].sort((a,b)=>posicion(a)-posicion(b)
       || Number(cola(b))-Number(cola(a)) || (cola(a)?a.fecha-b.fecha:b.fecha-a.fecha))}
 }
 

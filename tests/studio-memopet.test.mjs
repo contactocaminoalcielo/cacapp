@@ -9,6 +9,8 @@ import { ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, CORAZON } from '../orbit-backend/sr
 
 // Ejecutar la lógica real de Studio sin inicializar Supabase ni exigir una sesión.
 const editor = new URL('../src/pages/studio/Memopet.jsx', import.meta.url)
+const solicitud = new URL('./SolicitudPrueba.jsx', editor)
+const vista = await transformWithOxc(await readFile(solicitud,'utf8'),'SolicitudPrueba.jsx')
 const { code } = await transformWithOxc(await readFile(editor, 'utf8'), 'Memopet.jsx')
 const sustitutos = new Map([
   ['@/lib/supabase', 'export const db = {}'],
@@ -20,12 +22,14 @@ const sustitutos = new Map([
 ])
 const modulos = registerHooks({
   resolve(id, contexto, siguiente) {
+    if (id === './SolicitudPrueba') return { shortCircuit:true, url:solicitud.href }
     if (id === '@/lib/studio') return { shortCircuit: true, url: new URL('../src/lib/studio.js', import.meta.url).href }
     if (id === '@/lib/constants') return { shortCircuit: true, url: new URL('../src/lib/constants.js', import.meta.url).href }
     if (sustitutos.has(id)) return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(sustitutos.get(id)) }
     return siguiente(id, contexto)
   },
   load(url, contexto, siguiente) {
+    if (url === solicitud.href) return { shortCircuit:true, format:'module', source:vista.code }
     if (url === editor.href) return { shortCircuit: true, format:'module', source:code+'\nexport { Prueba, rutasPrueba }' }
     return siguiente(url, contexto)
   },

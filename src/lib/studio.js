@@ -342,8 +342,10 @@ export async function cargarTrabajos() {
   return { disponible: true, porItem }
 }
 
-export const generarPhotobook = (srId, indices) =>
-  orbitApi('/studio/photobook/generar', { method: 'POST', body: { sr_id: srId, indices } })
+export const generarPhotobook = (srId, indices, urgente = false, trabajoId) =>
+  orbitApi('/studio/photobook/generar', { method: 'POST', body: {
+    sr_id: srId, ...(trabajoId ? { trabajo_id: trabajoId } : { indices }), ...(urgente ? { urgente:true } : {}),
+  } })
 
 export const elegirVersion = (trabajoId, variante) =>
   orbitApi(`/studio/photobook/${trabajoId}/elegir`, { method: 'POST', body: { variante } })

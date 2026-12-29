@@ -8,6 +8,7 @@ import { tallerMemopets } from '../studio-memopets.js'
 import { procesarLibroNocturno } from '../photobook/index.js'
 import { SQL_PIN } from '../impresos/tipo-pin.js'
 import { reglasRetrato } from '../studio-retrato.js'
+import { esUrgente, permiteTaller } from './urgencias.js'
 
 const piezas = {
   ALTAR: ['altar', tallerAltares, 'studio_altares'],
@@ -72,7 +73,8 @@ export async function listarFisicos(db, desde) {
     WHERE l.tipo IS NOT NULL AND (v.estado='EN_COLA' OR (l.fecha IS NOT NULL AND v.version IS NULL))
       AND NOT EXISTS (SELECT 1 FROM public.studio_noche_piezas p
         WHERE p.servicio_id=l.servicio_id AND p.tipo=l.tipo
-          AND p.item_id=(CASE WHEN v.manual THEN v.version ELSE l.id END)::text)
+          AND (p.item_id=(CASE WHEN v.manual THEN v.version ELSE l.id END)::text
+            OR (p.datos->>'linea'=l.id::text AND p.datos->>'version'=v.version::text)))
     ORDER BY fecha,l.id`,[desde])
   return rows.map(({servicio_id, linea, tipo, fecha, version, manual}) => ({
     servicio_id,tipo,fecha,agente:'curador',item_id:manual ? version : linea,
@@ -86,22 +88,6 @@ const error = motivo => ({estado:'ERROR',motivo})
 const interrumpido = 'La generación se interrumpió. Comprueba el resultado y el consumo antes de pedir otra versión.'
 const cambiado = 'El pedido o la selección cambió. Revisa la línea en Producción antes de continuar.'
 const pausado = 'Piloto automático pausado en Studio. Reanuda el agente y vuelve a poner la pieza en cola.'
-
-// Sólo para los encargos físicos de Studio. El permiso de servicio no puede
-// activar arte generativo de cojines/cristales ni publicación de digitales.
-async function permiteTaller(db, servicio) {
-  const {rows}=await db.query(`
-    SELECT 1 FROM public.servicios s
-      JOIN public.mascotas m ON m.id_mascota=s.mascota_id
-      JOIN public.autorizaciones_datos a ON a.servicio_id=s.id AND a.cliente_id=m.cliente_id
-    WHERE s.id=$1 AND a.accion='AUTORIZA' AND a.origen='PORTAL_FOTOS'
-      AND 'SERVICIO'=ANY(a.finalidades) AND NOT EXISTS (
-        SELECT 1 FROM public.autorizaciones_datos b WHERE b.accion='REVOCA'
-          AND b.created_at>=a.created_at AND (b.servicio_id=s.id OR
-             (b.servicio_id IS NULL AND b.cliente_id=m.cliente_id))
-      ) LIMIT 1`,[servicio])
-  return rows.length>0
-}
 
 const sinPermiso = () => pendiente('No consta autorización vigente del titular para el uso de las fotos del servicio.',true)
 
@@ -162,7 +148,7 @@ async function retrato(db,tarea,{progreso,ahora, talleres}) {
   if (!manual && p.estado==='EN_COLA') return pendiente('Hay una solicitud manual en cola para esta pieza.')
   if (!['EN_COLA','PENDIENTE'].includes(p.estado)) return pendiente(cambiado)
   if (!await permiteTaller(db,tarea.servicio_id)) return sinPermiso()
-  if (!restantes(ahora())) return espera('Pendiente del siguiente turno nocturno.')
+  if (!restantes(ahora()) && !esUrgente(tarea)) return espera('Pendiente del siguiente turno nocturno.')
   const reservada = await taller.reservar(db,p)
   if (!reservada) return espera('La reserva cambió. Se comprobará su estado sin repetirla.')
   await taller.generar(db,p,reservada,seguimiento(p.reglas.equipo,progreso))
@@ -204,10 +190,11 @@ async function libro(db,tarea,{progreso, ahora, generarLibro=procesarLibroNoctur
     Object.assign(item,{id:nueva.id,estado:'EN_COLA',automatico:true})
   }
   if (item.estado==='EN_COLA') {
-    if (item.automatico && !automatico) return pendiente(pausado,true)
+    const urgente = esUrgente(tarea)
+    if (item.automatico && !automatico && !urgente) return pendiente(pausado,true)
     if (!item.automatico && !manual) return pendiente('Se recibió una selección manual para esta pieza.')
-    if (restantes(ahora()) < MARGEN_PHOTOBOOK) return espera('No queda margen para iniciar un photobook esta noche.')
-    await generarLibro(item.id,informar)
+    if (!urgente && restantes(ahora()) < MARGEN_PHOTOBOOK) return espera('No queda margen para iniciar un photobook esta noche.')
+    await generarLibro(item.id,informar,urgente)
   }
   const {rows:[t]}=await db.query(`SELECT estado,resultado->'curador' AS curador,
       (resultado->'versiones') ?& array['B','C','H3'] AS completo

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { encolar } from '../noche/cola.js'
+import { adelantarArte } from '../noche/urgencias.js'
 import { readFileSync } from 'node:fs'
 import { ErrorProveedor, MODELO_ARTE, editarFoto } from './proveedor.js'
 import { almacenamiento, leerFoto, destinoFoto } from './archivos.js'
@@ -89,6 +90,10 @@ export async function reservar(db, item, versiones, b, actor, config, auth, port
     await encolar(db,[{servicio_id:item.pedido_id,origen:item.compra?'compra':'servicio',
       tipo:item.tipo.toUpperCase(),item_id:id,agente:'Arte personalizado',
       datos:{linea:item.id,version:id,portal,privada,permiso:permiso?.id}}])
+    if (!portal && actor && b.urgente===true) {
+      exigir(await adelantarArte(db,item,id,actor),
+        'El turno está pausado o no está disponible. Revisa el turno antes de generar.',409)
+    }
     return {id}
   }
   return { id, trabajo: { id, item, foto, estilo: b.estilo, portal, permiso: permiso?.id } }

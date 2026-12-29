@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Download, Printer, RefreshCw } from 'lucide-react'
 import { AGENTES } from '@/lib/studio'
-import { tituloPrueba } from './estadoPrueba.js'
+import { solicitudPrueba, tituloPrueba } from './estadoPrueba.js'
+import { AccesoPrueba, SolicitudPrueba } from './SolicitudPrueba'
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -156,7 +157,7 @@ function Descargar({ id, version, nombre, mesAnio, cantidad }) {
   </div>
 }
 
-export function AltarProduccion({ id, foto }) {
+export function AltarProduccion({ id, foto, puedeRevisar }) {
   const [dato,setDato] = useState(null)
   const [error,setError] = useState('')
   const [contador,setContador] = useState(0)
@@ -168,8 +169,9 @@ export function AltarProduccion({ id, foto }) {
   },[id,foto,contador])
   return <div className="space-y-2 rounded-xl bg-blue-50 p-3 text-sm text-blue-950">
     {dato?.estado === 'APROBADO' ? <Descargar key={dato.id+'-'+dato.version} {...dato}/> :
-      <div className="flex items-center justify-between gap-2">
-        <span>{error || dato?.motivo || (dato ? 'Orbit Studio · ' + tituloPrueba('altar', dato.estado) : 'Consultando el altar…')}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span role="status">{error || dato?.motivo || (dato ? 'Orbit Studio · ' + tituloPrueba('altar', dato.estado, true, dato.urgente) : 'Consultando el altar…')}</span>
+        <AccesoPrueba id={id} dato={dato} pieza="altar" puedeRevisar={puedeRevisar}/>
         <button type="button" onClick={() => setContador(c => c+1)} className="min-h-11 cursor-pointer font-bold">Actualizar</button>
       </div>}
   </div>
@@ -271,18 +273,21 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar, soloLectura = 
   const prueba = useFotoAltar(id,version,'prueba',hayPrueba)
   const alertas = informe.filter(i=>i.revisar).length
   async function accion(tipo, ajustes) {
-    if (soloLectura) return
+    if (soloLectura || ocupado) return
     setError(''); setOcupado(true)
     try {
-      await orbitApi(base+id+'/'+tipo,{method:'POST',body:{version,ajustes}})
+      await orbitApi(base+id+'/'+tipo,{method:'POST',body:solicitudPrueba(tipo,version,ajustes)})
       setEditar(false)
       await actualizar()
-    } catch (e) { setError(e.message) } finally { setOcupado(false) }
+    } catch (e) {
+      setError(e.message)
+      if (e.status === 409) await actualizar()
+    } finally { setOcupado(false) }
   }
-  return <Modal open title={`Altar de ${nombre} · ${tituloPrueba('altar', estado, soloLectura)}`} onClose={cerrar} maxWidth="max-w-5xl">
+  return <Modal open title={`Altar de ${nombre} · ${tituloPrueba('altar', estado, soloLectura, altar.urgente)}`} onClose={cerrar} maxWidth="max-w-5xl">
     <div className="space-y-4">
       {motivo && <p className="text-sm font-semibold text-amber-900">{motivo}</p>}
-      {['PENDIENTE','EN_COLA'].includes(estado) && <p role="status">La prueba está en cola para el turno de 10 p. m. a 6 a. m. de Bogotá.</p>}
+      <SolicitudPrueba dato={altar} {...{soloLectura, ocupado, accion}}/>
       {estado==='GENERANDO' && <p role="status">Preparando la prueba y el PDF…</p>}
       {!soloLectura && editar && original?.url ? <EditorFoto altar={altar} original={original.url} ocupado={ocupado}
         cancelar={()=>setEditar(false)} guardar={a=>accion('generar',a)}/> :
@@ -315,7 +320,7 @@ export function RevisarAltar({ altar, nombre, cerrar, actualizar, soloLectura = 
         </ul>
       </>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {!soloLectura && (['ERROR','BLOQUEADO','PAUSADO'].includes(estado) || (estado==='REVISION' && !editar && (!altar.referencia || prueba?.error || original?.error))) &&
+      {!soloLectura && (['ERROR','BLOQUEADO'].includes(estado) || (estado==='REVISION' && !editar && (!altar.referencia || prueba?.error || original?.error))) &&
         <Button variant="secondary" disabled={ocupado} onClick={()=>accion('generar')}><RefreshCw size={14}/>{version ? 'Volver a generar' : 'Generar PDF'}</Button>}
     </div>
   </Modal>

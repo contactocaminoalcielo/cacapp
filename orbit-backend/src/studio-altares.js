@@ -5,6 +5,7 @@ import { ajustesValidos } from './altar-foto.js'
 import { mesAnioAltar } from './pdf-plantillas/altar.js'
 import { imprimirLote } from './altar-lote.js'
 import { componerHoja } from './studio-retrato.js'
+import { solicitarPrueba, sqlUrgente } from './studio-solicitud.js'
 import { GESTION_STUDIO, IMPRESION_STUDIO, LECTURA_STUDIO } from './studio-permisos.js'
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
@@ -25,6 +26,7 @@ async function pedidos(db, id = null, archivo = null, soloConFoto = false) {
            (SELECT valor FROM public.studio_config WHERE clave='agentes') AS config,
            (SELECT valor->'altar' FROM public.studio_config WHERE clave='disenos') AS diseno,
            a.fuente, a.numero, a.version, a.estado, a.motivo, a.informe, a.intentos,
+           ${sqlUrgente('a')} AS urgente,
            a.ajustes, a.foto_clave, a.encuadre, a.original IS NOT NULL AS referencia,
            (a.estado='GENERANDO' AND a.actualizado < now()-interval '5 minutes') OR
            (a.estado='ERROR' AND a.intentos<3 AND a.actualizado < now()-interval '2 minutes') AS reintentar
@@ -64,6 +66,7 @@ function etiqueta({id,version,nombre,fecha,cantidad}) {
 
 function resumen({r, vigente, estado, reglas}) {
   return {id:r.id, estado, version:vigente ? r.version : null,
+    ...(estado==='EN_COLA' ? {urgente:r.urgente} : {}),
     ...(estado==='APROBADO' ? etiqueta(r) : {}),
     estilo:reglas.estilo, referencia:vigente && r.referencia, encuadre:vigente ? r.encuadre : null,
     ajustes:r.ajustes,
@@ -131,11 +134,7 @@ export const tallerAltares = {
     elaborarAltar(r,{...reglas, humana:true},{progreso})),
 }
 
-// La foto ya está guardada. El aviso solo reduce la espera hasta el próximo sondeo.
-export async function despertarAltares(db = pool) {
-  try { await db.query('NOTIFY orbit_altar') }
-  catch (error) { log('[studio/altar] aviso',error.code || error.name) }
-}
+export { despertarAltares } from './studio-solicitud.js'
 
 export function rutasAltares(app, auth, rol, db = pool) {
   const base = '/studio/altares'
@@ -223,18 +222,15 @@ export function rutasAltares(app, auth, rol, db = pool) {
     } finally { componiendo = false }
   })
   app.post(base+'/:id/generar',auth,coord,ruta('generar',async (p,req,res) => {
-    if (!p.r.fotos.length || ['APROBADO','GENERANDO','EN_COLA'].includes(p.estado) ||
-        (req.body?.version || null) !== resumen(p).version)
+    if (!p.r.fotos.length || ['APROBADO','GENERANDO'].includes(p.estado) ||
+        (req.body?.version ?? null) !== resumen(p).version)
       return res.status(409).json({error:'Actualiza la pieza antes de volver a generar.'})
     if (req.body?.ajustes !== undefined) {
       if (p.estado!=='REVISION' || !p.vigente || !ajustesValidos(req.body.ajustes))
         return res.status(400).json({error:'Revisa los ajustes y la versión de la prueba.'})
       p.r.ajustes = req.body.ajustes
     }
-    const version = await reservar(db,p,true)
-    if (!version) return res.status(409).json({error:'Otro proceso ya tomó esta versión.'})
-    void despertarAltares(db)
-    return res.status(202).json({estado:'EN_COLA',version})
+    return solicitarPrueba(db,p,'ALTAR',reservar,req,res)
   }))
   app.post(base+'/:id/aprobar',auth,coord,ruta('aprobar',async (p,req,res) => {
     const {rowCount} = await db.query(`UPDATE public.studio_altares SET estado='APROBADO',

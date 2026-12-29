@@ -2,14 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { CheckCircle2, Download, Printer, RefreshCw, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { AGENTES } from '@/lib/studio'
-import { tituloPrueba } from './estadoPrueba.js'
+import { solicitudPrueba, tituloPrueba } from './estadoPrueba.js'
+import { AccesoPrueba, SolicitudPrueba } from './SolicitudPrueba'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { afiche, postales } from '../../../orbit-backend/pdf/impresos/plantillas.json'
 import { PIN } from '../../../orbit-backend/src/impresos/pin.js'
 
 const base = '/studio/impresos/'
-export const esImpreso = clave => clave==='postales' || clave==='afiche' || clave==='pin'
+export { esImpreso } from './estadoPrueba.js'
 const posiciones = {
   pin:['Retrato'],
   afiche:['Centro','Arriba izquierda','Arriba derecha','Lado izquierdo','Lado derecho','Corazón'],
@@ -71,16 +72,6 @@ function Descargar({ pieza, items, actualizar, disabled }) {
   </div>
 }
 
-function AccesoPrueba({id,dato,puedeRevisar}) {
-  if (!puedeRevisar || dato?.id!==id || !esImpreso(dato?.pieza) ||
-      ['SIN_FOTO','APROBADO'].includes(dato.estado)) return null
-  const destino=new URLSearchParams({v:'cola',pieza:dato.pieza,pedido:id,revisar:'1'})
-  return <a href={'/#/studio?'+destino} target="_blank" rel="noopener noreferrer"
-    className="inline-flex min-h-11 items-center rounded-lg bg-blue-800 px-3 text-xs font-semibold text-white hover:bg-blue-900">
-    Abrir prueba en Studio<span className="sr-only"> en otra pestaña</span>
-  </a>
-}
-
 export function ImpresoProduccion({ id, fotos, puedeRevisar }) {
   const [dato,setDato] = useState(null)
   const [intento,setIntento] = useState(0)
@@ -96,7 +87,7 @@ export function ImpresoProduccion({ id, fotos, puedeRevisar }) {
     {dato?.estado==='APROBADO' && dato.id===id
       ? <Descargar key={dato.version} pieza={dato} actualizar={actualizar}/>
       : <div className="flex flex-wrap items-center justify-between gap-2">
-        <span role="status">{dato?.motivo || (dato ? 'Orbit Studio · '+tituloPrueba(dato.pieza, dato.estado) : 'Consultando el PDF…')}</span>
+        <span role="status">{dato?.motivo || (dato ? 'Orbit Studio · '+tituloPrueba(dato.pieza, dato.estado, true, dato.urgente) : 'Consultando el PDF…')}</span>
         <div className="flex flex-wrap items-center gap-2">
           <AccesoPrueba id={id} dato={dato} puedeRevisar={puedeRevisar}/>
           <Button type="button" variant="secondary" className="min-h-11" onClick={actualizar}>Actualizar</Button>
@@ -415,11 +406,11 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,p
     return ()=>{ ctrl.abort(); if (url) URL.revokeObjectURL(url) }
   },[lista,id,version,intento])
   async function accion(tipo,ajustes) {
-    if (soloLectura) return
+    if (soloLectura || ocupado) return
     setOcupado(true)
     setError('')
     try {
-      await orbitApi(base+id+'/'+tipo,{method:'POST',body:{version,ajustes}})
+      await orbitApi(base+id+'/'+tipo,{method:'POST',body:solicitudPrueba(tipo,version,ajustes)})
       await actualizar()
     } catch (e) {
       setError(e.message)
@@ -427,14 +418,13 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,p
     } finally { setOcupado(false) }
   }
   return <Modal open maxWidth="max-w-5xl" onClose={cerrar}
-    title={<span className="break-words">{titulo(pieza)} de {nombre || 'la mascota'} · {editar ? ajustar : tituloPrueba(pieza.pieza, estado, soloLectura)}</span>}>
+    title={<span className="break-words">{titulo(pieza)} de {nombre || 'la mascota'} · {editar ? ajustar : tituloPrueba(pieza.pieza, estado, soloLectura, pieza.urgente)}</span>}>
     <div className="space-y-4 text-sm text-slate-700">
       {pieza.motivo && <p role="alert" className="text-amber-900">{pieza.motivo}</p>}
-      {['EN_COLA','PENDIENTE'].includes(estado) &&
-        <p role="status">El diseño queda en cola para el turno de 10 p. m. a 6 a. m. de Bogotá.</p>}
+      <SolicitudPrueba dato={pieza} {...{soloLectura, ocupado, accion}}/>
       {estado === 'GENERANDO' &&
         <p role="status">Orbit está preparando las fotos y el PDF. Puedes cerrar esta ventana y volver a la cola.</p>}
-      {!soloLectura && ['ERROR','BLOQUEADO','PAUSADO'].includes(estado) && <Button type="button" className="min-h-11" disabled={ocupado} onClick={()=>accion('generar')}>
+      {!soloLectura && ['ERROR','BLOQUEADO'].includes(estado) && <Button type="button" className="min-h-11" disabled={ocupado} onClick={()=>accion('generar')}>
         <RefreshCw size={16}/>{pin && estado==='BLOQUEADO' && pieza.ajustes ? 'Restablecer y volver a generar' : version ? 'Volver a generar' : 'Generar PDF'}
       </Button>}
       {lista && (editar ? <Editor pieza={pieza} urls={urls} guardar={a=>accion('generar',a)} cancelar={()=>setEditar(false)} ocupado={ocupado} actualizar={actualizar}/> :

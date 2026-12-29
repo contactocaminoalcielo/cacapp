@@ -131,7 +131,7 @@ import { verCatalogo, abrirBorrador, crearCompraPublica } from './catalogo-publi
 import { verFormularioCedulas, abrirBorradorCedulas, crearPedidoCedulas, recortarFotoCedula, recortarInterno } from './cedulas-portal.js'
 // 🪤 `guardarAjustes` a secas ya es de evidencias (arriba): este entra con otro nombre.
 import { listarCedulas, datosCedula, guardarAjustes as guardarAjustesCedula, guardarFotos as guardarFotosCedula, imprimirTanda as imprimirTandaCedulas } from './cedulas-orbit.js'
-import { generarPhotobook, archivoPhotobook, elegirPhotobook, recuperarPhotobooks } from './photobook/index.js'
+import { generarPhotobook, archivoPhotobook, elegirPhotobook, recuperarPhotobooks, iniciarPhotobooksUrgentes } from './photobook/index.js'
 
 const app = express()
 
@@ -2648,7 +2648,7 @@ app.listen(PORT, () => {
   // "Generando…" cuando murió el proceso anterior no lo va a terminar nadie.
   recuperarRendersHuerfanos()
   // Igual con la cola del photobook (Orbit Studio): lo que quedó a medias se marca.
-  recuperarPhotobooks()
+  recuperarPhotobooks().then(iniciarPhotobooksUrgentes).catch(e => log('[studio/photobook] inicio',e.code || e.name))
   if (nocturna()) iniciarNoche()
   else setInterval(publicarRevisados,30000).unref()
   const probarInstagram=supervisor(pool,'INSTAGRAM',async()=>{

@@ -68,6 +68,7 @@ function Actividad({ pieza, noche }) {
 function Pieza({ pieza, numero, mascota, noche, soloLectura, enviar, bloqueado }) {
   const url = !soloLectura && destino(pieza)
   const prueba = rutaPrueba(pieza)
+  const adelantar = prueba && !soloLectura && pieza.estado==='COLA' && !pieza.urgente && pieza.fase==='GENERAR'
   const arte = ['cojin','cristal','portarretrato'].includes(tipoDe(pieza)) && pieza.item_id && !soloLectura
   return <li className="flex items-start gap-3 py-3 [overflow-wrap:anywhere]">
     <span className={'mt-0.5 grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold tabular-nums '+
@@ -89,7 +90,8 @@ function Pieza({ pieza, numero, mascota, noche, soloLectura, enviar, bloqueado }
         {url && <a className={accion+' mt-2'} href={url.href} rel="noopener noreferrer" target="_blank">
           Ver en {url.sitio}<ArrowUpRight size={15} aria-hidden/>
         </a>}
-        {prueba && <Link to={prueba} className={accion+' mt-2'}>Abrir pedido<ArrowRight size={15} aria-hidden/></Link>}
+        {prueba && <Link to={adelantar ? prueba+'&revisar=1' : prueba} className={accion+' mt-2'}>
+          {adelantar ? 'Adelantar pedido' : 'Abrir pedido'}<ArrowRight size={15} aria-hidden/></Link>}
         {arte && <div className="mt-2"><Suspense fallback="Cargando…">
           <Arte item={{ id:pieza.item_id, __compra:pieza.origen === 'compra' }}/>
         </Suspense></div>}
@@ -213,7 +215,7 @@ export default function Turno({ soloLectura }) {
             <span className={'rounded-full px-2.5 py-1 text-xs font-bold '+(datos?.activo && !enPausa && !datos.incidencia
               ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900')}>{estado}</span>
           </div>
-          <p className="text-[13px] text-slate-600">De 10 p. m. a 6 a. m. de Bogotá · Una mascota y una pieza a la vez.</p>
+          <p className="text-[13px] text-slate-600">Turno automático de 10 p. m. a 6 a. m. de Bogotá. Las urgencias se preparan en cuanto termina la pieza en curso.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={accion} disabled={leyendo || ocupado} onClick={() => cargar()}>

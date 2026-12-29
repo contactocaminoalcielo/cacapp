@@ -280,9 +280,11 @@ function ModalItem({ item, personal, maquinas, fotos_ok, fotoCofre = null, onClo
 
         {reqImg && /\baltar\b/i.test([rec?.nombre,rec?.nombre_cliente].join(' ')) &&
           ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
-          <AltarProduccion id={item.id} foto={fotos.imagen_cliente_url} />}
+          <AltarProduccion id={item.id} foto={fotos.imagen_cliente_url}
+            puedeRevisar={getRoleConfig(personalData?.rol).gestionaStudio} />}
         {reqImg && piezaDeFila(item) === 'memopet' && ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
-          <MemopetProduccion id={item.id} foto={fotos.imagen_cliente_url || fotos.imagenes_cliente_urls?.[0]} />}
+          <MemopetProduccion id={item.id} foto={fotos.imagen_cliente_url || fotos.imagenes_cliente_urls?.[0]}
+            puedeRevisar={getRoleConfig(personalData?.rol).gestionaStudio} />}
         {reqImg && esImpreso(piezaDeFila(item)) && ['PENDIENTE','EN_PROCESO'].includes(item.estado) &&
           <ImpresoProduccion id={item.id} fotos={JSON.stringify([fotos.imagen_cliente_url,fotos.imagenes_cliente_urls])}
             puedeRevisar={getRoleConfig(personalData?.rol).gestionaStudio} />}

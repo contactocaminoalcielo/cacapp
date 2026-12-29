@@ -2,7 +2,7 @@
 
 ## Del portal a la hoja impresa
 
-1. La familia envía la foto del Memopet. Con el piloto de **Studio → Agentes** activo, Orbit prepara las pruebas de 10 p. m. a 6 a. m. de Bogotá, todos los días. Para adelantar una pieza, abre **Studio → Cola → Memopet → Turno nocturno → Generar ahora**. También puedes pedirla manualmente con el piloto en pausa.
+1. La familia envía la foto del Memopet. Con el piloto de **Studio → Agentes** activo, Orbit prepara las pruebas de 10 p. m. a 6 a. m. de Bogotá. Para adelantar una pieza, abre **Studio → Cola → Memopet → Adelantar pedido → Generar ahora**. Puedes pedirla con el piloto automático desactivado. Si se pausó el turno completo, es necesario reanudarlo.
 2. En **Revisar prueba**, compara la foto de la familia con **En el marco**. La punta del corazón mira hacia arriba, hacia los dedos de la huella. Comprueba que se vea la mascota completa o, en un collage, todas sus fotos. **Guía de corte** muestra la fotografía rectangular que se imprime y el rótulo que quedará fuera de la pieza.
 3. Para corregir el resultado, elige **Ajustar foto**. Puedes arrastrar la imagen y ampliarla hasta el 300 %, y luego **Generar nueva prueba**. También puedes volver a encuadrar desde el original: **Mascota entera (automático)**, **Foto completa, sin recortes** o **Acercar a la cara**.
 4. Verifica el nombre y el teléfono. La ficha de la mascota y el WhatsApp del cliente son la fuente del rótulo. Si falta un WhatsApp válido, se usa el teléfono. Los números colombianos de diez dígitos se imprimen sin el prefijo 57. Los datos incompletos se corrigen en la ficha.

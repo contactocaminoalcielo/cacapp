@@ -9,7 +9,8 @@ import {
   limitarEncuadre, limitesEncuadre, ZOOM_MIN, ZOOM_MAX,
 } from '../../../orbit-backend/src/memopet-geometria.js'
 import HojaMemopets from './HojaMemopets'
-import { tituloPrueba } from './estadoPrueba.js'
+import { solicitudPrueba, tituloPrueba } from './estadoPrueba.js'
+import { AccesoPrueba, SolicitudPrueba } from './SolicitudPrueba'
 
 const base = '/studio/memopets/'
 const copias = n => n === 1 ? '1 copia' : n + ' copias'
@@ -64,7 +65,7 @@ function Descargar({ memopet, actualizar }) {
   </div>
 }
 
-export function MemopetProduccion({ id, foto }) {
+export function MemopetProduccion({ id, foto, puedeRevisar }) {
   const [dato, setDato] = useState(null)
   const [error, setError] = useState('')
   const [intento, setIntento] = useState(0)
@@ -80,8 +81,9 @@ export function MemopetProduccion({ id, foto }) {
   return <div className="rounded-xl bg-blue-50 p-3 text-sm text-blue-950">
     {dato?.estado === 'APROBADO' && dato.id === id
       ? <Descargar key={dato.version} memopet={dato} actualizar={actualizar}/>
-      : <div className="flex items-center justify-between gap-2">
-        <span role="status">{error || dato?.motivo || (dato ? 'Orbit Studio · '+tituloPrueba('memopet', dato.estado) : 'Consultando el Memopet…')}</span>
+      : <div className="flex flex-wrap items-center justify-between gap-2">
+        <span role="status">{error || dato?.motivo || (dato ? 'Orbit Studio · '+tituloPrueba('memopet', dato.estado, true, dato.urgente) : 'Consultando el Memopet…')}</span>
+        <AccesoPrueba id={id} dato={dato} pieza="memopet" puedeRevisar={puedeRevisar}/>
         <Button type="button" variant="secondary" className="min-h-11" onClick={actualizar}>Actualizar</Button>
       </div>}
   </div>
@@ -380,21 +382,21 @@ export function RevisarMemopet({ memopet, actualizar, cerrar, soloLectura = fals
   const original = useOriginal(rutas.original)
   const corregida = useOriginal(rutas.corregida)
   async function accion(tipo, ajustes) {
-    if (soloLectura) return
+    if (soloLectura || ocupado) return
     setError('')
     setOcupado(true)
     try {
-      await orbitApi(base+id+'/'+tipo, {method:'POST',body:{version,ajustes}})
+      await orbitApi(base+id+'/'+tipo, {method:'POST',body:solicitudPrueba(tipo,version,ajustes)})
       await actualizar()
     } catch (e) {
       setError(e.message)
       if (e.status === 409) await actualizar()
     } finally { setOcupado(false) }
   }
-  return <Modal open title={<span className="[overflow-wrap:anywhere]">Memopet de {nombre || 'la mascota'} · {tituloPrueba('memopet', estado, soloLectura)}</span>} onClose={cerrar} maxWidth="max-w-5xl">
+  return <Modal open title={<span className="[overflow-wrap:anywhere]">Memopet de {nombre || 'la mascota'} · {tituloPrueba('memopet', estado, soloLectura, memopet.urgente)}</span>} onClose={cerrar} maxWidth="max-w-5xl">
     <div className="space-y-4 text-sm">
       {motivo && <p className="font-semibold text-amber-900">{motivo}</p>}
-      {['EN_COLA','PENDIENTE'].includes(estado) && <p role="status">Orbit preparará la prueba en el turno de 10 p. m. a 6 a. m. de Bogotá.</p>}
+      <SolicitudPrueba dato={memopet} {...{soloLectura, ocupado, accion}}/>
       {estado === 'GENERANDO' && <p role="status">Preparando el encuadre y el PDF…</p>}
       {rutas.original && !original && <p role="status">Cargando la foto…</p>}
       {original?.error && <>
@@ -404,7 +406,7 @@ export function RevisarMemopet({ memopet, actualizar, cerrar, soloLectura = fals
       {original?.url && <Prueba soloLectura={soloLectura} puedeImprimir={puedeImprimir} memopet={memopet} original={original.url} corregida={corregida} accion={accion} ocupado={ocupado} actualizar={actualizar}/>}
       {ocupado && <p role="status">Guardando…</p>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
-      {!soloLectura && (['ERROR','BLOQUEADO','PAUSADO'].includes(estado) || (estado === 'REVISION' && original?.error)) &&
+      {!soloLectura && (['ERROR','BLOQUEADO'].includes(estado) || (estado === 'REVISION' && original?.error)) &&
         <Button type="button" className="min-h-11" disabled={ocupado} onClick={() => accion('generar')}>
           <RefreshCw size={14}/>{version ? 'Volver a generar' : 'Generar PDF'}
         </Button>}

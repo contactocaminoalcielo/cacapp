@@ -109,6 +109,49 @@ async function cluster(t) {
   return { pool, backend, dir }
 }
 
+test('La urgencia adelanta una sola prueba, respeta pausa, capacidad, reserva activa y orden nocturno', {skip:!bin}, async t=>{
+  const {pool,backend}=await cluster(t)
+  const {encolar,cabecera}=await import('../src/noche/cola.js')
+  const {avanzar}=await import('../src/noche/turno.js')
+  const {priorizar}=await import('../src/noche/urgencias.js')
+  const {transaccion}=await import('../src/arte/pedidos.js')
+  const linea=uuid(),servicio=uuid(),actual=uuid(),actor=uuid(),version=uuid()
+  const dia=Date.parse('2026-12-30T18:00:00Z')
+  const normal={tipo:'MEMOPET',servicio_id:servicio,item_id:linea,datos:{linea,version:null,manual:false}}
+  const reserva={linea,tipo:'MEMOPET',actor,version,manual:true}
+  await pool.query("INSERT INTO servicio_recordatorios(id,servicio_id,estado) VALUES($1,$2,'PENDIENTE')",[linea,servicio])
+  await pool.query('UPDATE studio_noche SET desde=now(),servicio_actual=$1',[actual])
+  await encolar(backend,[normal,{tipo:'ALTAR',servicio_id:actual,item_id:uuid()},
+    {tipo:'VIDEO',servicio_id:actual,item_id:uuid(),datos:{urgente:true}}])
+  const pasos=[]
+  const adelantar=()=>transaccion(backend,db=>priorizar(db,reserva))
+  const tick=(extra={})=>avanzar(backend,{fisico:true,ahora:dia,escribir:async()=>assert.fail('Sin pase digital'),
+    ejecutar:async(db,p)=>{pasos.push(p.tipo);return {estado:'REVISION'}},...extra})
+  await tick()
+  await tick({fisico:false})
+  assert.deepEqual(pasos,[])
+  const filas=await Promise.all([adelantar(),adelantar()])
+  assert.equal(filas[0].id,filas[1].id)
+  assert.equal(filas[0].actor,actor)
+  assert.equal((await encolar(backend,[{...normal,item_id:version,datos:{linea,version,manual:true}}])).length,0)
+  assert.equal((await cabecera(backend)).id,filas[0].id)
+  await tick({capacidad:false})
+  await tick({fisico:false})
+  await pool.query("UPDATE studio_noche_piezas SET estado='EN_CURSO' WHERE tipo='ALTAR'")
+  await tick()
+  await pool.query("UPDATE studio_noche_piezas SET estado='COLA' WHERE tipo='ALTAR'")
+  await pool.query('UPDATE studio_noche SET pausa=true')
+  await tick()
+  assert.deepEqual(pasos,[])
+  await pool.query('UPDATE studio_noche SET pausa=false')
+  await tick()
+  await tick()
+  assert.deepEqual(pasos,['MEMOPET'])
+  assert.equal((await pool.query('SELECT servicio_actual FROM studio_noche')).rows[0].servicio_actual,actual)
+  assert.equal((await cabecera(backend)).tipo,'VIDEO')
+  assert.equal((await pool.query("SELECT * FROM studio_noche_piezas WHERE tipo='MEMOPET'")).rowCount,1)
+})
+
 test('dos mascotas completas, control global de turno, orden, recuperación, incidencias y mañana', {skip:!bin}, async t=>{
   const {pool,backend}=await cluster(t)
   const {encolar,orden,cabecera}=await import('../src/noche/cola.js')
@@ -618,6 +661,18 @@ test('migración, rutas, generación manual y programada', { skip: !bin && 'Defi
       assert.equal(ediciones.length,prev)
       const {rows}=await q('SELECT * FROM studio_noche_piezas WHERE servicio_id=$1 ORDER BY tipo',[s])
       assert.deepEqual(rows.map(x=>x.tipo),['COJIN','CRISTAL'])
+      for(const pieza of rows) {
+        const ruta='/servicio/'+pieza.datos.linea
+        const accion=ruta+'/version/'+pieza.datos.version
+        await api(accion,{accion:'adelantar'},403,'TECNICO')
+        await api(accion,{accion:'adelantar'},403,'OPERARIO')
+        await api(accion,{accion:'adelantar'})
+        const {versiones}=await api(ruta)
+        assert.equal(versiones.length,1)
+        assert.equal(versiones[0].urgente,true)
+        assert.equal(versiones[0].id,pieza.datos.version)
+        assert.equal(ediciones.length,prev)
+      }
       assert.equal((await q('select count(*) from studio_noche_recepciones where servicio_id=$1',[s])).rows[0].count,'1')
       const hacer=tarea=>ejecutarArte(backend,tarea,{...deps,config,progreso:async()=>{}})
       assert.equal((await hacer(rows[0])).estado,'REVISION')

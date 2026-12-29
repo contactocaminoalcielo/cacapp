@@ -8,6 +8,8 @@ import { transformWithOxc } from 'vite'
 
 // Renderizar la prueba y el editor reales sin iniciar una sesión.
 const editor = new URL('../src/pages/studio/Impresos.jsx', import.meta.url)
+const solicitud = new URL('./SolicitudPrueba.jsx', editor)
+const vista = await transformWithOxc(await readFile(solicitud,'utf8'),'SolicitudPrueba.jsx')
 const { code } = await transformWithOxc(await readFile(editor,'utf8'),'Impresos.jsx')
 const plantillas = await readFile(new URL('../orbit-backend/pdf/impresos/plantillas.json', import.meta.url),'utf8')
 const sustitutos = new Map([
@@ -21,11 +23,13 @@ const sustitutos = new Map([
 ])
 const modulos = registerHooks({
   resolve(id, contexto, siguiente) {
+    if (id === './SolicitudPrueba') return { shortCircuit:true, url:solicitud.href }
     if (id==='@/lib/studio') return { shortCircuit:true, url:new URL('../src/lib/studio.js',import.meta.url).href }
     if (sustitutos.has(id)) return { shortCircuit:true, url:'data:text/javascript,' + encodeURIComponent(sustitutos.get(id)) }
     return siguiente(id, contexto)
   },
   load(url,contexto,siguiente) {
+    if (url === solicitud.href) return { shortCircuit:true, format:'module', source:vista.code }
     if (url===editor.href) return { shortCircuit:true, format:'module', source:code+'\nexport { Editor, elegirOrigen, AccesoPrueba }' }
     return siguiente(url,contexto)
   },
@@ -115,6 +119,16 @@ test('Producción enlaza la prueba correcta solo para quien gestiona Studio y co
       assert.equal(enlace({...dato,...variante}),'')
   }
   assert.equal(enlace(null),'')
+  for (const pieza of ['altar','memopet']) {
+    const dato = {id:'pedido',estado:'PENDIENTE'}
+    const abrir = (permisos = {}) => renderToStaticMarkup(createElement(AccesoPrueba, {id:dato.id,dato,pieza,puedeRevisar:true,...permisos}))
+    assert.ok(abrir().includes('pieza='+pieza+'&amp;pedido=pedido&amp;revisar=1'))
+    assert.match(abrir(), /Adelantar en Studio/)
+    assert.equal(abrir({puedeRevisar:false}), '')
+    assert.equal(abrir({id:'otro'}), '')
+    assert.equal(abrir({dato:{...dato,estado:'SIN_FOTO'}}), '')
+    assert.doesNotMatch(abrir({dato:{...dato,estado:'EN_COLA',urgente:true}}), /Adelantar/)
+  }
 })
 
 test('Se puede repetir la prueba automática de ambos impresos hasta que se edite o se apruebe',()=>{

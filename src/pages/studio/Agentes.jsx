@@ -74,7 +74,7 @@ export default function Agentes({ valor, onGuardar, irA, soloLectura = false }) 
           texto="Los diseños del turno quedan como pruebas para revisar. El equipo debe autorizar cada pieza antes de imprimir."
           soloLectura activo />
         <Regla icono={Rocket} color="#7C4DDB" titulo="Piloto automático"
-          texto="Con las fotos completas, los diseños elegibles pasan a la cola de 10 p. m. a 6 a. m. de Bogotá. Las solicitudes manuales también esperan su turno."
+          texto="Los diseños con fotos completas se programan de 10 p. m. a 6 a. m. de Bogotá. Producción puede adelantar un pedido urgente desde Cola."
           soloLectura={soloLectura} activo={datos.general.autopiloto} onChange={v => general('autopiloto', v)} />
       </section>
 

@@ -32,7 +32,7 @@ export const enNoche = (p, noche) => !noche || nocheDe(p.actualizado_en) === noc
 
 export function estadoPieza(p) {
   switch (p.estado) {
-    case 'COLA': return p.fase === 'PUBLICAR' ? 'Publicación en cola' : 'En cola'
+    case 'COLA': return p.fase === 'PUBLICAR' ? 'Publicación en cola' : p.urgente ? 'En cola prioritaria' : 'En cola'
     case 'EN_CURSO': return p.fase === 'PUBLICAR' ? 'Publicando' : 'Generando'
     case 'ESPERA': return 'Esperando confirmación'
     case 'LISTO': return digital(p) ? 'Generado' : 'Diseño listo'

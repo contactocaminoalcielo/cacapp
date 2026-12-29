@@ -3,7 +3,7 @@ import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib'
 import sharp from 'sharp'
 import { restantes } from '../memorial/noche.mjs'
 import { pool, log } from './db.js'
-import { despertarAltares } from './studio-altares.js'
+import { solicitarPrueba, sqlUrgente } from './studio-solicitud.js'
 import { componerHoja } from './studio-retrato.js'
 import { GESTION_STUDIO, IMPRESION_STUDIO, LECTURA_STUDIO } from './studio-permisos.js'
 import { VERSION_MOLDE, colocarFoto, ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO } from './memopet-geometria.js'
@@ -69,6 +69,7 @@ async function pedidos(db, { ids = null, archivo, soloConFoto = false, soloManua
            ) AS reutilizada,
            (SELECT valor FROM public.studio_config WHERE clave='agentes') AS config,
            t.numero, t.version, t.fuente, t.foto_clave, t.estado, t.ajustes, t.encuadre,
+           ${sqlUrgente('t')} AS urgente,
            t.motivo, t.informe, t.intentos,
            (t.estado='GENERANDO' AND t.actualizado < now()-interval '5 minutes') AS interrumpido,
            (t.estado='ERROR' AND t.actualizado < now()-interval '2 minutes') AS reintentar
@@ -111,6 +112,7 @@ function resumen({r, vigente, estado}, rol) {
   const {modo,x,y,zoom} = r.ajustes || {}
   return {
     id:r.id, version:vigente ? r.version : null, estado,
+    ...(estado==='EN_COLA' ? {urgente:r.urgente} : {}),
     nombre:r.nombre, ...(IMPRESION_STUDIO.includes(rol) ? {contacto:r.contacto} : {}),
     cantidad:r.cantidad, ajustes:r.ajustes ? {modo,x,y,zoom} : null,
     encuadre:vigente ? r.encuadre : null, motivo:vigente ? r.motivo : null, informe:vigente ? r.informe : [],
@@ -243,7 +245,7 @@ export function rutasMemopets(app, auth, rol, db = pool) {
   }))
   app.get(base+'/:id', auth, lectura, ruta('detalle',(p,req,res) => res.json(resumen(p,req.personal?.rol))))
   app.post(base+'/:id/generar', auth, coord, ruta('generar',async (p,req,res) => {
-    if (!p.r.fotos.length || ['APROBADO','GENERANDO','EN_COLA'].includes(p.estado))
+    if (!p.r.fotos.length || ['APROBADO','GENERANDO'].includes(p.estado))
       return res.status(409).json({error:'Actualiza la pieza antes de volver a generar.'})
     if (req.body?.ajustes !== undefined) {
       const {ajustes} = req.body
@@ -259,10 +261,7 @@ export function rutasMemopets(app, auth, rol, db = pool) {
       // debe volver al encuadre automático para que se pueda corregir.
       p.r.ajustes = null
     }
-    const version = await reservar(db,p,true)
-    if (!version) return res.status(409).json({error:'Otro proceso ya tomó esta versión.'})
-    void despertarAltares(db)
-    return res.status(202).json({estado:'EN_COLA',version})
+    return solicitarPrueba(db,p,'MEMOPET',reservar,req,res)
   }))
   app.post(base+'/:id/aprobar', auth, coord, ruta('aprobar',async (p,req,res) => {
     // El informe nocturno usa actualizado como hora de fin de la generación.

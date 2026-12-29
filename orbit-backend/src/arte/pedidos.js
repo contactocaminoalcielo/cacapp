@@ -1,6 +1,7 @@
 import { tipoArte, dedicatoriaCliente } from './catalogo.js'
 import { idFoto } from './archivos.js'
 import { permisoFamilia, permisoVigente, servicioNuevo, sinRevocacion } from './familia.js'
+import { adelantarArte } from '../noche/urgencias.js'
 
 export const uuid = valor => typeof valor === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(valor)
 export class ErrorArte extends Error {
@@ -81,6 +82,10 @@ export async function historial(db, item, configurado, portal, config) {
   const programa = item.compra ? null : (await db.query(`SELECT estado, estilo, error FROM public.arte_programas
     WHERE servicio_item_id=$1 ORDER BY creado_en DESC LIMIT 1`, [item.id])).rows[0]
   const pendiente = portal && !permiso && puedeProgramar(item, versiones)
+  const reserva = versiones.find(v => v.estado==='EN_COLA')
+  const turno = reserva && (await db.query(`SELECT estado, motivo, datos @> '{"urgente":true}' AS urgente
+    FROM public.studio_noche_piezas WHERE servicio_id=$1 AND item_id=$2 AND tipo IN ('COJIN','CRISTAL')`,
+    [item.pedido_id,reserva.id])).rows[0]
   return {
     tipo: item.tipo, nombre: item.nombre, dedicatoria: item.dedicatoria, revision: item.revision,
     editable: item.editable, configurado: configurado && !denegado, fotos: item.fotos.map(({ id }) => ({ id })),
@@ -92,6 +97,7 @@ export async function historial(db, item, configurado, portal, config) {
       id: v.id, numero: v.numero, estado: v.estado, foto_id: idFoto(v.foto), estilo: v.estilo,
       nombre: v.nombre, dedicatoria: v.dedicatoria, error: v.error, vigente: vigente(item, v),
       autorizacion: v.autorizacion, evidencia: v.evidencia, creado_en: v.creado_en,
+      ...(reserva===v && turno ? { urgente:turno.urgente, espera:turno.estado==='PENDIENTE' ? turno.motivo : null } : {}),
     })),
   }
 }
@@ -131,6 +137,16 @@ export async function evento(db, id, accion, actor, motivo = null) {
 export async function cambiarVersion(db, item, versiones, id, b, actor) {
   const v = versiones.find(v => v.id === id)
   exigir(v, 'Versión no encontrada.', 404)
+  if (b.accion==='adelantar') {
+    exigir(v.estado==='EN_COLA' && !v.intento_en && v.permiso_ia && item.editable && item.recibido && vigente(item,v),
+      'Revisa la foto y la versión vigente antes de adelantar el diseño.',409)
+    const permiso=await permisoFamilia(db,item)
+    exigir(!permiso || (permisoVigente(item,permiso) && await sinRevocacion(db,permiso.id)),
+      'La familia no autorizó IA para esta foto.',403)
+    exigir(await adelantarArte(db,item,id,actor),
+      'La pieza ya está en preparación o el turno no está disponible. Actualiza su estado.',409)
+    return {id}
+  }
   if (b.accion==='descartar' && v.estado==='EN_COLA' && item.editable) {
     const {rowCount}=await db.query(`UPDATE public.studio_noche_piezas
       SET estado='REVISION',motivo='Solicitud retirada antes de la edición.',agente='Producción',

@@ -1,7 +1,11 @@
 // Orbit Studio. Cola de un pedido a la vez. Las tres propuestas comparten la
 // selección de la familia y la lectura del Curador. Producción decide aparte.
 import fs from 'fs'
-import { lote, restantes, MARGEN_PHOTOBOOK } from '../../memorial/noche.mjs'
+import { cpus, loadavg } from 'node:os'
+import { exclusivo, lote, restantes, MARGEN_PHOTOBOOK } from '../../memorial/noche.mjs'
+import { transaccion } from '../arte/pedidos.js'
+import { nocturna } from '../noche/cola.js'
+import { permiteTaller, priorizar } from '../noche/urgencias.js'
 import { createHash } from 'node:crypto'
 import path from 'path'
 import { pool, log } from '../db.js'
@@ -81,6 +85,9 @@ async function generar(id, { servicio_recordatorio_id: srId, resultado }, progre
       !ES_PHOTOBOOK.test(item.recordatorio || '') || /memorial|short|video|youtube/i.test(item.recordatorio))
     throw new Error('Este pedido ya no está disponible para diseño.')
   if (!item.mascota?.trim()) throw new Error('Completa el nombre de la mascota para la portada.')
+  if (resultado.urgente && (!['PENDIENTE', 'EN_PROCESO'].includes(item.estado) ||
+      !await permiteTaller(pool, item.servicio_id)))
+    throw new Error('Verifica el estado y la autorización del servicio antes de generar el photobook.')
   const avisos = []
   const actuales = item.imagenes_cliente_urls || []
   // La selección manual conserva solo los índices y una huella del pedido.
@@ -158,6 +165,7 @@ async function generar(id, { servicio_recordatorio_id: srId, resultado }, progre
   await marcar(id, {
     estado: 'LISTO', progreso: null, error: null,
     resultado: {
+      ...(resultado.urgente ? { urgente: true } : {}),
       automatico, metricas, fuente: fuente(item), mascota: item.mascota, fotos: fotos.length, recibidas: actuales.length, avisos, versiones,
       seleccion: fotos.map(f => f.id), ajustes: fotos.map(f => f.ajuste),
       pliego_mm: medidas, guias_corte: 3, curador: { activo: cfg.activo, nivel: cfg.nivel, sin_lectura: sinIa },
@@ -187,6 +195,7 @@ export async function photobooksNocturnos() {
          FROM public.studio_trabajos t
          JOIN public.servicio_recordatorios sr ON sr.id = t.servicio_recordatorio_id
         WHERE t.pieza = 'photobook' AND t.estado = 'EN_COLA'
+          AND NOT (t.resultado @> '{"urgente":true}'::jsonb)
           AND COALESCE((t.resultado->>'reintentar_desde')::timestamptz, '-infinity') <= now()
         ORDER BY t.created_at, t.id`)
     return rows.map(r => ({ id: r.id, lote: lote(r.servicio_id), fecha: +new Date(r.created_at), tipo: 'PHOTOBOOK' }))
@@ -202,12 +211,14 @@ export async function ejecutarPhotobook({ id }) {
   return procesarLibroNocturno(id)
 }
 
-// La cola única espera esta promesa bajo el mismo turno que todos los motores.
-export async function procesarLibroNocturno(id, progreso) {
-  if (restantes(Date.now()) < MARGEN_PHOTOBOOK) return false
+// El coordinador mantiene la exclusión. Para adelantar una versión se exige
+// también la marca persistida en ESA fila por el pedido del productor.
+export async function procesarLibroNocturno(id, progreso, urgente = false) {
+  if (urgente !== true && restantes(Date.now()) < MARGEN_PHOTOBOOK) return false
   const { rows } = await pool.query(
     `UPDATE public.studio_trabajos SET estado = 'GENERANDO', progreso = 'Revisando las fotos', updated_at = now()
       WHERE id = $1 AND pieza = 'photobook' AND estado = 'EN_COLA'
+        ${urgente === true ? `AND resultado @> '{"urgente":true}'::jsonb` : ''}
         AND COALESCE((resultado->>'reintentar_desde')::timestamptz, '-infinity') <= now()
       RETURNING servicio_recordatorio_id, resultado`, [id])
   if (!rows[0]) return false
@@ -223,7 +234,7 @@ async function procesarReserva(id, reserva, progreso) {
     if (e.fotoTemporal && !reserva.resultado.reprogramaciones) {
       const desde = new Date(Date.now() + 5 * 60000).toISOString()
       await marcar(id, {
-        estado: 'EN_COLA', progreso: 'Reintento nocturno pendiente para la foto ' + e.fotoTemporal,
+        estado: 'EN_COLA', progreso: 'Reintento pendiente para la foto ' + e.fotoTemporal,
         resultado: { ...reserva.resultado, reprogramaciones: 1, reintentar_desde: desde },
       })
       log(MOD, id, 'reprogramado por foto', e.fotoTemporal, desde)
@@ -256,11 +267,85 @@ export async function recuperarPhotobooks() {
   }
 }
 
+// Con el planificador anterior, la API comparte el candado de los motores.
+// La cola única usa exclusivamente el proceso del taller, también de día.
+let sondeoUrgentes
+let ocupado = false
+async function siguienteUrgente() {
+  if (ocupado || nocturna()) return
+  ocupado = true
+  try {
+    const { rows: [trabajo] } = await pool.query(
+      `SELECT id FROM public.studio_trabajos
+        WHERE pieza='photobook' AND estado='EN_COLA' AND resultado @> '{"urgente":true}'::jsonb
+          AND COALESCE((resultado->>'reintentar_desde')::timestamptz, '-infinity') <= now()
+        ORDER BY updated_at, id LIMIT 1`)
+    if (!trabajo) return
+    await exclusivo('/turnos', async () => {
+      const { bavail, bsize } = await fs.promises.statfs('/turnos')
+      if (bavail * bsize < 10 * 1024**3 || loadavg()[0] >= Math.max(2, cpus().length * 1.5)) return
+      await procesarLibroNocturno(trabajo.id, undefined, true)
+    })
+  } catch (e) { log(MOD, 'urgente:', e.code || e.name) }
+  finally { ocupado = false }
+}
+
+export function iniciarPhotobooksUrgentes() {
+  if (nocturna() || sondeoUrgentes) return
+  sondeoUrgentes = setInterval(siguienteUrgente, 15000).unref()
+  void siguienteUrgente()
+}
+
+const prioridad = 'Generación prioritaria solicitada'
+async function reservarLibro(db, item, actor, seleccion, trabajoId) {
+  // La selección y cualquier reintento siguen en la misma fila, incluso si el
+  // usuario abrió una pestaña antes de que terminara el turno anterior.
+  if (trabajoId) {
+    const { rows } = await db.query(
+      `UPDATE public.studio_trabajos
+          SET resultado=(resultado - 'reintentar_desde') || '{"urgente":true}'::jsonb,
+              progreso=$3, updated_at=now()
+        WHERE id=$1 AND servicio_recordatorio_id=$2 AND pieza='photobook' AND estado='EN_COLA'
+          AND NOT (resultado @> '{"urgente":true}'::jsonb)
+        RETURNING id, resultado`, [trabajoId, item.id, prioridad])
+    return rows[0]
+  }
+  const { rows } = await db.query(
+    `INSERT INTO public.studio_trabajos (servicio_recordatorio_id, pieza, estado, progreso, creado_por, resultado)
+     VALUES ($1, 'photobook', 'EN_COLA', $4, $2, $3::jsonb)
+     ON CONFLICT (servicio_recordatorio_id) WHERE estado IN ('EN_COLA', 'GENERANDO') DO NOTHING
+     RETURNING id, resultado`,
+    [item.id, actor, JSON.stringify(seleccion), seleccion.urgente ? prioridad : 'En cola nocturna'])
+  return rows[0]
+}
+
+async function reservarUrgente(item, actor, seleccion, trabajoId) {
+  // El libro y la tarea de turno se confirman juntos. Un conflicto no debe
+  // dejar una orden sin motor ni alterar el turno que sigue vigente.
+  const conflicto = new Error('La reserva cambió.')
+  try {
+    return await transaccion(pool, async db => {
+      const trabajo = await reservarLibro(db, item, actor, seleccion, trabajoId)
+      if (!trabajo || (nocturna() && !await priorizar(db, {
+        linea: item.id, tipo: 'PHOTOBOOK', version: trabajo.id, manual: !trabajo.resultado.automatico, actor,
+      }))) throw conflicto
+      return trabajo
+    })
+  } catch (e) {
+    if (e === conflicto) return null
+    throw e
+  }
+}
+
 // ─── Rutas ───────────────────────────────────────────────────────────────────
-/** POST /studio/photobook/generar  { sr_id } */
+/** POST /studio/photobook/generar  { sr_id, indices?, urgente?, trabajo_id? } */
 export async function generarPhotobook(req, res) {
   const srId = String(req.body?.sr_id || '')
   if (!UUID.test(srId)) return res.status(400).json({ error: 'Falta el recordatorio' })
+  const { urgente = false, trabajo_id: trabajoId } = req.body
+  if (typeof urgente !== 'boolean' || (trabajoId !== undefined &&
+      (!urgente || typeof trabajoId !== 'string' || !UUID.test(trabajoId) || req.body.indices !== undefined)))
+    return res.status(400).json({ error: 'Verifica la versión y la selección del photobook.' })
   try {
     const item = await datosDelItem(srId)
     if (!item) return res.status(404).json({ error: 'Ese recordatorio no existe' })
@@ -268,23 +353,27 @@ export async function generarPhotobook(req, res) {
       return res.status(409).json({ error: 'Este pedido ya no está disponible.' })
     if (!ES_PHOTOBOOK.test(item.recordatorio || '') || /memorial|short|video|youtube/i.test(item.recordatorio))
       return res.status(422).json({ error: 'Por ahora Orbit Studio solo genera el photobook' })
-    const urls = item.imagenes_cliente_urls || []
-    const indices = req.body?.indices ?? urls.map((_, i) => i)
-    if (!indicesValidos(indices, urls))
-      return res.status(422).json({ error: 'Selecciona exactamente 29 fotos del pedido.' })
-    const seleccion = indices.map(indice => ({ indice, url: urls[indice] }))
-    const invalida = seleccion.find(f => !esFotoDelPedido(f.url, item))
-    if (invalida) return res.status(422).json({ error: 'Revisa la foto ' + (invalida.indice + 1) + '. Debe pertenecer a este pedido del portal.' })
     if (!item.mascota?.trim()) return res.status(422).json({ error: 'Completa el nombre de la mascota para la portada.' })
-    const { rows } = await pool.query(
-      `INSERT INTO public.studio_trabajos (servicio_recordatorio_id, pieza, estado, progreso, creado_por, resultado)
-       VALUES ($1, 'photobook', 'EN_COLA', 'En cola nocturna', $2, $3::jsonb)
-       ON CONFLICT (servicio_recordatorio_id) WHERE estado IN ('EN_COLA', 'GENERANDO') DO NOTHING
-       RETURNING id`,
-      [srId, req.personal.id, JSON.stringify({ automatico: false, indices, fuente: fuente(item), estadoInicial: item.estado })]
-    )
-    if (!rows[0]) return res.status(409).json({ error: 'Ese photobook ya está en la cola o en generación.' })
-    res.json({ ok: true, id: rows[0].id })
+    if (urgente && !['PENDIENTE', 'EN_PROCESO'].includes(item.estado))
+      return res.status(409).json({ error: 'Solo se puede adelantar un pedido pendiente o en proceso.' })
+    if (urgente && !await permiteTaller(pool, item.servicio_id))
+      return res.status(403).json({ error: 'Verifica la autorización para utilizar las fotos de este servicio.' })
+    let seleccion
+    if (!trabajoId) {
+      const urls = item.imagenes_cliente_urls || []
+      const indices = req.body.indices ?? urls.map((_, i) => i)
+      if (!indicesValidos(indices, urls))
+        return res.status(422).json({ error: 'Selecciona exactamente 29 fotos del pedido.' })
+      const invalida = indices.find(i => !esFotoDelPedido(urls[i], item))
+      if (invalida !== undefined) return res.status(422).json({ error: 'Revisa la foto ' + (invalida + 1) + '. Debe pertenecer a este pedido del portal.' })
+      seleccion = { automatico: false, indices, fuente: fuente(item), estadoInicial: item.estado, ...(urgente ? { urgente } : {}) }
+    }
+    const trabajo = urgente
+      ? await reservarUrgente(item, req.personal.id, seleccion, trabajoId)
+      : await reservarLibro(pool, item, req.personal.id, seleccion)
+    if (!trabajo) return res.status(409).json({ error: 'Ese photobook ya está en cola, ha cambiado o está en generación. Actualiza el pedido.' })
+    if (urgente && sondeoUrgentes) void siguienteUrgente()
+    res.json({ ok: true, id: trabajo.id })
   } catch (e) {
     log(MOD, 'generar:', e.message)
     res.status(500).json({ error: 'No se pudo iniciar la generación' })
