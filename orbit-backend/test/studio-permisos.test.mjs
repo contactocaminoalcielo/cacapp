@@ -32,6 +32,7 @@ for (const [pieza, registrar, adicionales] of [
   }],
   ['impresos', rutasImpresos, {
     'GET /:id/foto': gestion, 'GET /postales/disponibles': impresion, 'POST /postales/hoja': impresion,
+    'POST /pines/hoja': impresion,
   }],
 ]) {
   test('Studio verifica los permisos de cada ruta de ' + pieza, () => {

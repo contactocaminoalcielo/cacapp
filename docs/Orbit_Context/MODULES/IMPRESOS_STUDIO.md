@@ -1,6 +1,19 @@
-# Postales y afiches en Orbit Studio
+# Postales, afiches y pines Esperanza en Orbit Studio
 
-## Del portal a la impresión
+## Pin Esperanza
+
+1. Abre **Studio → Cola → Pin Esperanza**. Con el piloto activo, el taller prepara la prueba cuando la familia confirma el envío de la foto. Con el piloto en pausa se puede solicitar desde la cola. El ejemplo de **Diseños** usa la foto de demostración del proyecto.
+2. Abre **Revisar prueba**. Comprueba el nombre de la ficha, las orejas, los ojos y el hocico. El taller encuadra el retrato y coloca el nombre en blanco con contorno negro en un espacio libre. En **Ajustar foto** puedes mover el nombre arriba, abajo, a la izquierda o a la derecha, cambiar la ampliación y ajustar la luz. Guarda con **Generar nueva prueba**.
+3. Tras aprobar, pulsa **Elegir mascotas** en la cola de pines. Elige los pedidos en el orden de impresión y ajusta sus copias. Cada hoja A4 vertical admite nueve pines en tres filas de tres. Al superar nueve copias se abre otra hoja. Los espacios libres se imprimen en blanco. Cada PDF admite 40 copias y hasta 40 MiB.
+4. Usa **Generar y descargar PDF**. Imprime al 100 %, sin ajustar a la página. Comprueba el diámetro y el acabado de un pin en la máquina antes de una tirada.
+
+La referencia de Word contiene nueve imágenes cuadradas de 2 332 990 EMU por lado, unos 64,8 mm. El PDF centra las nueve posiciones con 67 mm entre centros. El tamaño del círculo y las posiciones se comparten con la vista previa en `orbit-backend/src/impresos/pin.js`. El nombre original está integrado en los JPEG. El taller usa Pacifico, mide las letras y las dibuja como curvas. No se guardan las fotos del documento de referencia en el proyecto.
+
+Se reconocen Pin Esperanza y Pines Esperanza, también con «de» o «de la», en el nombre interno o el que ve la familia. Se revisa cada línea pendiente o en proceso, tanto del plan como de adicionales. Una línea admite una foto distinta y de 1 a 20 copias. Si hay dos fotos distintas se pide verificar la selección en Producción. El taller no sustituye la foto por la de otro recordatorio. Si hay dos pedidos de una mascota con fotos distintas, se pueden seleccionar por separado.
+
+Se usan los permisos y el historial de `studio_impresos` de la migración 267. Administración y Coordinación revisan y aprueban. Producción también puede descargar versiones aprobadas. La hoja utiliza el primer pin del PDF vigente de cada pedido, sin volver a encuadrarlo. Un cambio en la foto, la ficha, la cantidad o la versión de la plantilla invalida la selección anterior. Para activar los pines en una instalación que ya genera postales, se actualizan el frontend, `orbit-backend` y `orbit-altar`. No se necesita otra migración.
+
+## Postales y afiches del portal a la impresión
 
 1. En **Diseños**, consulta los dos papeles de las postales, su reverso y la posición de las seis fotos del afiche.
 2. En **Agentes**, el piloto automático prepara un PDF por pedido cuando llegan las fotos solicitadas por el catálogo. Con el piloto en pausa se puede generar desde la cola. Los cambios de configuración se comparten con el resto del taller.

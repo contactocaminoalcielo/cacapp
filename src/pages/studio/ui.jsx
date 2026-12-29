@@ -242,6 +242,16 @@ export function ArtePieza({ pieza, c = '#1A5CD8', s = '#DBEAFE' }) {
       </g>
     </svg>
   )
+  if (pieza === 'pin') return (
+    <svg {...marco}>
+      <ellipse cx="80" cy="94" rx="37" ry="4" fill="#0B1D4F" opacity=".08" />
+      <circle cx="80" cy="49" r="41" fill={s} />
+      <circle cx="80" cy="49" r="37" fill={c} stroke="white" strokeWidth="2" />
+      <Huella x="80" y="40" s="1.6" fill={s} rot="-10" />
+      <text x="80" y="74" fontSize="18" fontWeight="bold" fontStyle="italic" fontFamily="Georgia,serif"
+        fill="white" stroke="#132333" strokeWidth="2" paintOrder="stroke" textAnchor="middle">Luna</text>
+    </svg>
+  )
   if (pieza === 'afiche') return <MuestraAfiche miniatura color={c} />
   if (pieza === 'postales') return (
     <svg {...marco}>

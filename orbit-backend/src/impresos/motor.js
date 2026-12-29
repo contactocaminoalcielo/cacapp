@@ -5,9 +5,10 @@ import { distribuir, zonaRostro } from './distribucion.js'
 import { extenderFondo } from './margen.js'
 import { ajustarFoto } from './ajustes.js'
 import { afiche, postales, imprimir } from './pdf.js'
+import { PIN } from './pin.js'
 
 const fondoInicial = r => parseInt(r.id.slice(-1),16)%2 ? 'marmol' : 'dorado'
-const puestos = pieza => pieza==='postales' ? 2 : 6
+const puestos = pieza => ({pin:1, postales:2, afiche:6})[pieza]
 const campos = (a,permitidos) => a && typeof a==='object' && !Array.isArray(a) &&
   Object.keys(a).every(k => permitidos.includes(k))
 export function ajustesValidos(a,r) {
@@ -19,7 +20,8 @@ export function ajustesValidos(a,r) {
   }
   return campos(a,['fotos','fondo']) && Array.isArray(a.fotos) && a.fotos.length===puestos(r.pieza) &&
     (a.fondo===undefined || (r.pieza==='postales' && ['dorado','marmol'].includes(a.fondo))) &&
-    a.fotos.every((f,i) => campos(f,['indice','modo','x','y','zoom','auto','brillo','color','nitidez','original']) &&
+    a.fotos.every((f,i) => campos(f,['indice','modo','x','y','zoom','auto','brillo','color','nitidez','original','posicion']) &&
+      (f.posicion===undefined || (r.pieza==='pin' && ['auto','arriba','abajo','izquierda','derecha'].includes(f.posicion))) &&
       (f.original===undefined || typeof f.original==='boolean') &&
       origenCoherente(f,i) &&
       (f.indice===undefined || (Number.isInteger(f.indice) && f.indice>=0 && f.indice<r.fotos.length)) &&
@@ -33,8 +35,9 @@ export function fondoPostal(r) {
 }
 
 function validar(r) {
-  if (!['postales','afiche'].includes(r.pieza)) return 'Revisa el tipo de recordatorio.'
+  if (!['postales','afiche','pin'].includes(r.pieza)) return 'Revisa el tipo de recordatorio.'
   if (!r.fotos?.length || r.fotos.length<r.max_fotos) return 'Faltan fotos del pedido.'
+  if (r.pieza==='pin' && r.fotos.length!==1) return 'Hay varias fotos para este pin. Confirma en Producción cuál eligió la familia.'
   if (r.primera && r.primera!==r.fotos[0]) return 'La primera foto difiere de la lista. Verifica el pedido en Producción.'
   if (!r.fotos.every(url => fotoPropia({...r,fotos:[url]},r.reutilizadas?.includes(url))))
     return 'Verifica el origen de las fotos en Producción.'
@@ -68,9 +71,10 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
   const motivo = validar(r)
   if (motivo) return {estado:'BLOQUEADO',motivo}
   const nombre = r.nombre.trim().normalize('NFC')
+  const pin = r.pieza==='pin'
   const fondo = fondoPostal(r)
-  const plantilla = postales.plantillas[fondo==='marmol' ? 1 : 0]
-  const marcos = fondo ? [plantilla,plantilla] : afiche.fotos
+  const plantilla = pin ? PIN.marco : postales.plantillas[fondo==='marmol' ? 1 : 0]
+  const marcos = pin ? [plantilla] : fondo ? [plantilla,plantilla] : afiche.fotos
   const encuadres = [], fotos = [], elegidas = new Set()
   const minimo = 150 + Math.round(equipo.revisor.dial*1.5)
   // Analizar en serie y conservar solo bytes comprimidos hasta asignar
@@ -81,7 +85,7 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
     const indice = ajuste.indice ?? i%r.fotos.length
     // Los ajustes se refieren a la misma toma que vio el editor, incluso si
     // se intercambian dos posiciones. El cliente nunca elige una URL externa.
-    const sustitucion = r.ajustes && !ajuste.original
+    const sustitucion = !pin && r.ajustes && !ajuste.original
       ? r.encuadres?.find(e=>e.indice===indice && e.sustitucion)?.sustitucion : undefined
     const url = sustitucion ? r.catalogo?.find(f=>f.huella===sustitucion.huella)?.url : r.fotos[indice]
     if (!url) return {estado:'BLOQUEADO',motivo:'La foto de reemplazo cambió. Revisa los originales del pedido.'}
@@ -91,15 +95,22 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
     const datos=await analizarOriginal(bytes,equipo.curador.activo,deps.detectar)
     entradas.push({indice,...datos,ajuste,sustitucion})
   }
-  const pendientes=!r.ajustes && equipo.curador.activo && equipo.director.activo
+  // Un primer plano cortado del pin se señala para revisión. La elección de
+  // la familia no se reemplaza por fotos de otros productos del servicio.
+  const pendientes=!pin && !r.ajustes && equipo.curador.activo && equipo.director.activo
     ? await sustituir(r,entradas,deps) : undefined
   const {seleccion,opciones}=await distribuir(entradas,marcos,{
     activo:equipo.maquetador.activo,minimo,
-    ordenar:equipo.curador.activo && equipo.director.activo && !r.ajustes && elegidas.size===marcos.length,
+    ordenar:!pin && equipo.curador.activo && equipo.director.activo && !r.ajustes && elegidas.size===marcos.length,
   })
   for (const [i,marco] of marcos.entries()) {
     const {entrada:{indice,bytes,sujeto,ajuste,corte,sustitucion},e}=seleccion[i]
     const {imagen,encuadre} = await revelar(bytes,marco,e,ajuste,zonaRostro(seleccion[i]))
+    if (pin) {
+      imagen.posicion=ajuste.posicion
+      imagen.cabeza=sujeto?.cabeza
+      imagen.recorte={...e,w:seleccion[i].w,h:seleccion[i].h}
+    }
     if (!sujeto) encuadre.avisos.push('Sin detección del primer plano.')
     else if (sujeto.detalle < 10+equipo.curador.dial*.5) encuadre.avisos.push('Poco detalle en el primer plano.')
     if (encuadre.ppp<minimo) encuadre.avisos.push('Resolución inferior a '+minimo+' ppp.')
@@ -113,12 +124,25 @@ export async function elaborarImpreso(r,{equipo,humana},deps={}) {
     encuadres.push({...encuadre,indice})
   }
 
-  const {pdf,prueba,size,motivo:error} = await imprimir({...r,nombre},fotos,plantilla)
+  const {pdf,prueba,size,posicion,sobreRostro,motivo:error} = await imprimir({...r,nombre},fotos,plantilla)
   if (error) return {estado:'BLOQUEADO',motivo:error}
   const informe = []
   function evaluar(clave,texto,alerta=false,datos={}) {
     const {activo,instrucciones} = equipo[clave]
     informe.push({clave,activo,texto,indicacion:activo ? instrucciones : '',revisar:!activo || !!instrucciones || alerta,...datos})
+  }
+  if (pin) {
+    const [e] = encuadres
+    e.posicion=posicion
+    if (sobreRostro) e.avisos.push('El nombre puede tapar el rostro. Revisa su posición en «Ajustar foto».')
+    evaluar('curador','Se conservó la foto elegida para el pin Esperanza.',false,{revisionEncuadre:4})
+    evaluar('director','Retrato circular con el nombre en blanco y contorno negro.')
+    evaluar('maquetador',e.texto,e.revisar)
+    evaluar('redactor',nombre+' · nombre de la ficha. '+(sobreRostro ? 'Revisa la posición sobre el rostro.' :
+      size<12 ? 'Verifica que sea legible al imprimir.' : 'Se ajustó al espacio disponible.'),size<12 || sobreRostro)
+    evaluar('revisor',e.ppp+' ppp. El objetivo es '+minimo+' ppp.',e.avisos.length>0 || !!r.ajustes)
+    evaluar('preprensa',r.cantidad+(r.cantidad===1 ? ' pin' : ' pines')+' · hasta '+PIN.hoja.porHoja+' por hoja A4.')
+    return {estado:humana || informe.some(a=>a.revisar) ? 'REVISION' : 'APROBADO',pdf,prueba,encuadres,informe}
   }
   const repetidas = elegidas.size<marcos.length
   const omitidas = new Set(r.fotos).size>elegidas.size

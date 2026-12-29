@@ -106,8 +106,9 @@ test('Agentes muestra las instrucciones y el estado guardado sin permisos de esc
 
 test('Diseños conserva las vistas previas y los accesos a la cola sin ofrecer guardar', () => {
   const props = { valor:configInicial().disenos, piezas }
-  for (const pieza of ['photobook', 'altar', 'memopet', 'postales', 'afiche']) {
+  for (const pieza of ['photobook', 'altar', 'memopet', 'postales', 'afiche', 'pin']) {
     const consulta = render(Disenos, {...props, pieza, soloLectura:true})
+    if (pieza==='pin') assert.match(consulta,/64,8 mm.*9 pines por hoja A4/)
     assert.match(consulta, /Ver [^<]*cola/)
     assert.doesNotMatch(consulta, /barra-de-guardado|Al guardar/)
     if (pieza === 'photobook' || pieza === 'altar') assert.match(consulta, /Los cambios son temporales/)

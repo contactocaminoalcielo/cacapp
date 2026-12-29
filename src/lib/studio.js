@@ -12,6 +12,7 @@ import {
 import { db } from '@/lib/supabase'
 import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { FECHA_CORTE } from '@/lib/constants'
+import { PATRON_PIN } from '../../orbit-backend/src/impresos/tipo-pin.js'
 
 // ─── El equipo ───────────────────────────────────────────────────────────────
 // El orden ES la línea de producción: cada agente recibe lo que dejó el anterior.
@@ -70,6 +71,7 @@ export const PIEZAS = [
   { clave: 'photobook',     nombre: 'Photobook',     lema: 'Tres diseños oficiales',           patron: /photo\s*book|fotolibro|foto aventura|álbum|album/i, etapa: 'disponible' },
   { clave: 'altar',         nombre: 'Altar de vida', lema: 'Retrato para imprimir',     patron: /\baltar\b/i,             etapa: 'disponible' },
   { clave: 'memopet',       nombre: 'Memopet',       lema: 'Corazón con guía de corte', patron: /\bmemo\s*pets?\b/i,       etapa: 'disponible' },
+  { clave: 'pin',           nombre: 'Pin Esperanza', lema: 'Foto elegida y nombre',     patron: PATRON_PIN,              etapa: 'disponible' },
   { clave: 'postales',      nombre: 'Postales',      lema: 'Pareja con reverso común',  patron: /(?:^|[^\p{L}\p{N}_])postal(?:es)?(?![\p{L}\p{N}_])/iu, etapa: 'disponible' },
   { clave: 'afiche',        nombre: 'Afiche',        lema: 'Huella y corazón',          patron: /(?:^|[^\p{L}\p{N}_])afiches?(?![\p{L}\p{N}_])/iu, etapa: 'disponible' },
   { clave: 'portarretrato', nombre: 'Portarretrato', lema: 'Su mejor foto, con dedicatoria', patron: /portarretrato|cristal/i, etapa: 'proxima' },

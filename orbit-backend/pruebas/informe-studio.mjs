@@ -58,14 +58,16 @@ test('Informe de Studio al cierre de la noche de Bogotá', {skip:!port,timeout:1
   })
   const vacio = {
     desde:fecha('2026-12-30T22:00:00'), hasta:fecha('2026-12-31T06:00:00'),
-    piezas:['altar','memopet','photobook','postales','afiche'].map(clave=>cifras(clave)),
+    piezas:['altar','memopet','photobook','postales','afiche','pin'].map(clave=>cifras(clave)),
     pendientes:[],
   }
   assert.deepEqual(await informeNoche(db,medianoche),vacio)
 
-  const ids = Array.from({length:29},()=>randomUUID())
-  const cantidades = {0:3,1:null,2:4,3:8,8:2,12:3,15:2,23:1,24:2,25:3,26:4,27:3}
-  const impresos = ['Dos postales','Recuerdo','Postal','Postales de recuerdo','Afiche','Afiches']
+  const impresos = ['Dos postales','Recuerdo','Postal','Postales de recuerdo','Afiche','Afiches',
+    'Pin esperanza','Recuerdo','Pin-Esperanza']
+  const ids = Array.from({length:23+impresos.length},()=>randomUUID())
+  const cantidades = {0:3,1:null,2:4,3:8,8:2,12:3,15:2,23:1,24:2,25:3,26:4,27:3,29:3}
+  const nombresCliente = {24:'Postales',30:'PINES DE LA ESPERANZA'}
   for (const [i,id] of ids.entries()) {
     const producto = i<8 ? 'Memopet' : i<14 ? 'Altar de vida' : i<23 ? 'Photobook' : impresos[i-23]
     await db.query(`
@@ -77,7 +79,7 @@ test('Informe de Studio al cierre de la noche de Bogotá', {skip:!port,timeout:1
         INSERT INTO recordatorios VALUES(gen_random_uuid(),$4,$5) RETURNING id
       )
       INSERT INTO servicio_recordatorios SELECT $1,s.id,$3,'EN_PROCESO','PLAN',r.id FROM s CROSS JOIN r`,
-      [id,'Mascota '+i, i in cantidades ? cantidades[i] : 1,producto,i===24?'Postales':null])
+      [id,'Mascota '+i, i in cantidades ? cantidades[i] : 1,producto,nombresCliente[i] ?? null])
   }
   const informe = id => JSON.stringify([
     {clave:'redactor',texto:'Dato privado sin aviso',revisar:false},
@@ -164,6 +166,10 @@ test('Informe de Studio al cierre de la noche de Bogotá', {skip:!port,timeout:1
   }
   await impreso(27,'REVISION')
   await impreso(28,'ERROR')
+  // El pin usa la misma tabla, pero conserva su propia cola y cantidad exacta.
+  await impreso(29,'APROBADO',antes(cierre))
+  await impreso(30,'REVISION')
+  await impreso(31,'BLOQUEADO')
 
   assert.deepEqual(await informeNoche(db,medianoche),vacio)
   assert.deepEqual(await informeNoche(db,antes(cierre)),vacio)
@@ -178,6 +184,8 @@ test('Informe de Studio al cierre de la noche de Bogotá', {skip:!port,timeout:1
       copias:12,medidos:4,tiempoMs:2800,promedioMs:700}),
     cifras('afiche',{generados:1,revision:1,errores:1,
       copias:3,medidos:1,tiempoMs:700,promedioMs:700}),
+    cifras('pin',{generados:2,revision:1,aprobados:1,bloqueados:1,
+      copias:4,medidos:2,tiempoMs:1400,promedioMs:700}),
   ]
   const alCerrar = await informeNoche(db,cierre)
   assert.deepEqual(alCerrar.desde,inicio)
@@ -194,7 +202,7 @@ test('Informe de Studio al cierre de la noche de Bogotá', {skip:!port,timeout:1
   await db.query("UPDATE servicio_recordatorios SET estado='NA' WHERE id=$1",[ids[13]])
   const actual = await informeNoche(db,dia)
   assert.deepEqual(actual.piezas,piezas)
-  assert.equal(actual.pendientes.length,14)
+  assert.equal(actual.pendientes.length,16)
   const comprobar = (i,clave,estado,situacion) => {
     const p = actual.pendientes.find(p => p.id===ids[i])
     assert.ok(p,'No aparece Mascota '+i)
@@ -219,5 +227,7 @@ test('Informe de Studio al cierre de la noche de Bogotá', {skip:!port,timeout:1
   comprobar(24,'postales','REVISION','RESUELTO')
   comprobar(27,'afiche','REVISION','PENDIENTE')
   comprobar(28,'afiche','ERROR','PENDIENTE')
+  comprobar(30,'pin','REVISION','PENDIENTE')
+  comprobar(31,'pin','BLOQUEADO','PENDIENTE')
   assert.doesNotMatch(JSON.stringify(actual),/Dato privado|Datos internos|Instrucción privada|Error técnico|https?:/i)
 })

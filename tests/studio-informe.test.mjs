@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { demoraCierre, duracionInforme, prepararInforme } from '../src/pages/studio/informeNocturno.mjs'
+import { esPin } from '../orbit-backend/src/impresos/tipo-pin.js'
 
 const fechas = {desde:'2026-12-23T03:00:00Z', hasta:'2026-12-23T11:00:00Z'}
 function pieza(clave, revision=0, aprobados=0, errores=0, bloqueados=0) {
@@ -13,9 +14,10 @@ test('Clara distingue los productos, los diseños y las incidencias al cierre',(
   assert.match(informe.texto,/un altar de vida y 5 Memopets/)
   assert.match(informe.texto,/3 para revisión/)
   assert.match(informe.texto,/no pudimos completar un photobook/)
-  assert.equal(informe.piezas.length,5)
+  assert.equal(informe.piezas.length,6)
   assert.equal(informe.piezas[3].datos,null)
   assert.equal(informe.piezas[4].datos,null)
+  assert.equal(informe.piezas[5].datos,null)
   assert.equal(informe.totales.promedioMs,null)
   assert.equal(informe.totales.copias,null)
   assert.equal(informe.detalle,null)
@@ -41,6 +43,7 @@ test('La narración cuenta pedidos únicos, ejemplares físicos y tiempos ponder
     pieza('photobook'),
     {...pieza('postales',0,2), copias:6, medidos:0, tiempoMs:0, conAvisos:0, recuperados:0},
     {...pieza('afiche',0,1), copias:1, medidos:2, tiempoMs:500, conAvisos:0, recuperados:0},
+    pieza('pin'),
   )
   assert.equal(informe.totales.promedioMs,3000)
   assert.equal(informe.piezas[4].datos.promedioMs,null)
@@ -53,6 +56,34 @@ test('La narración cuenta pedidos únicos, ejemplares físicos y tiempos ponder
   assert.match(informe.texto,/avisos en 2 pedidos/)
   assert.match(informe.texto,/Recuperamos un pedido/)
   assert.doesNotMatch(informe.texto,/parte del turno/)
+})
+
+test('Reconoce el pin Esperanza por cualquiera de los dos nombres completos del catálogo',()=>{
+  for (const nombre of ['Pin esperanza','PINES DE LA ESPERANZA','Pin-Esperanza','Adicional (Pin de Esperanza)']) {
+    assert.equal(esPin(nombre,null),true)
+    assert.equal(esPin('Recuerdo',nombre),true)
+  }
+  for (const nombre of ['Pin','Esperanza','Pin Esperanzador','Spin Esperanza','Pin de otro diseño']) {
+    assert.equal(esPin(nombre,null),false)
+  }
+  assert.equal(esPin('Pin','Esperanza'),false)
+})
+
+test('Clara separa los pines de los afiches, suma sus copias y señala la cola pendiente',()=>{
+  const informe = prepararInforme({...fechas,
+    piezas:[{...pieza('pin',1,1,1),copias:5}],
+    pendientes:[
+      {id:'a',clave:'pin',estado:'REVISION',situacion:'PENDIENTE',nombre:'Luna'},
+      {id:'b',clave:'pin',estado:'ERROR',situacion:'PENDIENTE',nombre:'Mayo'},
+    ],
+  })
+  assert.equal(informe.totales.generados,2)
+  assert.equal(informe.totales.copias,5)
+  assert.equal(informe.detalle.completo,true)
+  assert.match(informe.texto,/Preparamos 2 pedidos de pines Esperanza/)
+  assert.match(informe.texto,/no pudimos completar un pedido de pines Esperanza/)
+  assert.match(informe.texto,/Empieza por un error en la cola de pines Esperanza/)
+  assert.doesNotMatch(informe.texto,/afiche|Luna|Mayo/)
 })
 
 test('Ordena los asuntos pendientes y distingue las versiones del turno sin leer datos privados',()=>{

@@ -4,10 +4,12 @@ import { execFile } from 'node:child_process'
 import sharp from 'sharp'
 import fontkit from '@pdf-lib/fontkit'
 import {
-  PDFDocument, PrintScaling, StandardFonts, rgb, pushGraphicsState, popGraphicsState,
+  PDFDocument, PDFName, PDFNumber, PrintScaling, StandardFonts, rgb, pushGraphicsState, popGraphicsState,
   concatTransformationMatrix, clip, endPath,
 } from 'pdf-lib'
 import { svgPathToOperators } from 'pdf-lib/cjs/api/svgPath.js'
+import { PIN } from './pin.js'
+import { rotularPin } from './pin-nombre.js'
 
 const require = createRequire(import.meta.url)
 const recurso = archivo => readFileSync(new URL('../../pdf/impresos/'+archivo,import.meta.url))
@@ -25,16 +27,25 @@ async function documento(titulo) {
 
 // La prueba sale del mismo PDF que recibe Producción. En las postales se
 // muestra la primera pareja y su reverso, sin el papel vacío de la hoja.
-async function prueba(pdf, postal) {
-  function render(n) {
+async function prueba(pdf, pieza) {
+  const postal = pieza==='postales'
+  function render(n, escala=postal ? 2120 : 1800, recorte=[]) {
     return new Promise((resolve,reject) => {
-      const args = ['-f', String(n), '-singlefile','-scale-to',postal ? '2120' : '1800','-png','-']
+      const args = ['-f', String(n), '-singlefile','-scale-to',String(escala),...recorte,'-png','-']
       const proceso = execFile(process.env.STUDIO_PDFTOPPM || 'pdftoppm',args,
         {encoding:'buffer', maxBuffer:16*1024*1024, timeout:60000, windowsHide:true},
         (e,bytes) => e ? reject(e) : resolve(bytes))
       proceso.stdin.on('error',reject)
       proceso.stdin.end(pdf)
     })
+  }
+  if (pieza==='pin') {
+    // Solo el primer puesto, con la foto y el nombre tal como van en papel.
+    const {x,y,ancho,alto} = PIN.hoja.puesto(0)
+    const escala = 2970
+    const px = pt => String(Math.round(pt*escala/PIN.hoja.alto))
+    const png = await render(1,escala,['-x',px(x),'-y',px(y),'-W',px(ancho),'-H',px(alto)])
+    return sharp(png).jpeg({quality:93}).toBuffer()
   }
   if (!postal) return sharp(await render(1)).jpeg({quality:93}).toBuffer()
   const width = Math.ceil(2120*postales.w/postales.h)
@@ -127,19 +138,65 @@ async function tarjetas(doc, nombre, cantidad, fotos, escribir, marco) {
   return size
 }
 
+const copiasPin = PDFName.of('OrbitPin-'+PIN.version)
+const tituloPin = 'Pin Esperanza · A4'
+
+function pines(doc,cantidad,foto,escribir) {
+  const {hoja,marco} = PIN
+  doc.catalog.set(copiasPin, PDFNumber.of(cantidad))
+  let pagina, size
+  for (let i=0; i<cantidad; i++) {
+    if (i%hoja.porHoja===0) pagina = doc.addPage([hoja.ancho,hoja.alto])
+    const {x,y} = hoja.puesto(i)
+    retrato(pagina,foto,marco,x,y)
+    size = escribir(pagina,x,y)
+  }
+  return size
+}
+
 export async function imprimir({nombre,cantidad,pieza}, imagenes, marco) {
   const postal = pieza==='postales'
-  const doc = await documento(postal ? 'Postales · A3' : 'Afiche · 29,7 × 43 cm')
-  const escribir = await rotulador(doc,postal ? postales : afiche,nombre)
+  const pin = pieza==='pin'
+  const doc = await documento(pin ? tituloPin : postal ? 'Postales · A3' : 'Afiche · 29,7 × 43 cm')
+  const escribir = pin ? await rotularPin(nombre,imagenes[0]) : await rotulador(doc,postal ? postales : afiche,nombre)
   if (!escribir) return {motivo:'El nombre contiene caracteres que la plantilla no admite. Revisa la ficha.'}
   const fotos = []
   for (const {foto, fondo, interior} of imagenes)
     fotos.push({foto:await doc.embedJpg(foto),fondo:fondo && await doc.embedJpg(fondo),interior})
-  const size = postal ? await tarjetas(doc,nombre,cantidad,fotos,escribir,marco)
+  const size = pin ? pines(doc,cantidad,fotos[0],escribir)
+    : postal ? await tarjetas(doc,nombre,cantidad,fotos,escribir,marco)
     : await cartel(doc,nombre,cantidad,fotos,escribir)
-  if (size < (postal ? 13 : 26)) return {motivo:'El nombre no cabe de forma legible. Revisa la ficha.'}
+  if (size < (pin ? 8 : postal ? 13 : 26)) return {motivo:'El nombre no cabe de forma legible. Revisa la ficha.'}
   const pdf = Buffer.from(await doc.save())
-  return {pdf,prueba:await prueba(pdf,postal),size}
+  return {pdf,prueba:await prueba(pdf,pieza),size,...(pin ? {posicion:escribir.posicion,sobreRostro:escribir.sobreRostro} : {})}
+}
+
+// Colocar las copias de cada pedido en el orden elegido, sin volver a
+// encuadrar, rasterizar ni interpretar el nombre de la versión guardada.
+export async function lotePines(pedidos) {
+  if (!Array.isArray(pedidos) || !pedidos.length || pedidos.length>40) throw Error('LOTE')
+  const doc = await documento(tituloPin)
+  const {hoja} = PIN
+  const {x:left,y,ancho,alto} = hoja.puesto(0)
+  const top = hoja.alto-y
+  let pagina, n=0
+  for (const {binario,cantidad} of pedidos) {
+    const original = await PDFDocument.load(binario,{updateMetadata:false})
+    const copias = original.catalog.lookupMaybe(copiasPin,PDFNumber)?.asNumber()
+    const primera = original.getPage(0)
+    if (!Number.isInteger(copias) || copias<1 || copias>20 ||
+        !Number.isInteger(cantidad) || cantidad<1 || cantidad>copias || n+cantidad>40 ||
+        Math.ceil(copias/hoja.porHoja)!==original.getPageCount() || primera.getRotation().angle!==0 ||
+        Math.abs(primera.getWidth()-hoja.ancho)>.01 || Math.abs(primera.getHeight()-hoja.alto)>.01)
+      throw Error('FORMATO_PIN')
+    const pin = await doc.embedPage(primera,{left,bottom:top-alto,right:left+ancho,top})
+    for (let i=0; i<cantidad; i++,n++) {
+      if (n%hoja.porHoja===0) pagina = doc.addPage([hoja.ancho,hoja.alto])
+      const puesto = hoja.puesto(n)
+      pagina.drawPage(pin,{x:puesto.x,y:hoja.alto-puesto.y-alto,width:ancho,height:alto})
+    }
+  }
+  return Buffer.from(await doc.save())
 }
 
 // La marca aparece en cada pieza recortada y deja libres la foto y el nombre.

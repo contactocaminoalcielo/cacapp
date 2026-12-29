@@ -6,7 +6,9 @@ import { reglasRetrato, leerRetrato } from './studio-retrato.js'
 import { buscarAlternativas, buscarAlternativasLote } from './impresos/fuentes.js'
 import { catalogo, firmaCatalogo } from './impresos/sustituciones.js'
 import { ajustesValidos, elaborarImpreso, fondoPostal } from './impresos/motor.js'
-import { lotePostales } from './impresos/pdf.js'
+import { lotePines, lotePostales } from './impresos/pdf.js'
+import { SQL_PIN } from './impresos/tipo-pin.js'
+import { PIN } from './impresos/pin.js'
 import { GESTION_STUDIO, IMPRESION_STUDIO, LECTURA_STUDIO } from './studio-permisos.js'
 
 const uuid = s => typeof s==='string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(s)
@@ -23,7 +25,8 @@ async function pedidos(db,ids=null,accion='lista') {
   }[accion] || ''
   const {rows} = await db.query(`
     SELECT sr.id,sr.servicio_id AS servicio,m.id_mascota AS mascota,m.nombre,
-      CASE WHEN concat_ws(' ',r.nombre,r.nombre_cliente) ~* '\\mpostal(es)?\\M'
+      CASE WHEN ${SQL_PIN} THEN 'pin'
+           WHEN concat_ws(' ',r.nombre,r.nombre_cliente) ~* '\\mpostal(es)?\\M'
            THEN 'postales' ELSE 'afiche' END AS pieza,
       coalesce(sr.cantidad,1)::int AS cantidad,r.max_fotos,
       sr.imagen_cliente_url AS primera,sr.imagenes_cliente_urls AS urls,
@@ -50,18 +53,23 @@ async function pedidos(db,ids=null,accion='lista') {
       AND sr.estado IN ('PENDIENTE','EN_PROCESO') AND sr.origen IS DISTINCT FROM 'REMOVIDO'
       AND s.estado NOT IN ('CANCELADO','ENTREGADO') AND s.fecha_ingreso >= DATE '2026-06-09'
       AND r.requiere_imagen IS TRUE AND r.solo_nombre IS NOT TRUE AND r.max_fotos>0
-      AND concat_ws(' ',r.nombre,r.nombre_cliente) ~* '\\m(postal(es)?|afiches?)\\M'
+      AND (${SQL_PIN} OR concat_ws(' ',r.nombre,r.nombre_cliente) ~* '\\m(postal(es)?|afiches?)\\M')
       AND concat_ws(' ',r.nombre,r.nombre_cliente) !~* 'photo\\s*book|fotolibro|foto aventura|álbum|album|\\m(altar|memo\\s*pets?)\\M'
       AND coalesce(r.nombre,'') !~* 'memorial|short|video|youtube'
     ORDER BY (t.estado='EN_COLA') DESC NULLS LAST,s.fecha_limite_entrega NULLS LAST,sr.id`,[ids])
 
   // El origen externo se comprueba en bloque para las pruebas que lo usan.
   // Las demás solo buscan fotos si el análisis encuentra un recorte.
-  const consulta = rows.filter(r=>r.encuadres?.some(e=>e.sustitucion) ||
-    (r.estado==='REVISION' && !r.ajustes && r.informe?.[0]?.pendientes))
+  const consulta = rows.filter(r=>r.pieza!=='pin' && (r.encuadres?.some(e=>e.sustitucion) ||
+    (r.estado==='REVISION' && !r.ajustes && r.informe?.[0]?.pendientes)))
   for (const r of rows) {
     r.fotos = (r.urls || []).filter(Boolean)
     if (!r.fotos.length && r.primera) r.fotos.push(r.primera)
+    if (r.pieza==='pin') {
+      // Una foto elegida por línea. Las copias se indican en cantidad.
+      r.fotos = [...new Set(r.fotos)]
+      r.max_fotos = 1
+    }
   }
   const otras=consulta.length ? await buscarAlternativasLote(db,consulta) : new Map()
   return rows.map(r => {
@@ -69,10 +77,10 @@ async function pedidos(db,ids=null,accion='lista') {
     // una unidad del mismo producto «Dos postales». Ambos son una sola pareja.
     const cantidadPedido = r.cantidad
     if (r.pieza==='postales') r.cantidad = Math.ceil(cantidadPedido/2)
-    r.buscarAlternativas=()=>otras.get(r.id) ?? buscarAlternativas(db,r)
+    if (r.pieza!=='pin') r.buscarAlternativas=()=>otras.get(r.id) ?? buscarAlternativas(db,r)
     if (otras.has(r.id)) r.catalogo=catalogo(r,otras.get(r.id))
     const reglas = reglasRetrato(r.config)
-    const fotos = clave([r.pieza,r.fotos])
+    const fotos = clave(r.pieza==='pin' ? ['pin',PIN.version,r.fotos] : [r.pieza,r.fotos])
     const retirada=r.encuadres?.some(e=>e.sustitucion &&
       !r.catalogo?.some(f=>f.huella===e.sustitucion.huella))
     const nuevas=r.estado==='REVISION' && !r.ajustes && r.informe?.[0]?.pendientes &&
@@ -170,7 +178,7 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
       return await fn(p,req,res)
     } catch (e) {
       log('[studio/impresos]',accion,e.code || e.name)
-      return res.status(503).json({error:'No se pudo completar la operación en el taller de postales y afiches.'})
+      return res.status(503).json({error:'No se pudo completar la operación en el taller de impresos.'})
     }
   }
   app.get(base,auth,lectura,ruta('lista',async (_p,_req,res)=>res.json((await pedidos(db)).map(resumen))))
@@ -191,6 +199,7 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
         return res.status(400).json({error:'Revisa los ajustes de las fotos.'})
       p.r.ajustes = req.body.ajustes
     }
+    if (p.r.pieza==='pin' && p.estado==='BLOQUEADO') p.r.ajustes=null
     const version = await reservar(db,p,true)
     if (!version) return cambio(res)
     void despertarAltares(db)
@@ -228,6 +237,32 @@ export function rutasImpresos(app,auth,rol,db=pool,deps={}) {
   }))
 
   let ocupado=false
+  app.post(base+'/pines/hoja',auth,produccion,ruta('pines',async (_p,req,res)=>{
+    const items = req.body?.items
+    if (!Array.isArray(items) || Object.keys(req.body).some(k=>k!=='items') || !items.length || items.length>40 ||
+        !items.every(i=>uuid(i?.id) && uuid(i.version) && Number.isInteger(i.copias) && i.copias>0 &&
+          Object.keys(i).every(k=>['id','version','copias'].includes(k))) ||
+        new Set(items.map(i=>i.id.toLowerCase())).size!==items.length ||
+        items.reduce((n,i)=>n+i.copias,0)>40)
+      return res.status(400).json({error:'Elige pedidos distintos y de 1 a 40 pines por PDF.'})
+    if (ocupado) return res.status(503).json({error:'Hay otro lote en preparación. Inténtalo en unos segundos.'})
+    ocupado=true
+    try {
+      const actuales = await pedidos(db,items.map(i=>i.id),'lote')
+      const lote = items.map(i=>actuales.find(p=>p.r.id===i.id.toLowerCase()))
+      if (lote.some((p,i)=>!p || p.r.pieza!=='pin' || p.r.version!==items[i].version ||
+          p.estado!=='APROBADO')) return cambio(res)
+      if (lote.some((p,i)=>items[i].copias>p.r.cantidad))
+        return res.status(400).json({error:'La cantidad supera los pines del pedido.'})
+      const piezas = lote.map(({r},i)=>({binario:r.binario,cantidad:items[i].copias}))
+      if (piezas.some(p=>!p.binario)) return res.status(413).json({error:'El lote supera los 40 MB. Elige menos pedidos.'})
+      const pdf = await lotePines(piezas)
+      if (pdf.length>MAX_LOTE) return res.status(413).json({error:'El PDF supera los 40 MB. Elige menos pedidos.'})
+      res.set('Content-Disposition','attachment; filename="pines-esperanza.pdf"')
+      res.type('application/pdf').send(pdf)
+    } finally { ocupado=false }
+  }))
+
   // El lote histórico mantiene todas las copias. Una hoja usa solo las parejas
   // elegidas, con un máximo de cuatro filas y dos postales por fila.
   const agrupar = hoja => ruta(hoja ? 'hoja' : 'lote',async (_p,req,res)=>{

@@ -99,7 +99,7 @@ test('Una foto adicional usada como reemplazo no aparece duplicada entre las fot
 
 test('Producción enlaza la prueba correcta solo para quien gestiona Studio y conserva su pestaña',()=>{
   const enlace=(dato,puedeRevisar=true)=>renderToStaticMarkup(createElement(AccesoPrueba,{id:'pedido',dato,puedeRevisar}))
-  for (const pieza of ['postales','afiche']) {
+  for (const pieza of ['postales','afiche','pin']) {
     const dato={id:'pedido',pieza,estado:'REVISION'}
     const html=enlace(dato)
     const href=html.match(/href="([^"]+)"/)[1].replaceAll('&amp;','&')
@@ -134,8 +134,21 @@ test('Las pruebas de versiones anteriores ofrecen actualizar el encuadre sin pis
   assert.doesNotMatch(revisar({...anterior,estado:'APROBADO'}),/Reencuadrar con los agentes/)
 })
 
-test('Studio habilita postales y afiches por nombre interno o nombre de cliente', () => {
+test('El pin usa la foto elegida y permite mover el nombre y ajustar el encuadre',()=>{
+  const pieza={...afiche,pieza:'pin',recibidas:1,encuadres:[{...afiche.encuadres[1],posicion:'derecha'}]}
+  const html=renderToStaticMarkup(createElement(RevisarImpreso,{pieza,fila:{imagenes_cliente_urls:['una.jpg','una.jpg']}}))
+  assert.match(html,/Posición del nombre · <strong>Derecha/)
+  assert.doesNotMatch(html,/afiche|postales|reemplazos|29,7/)
+  const editor=renderToStaticMarkup(createElement(Editor,{pieza,urls:['una.jpg']}))
+  assert.match(editor,/Foto elegida por la familia/)
+  assert.match(editor,/Posición del nombre/)
+  assert.match(editor,/izquierda.*derecha/)
+  assert.doesNotMatch(editor,/Imagen de origen|Fondo del par|Intercambiar/)
+})
+
+test('Studio habilita los impresos por nombre interno o nombre de cliente', () => {
   for (const [clave, nombres] of [
+    ['pin',['Pin Esperanza','Pines de la esperanza','PIN ESPERANZA - adicional']],
     ['postales', ['Postal', 'POSTALES PERSONALIZADAS', 'Par de postales (dorado)', 'Postal-promoción']],
     ['afiche', ['Afiche de Mono', 'AFICHES', 'Huella (afiche)', 'Dos afiches de regalo']],
   ]) {

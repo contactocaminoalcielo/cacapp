@@ -10,7 +10,7 @@ import { tituloPrueba } from '../src/pages/studio/estadoPrueba.js'
 // Renderiza la misma cola y sus diálogos sin iniciar sesión ni solicitar fotos.
 const estudio = new URL('../src/pages/studio/', import.meta.url)
 const archivos = new Map()
-for (const nombre of ['Cola','Altar','Impresos','Memopet','Comparador','HojaPostales','ui']) {
+for (const nombre of ['Cola','Altar','Impresos','Memopet','Comparador','HojaPostales','HojaPines','ui']) {
   const url = new URL(nombre + '.jsx', estudio)
   const { code } = await transformWithOxc(await readFile(url, 'utf8'), nombre + '.jsx')
   const internos = { Cola:'Diseno', Memopet:'Prueba' }
@@ -29,7 +29,7 @@ const dobles = new Map([
   ['@/components/ui/dialog','export const Modal = p => p.children'],
   ['@/components/ui/button','export const Button = p => p.children'],
   ['@/components/imagenes/MiniaturaDigital','export default null'],
-  ['./HojaMemopets','export default null'],
+  ['./HojaMemopets','export default null; export const SelectorHojas=null'],
   ['../../../orbit-backend/pdf/impresos/plantillas.json', 'export const {afiche,postales}=' + plantillas],
 ])
 const modulos = registerHooks({
@@ -76,7 +76,9 @@ test('La cola de consulta muestra pedidos y filtros, y reserva las hojas de impr
   assert.match(cola,/1 de 1 ya tienen fotos/)
   assert.doesNotMatch(cola,/Hoja de postales|Generar ahora/)
   assert.doesNotMatch(ver('memopet',consulta),/Memopets para imprimir/)
+  assert.doesNotMatch(ver('pin',consulta),/Pines Esperanza para imprimir/)
   for (const permisos of [productor, {}]) {
+    assert.match(ver('pin',permisos),/Pines Esperanza para imprimir/)
     assert.match(ver('todas',permisos),/Hoja de postales/)
     assert.match(ver('memopet',permisos),/Memopets para imprimir/)
   }
@@ -86,7 +88,7 @@ test('Pruebas de altar, impresos y Memopet conservan los avisos y separan aproba
   for (const mostrar of [
     (altar,p) => render(RevisarAltar,{altar,nombre:altar.nombre,...p}),
     (memopet,p) => render(Prueba,{memopet,original:'blob:familia',...p}),
-    ...['afiche','postales'].map(pieza => (dato,p) => render(RevisarImpreso,{pieza:{...dato,pieza},...p})),
+    ...['afiche','postales','pin'].map(pieza => (dato,p) => render(RevisarImpreso,{pieza:{...dato,pieza},...p})),
   ]) {
     const revision = {...datos, estado:'REVISION'}
     const aprobado = {...datos, estado:'APROBADO'}

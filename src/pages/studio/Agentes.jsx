@@ -71,10 +71,10 @@ export default function Agentes({ valor, onGuardar, soloLectura = false }) {
 
       <section className="studio-card grid divide-y divide-gray-100 md:grid-cols-2 md:divide-x md:divide-y-0">
         <Regla icono={ShieldCheck} color="#059669" titulo="Aprobación humana"
-          texto="Cuando está activa, el equipo revisa cada prueba antes de imprimir. Si está desactivada, Orbit puede aprobar altares, Memopets, postales y afiches sin avisos ni ajustes manuales. El equipo sigue eligiendo el photobook."
+          texto="Cuando está activa, el equipo revisa cada prueba antes de imprimir. Si está desactivada, Orbit puede aprobar altares, Memopets, pines, postales y afiches sin avisos ni ajustes manuales. El equipo sigue eligiendo el photobook."
           soloLectura={soloLectura} activo={datos.general.aprobacion_humana} onChange={v => general('aprobacion_humana', v)} />
         <Regla icono={Rocket} color="#7C4DDB" titulo="Piloto automático"
-          texto="Prepara postales, afiches y altares al recibir las fotos del catálogo. Programa los Memopets y los photobooks con sus 29 fotos para el turno de 10 p. m. a 6 a. m. de Bogotá."
+          texto="Prepara pines Esperanza, postales, afiches y altares al recibir las fotos del catálogo. Programa los Memopets y los photobooks con sus 29 fotos para el turno de 10 p. m. a 6 a. m. de Bogotá."
           soloLectura={soloLectura} activo={datos.general.autopiloto} onChange={v => general('autopiloto', v)} />
       </section>
 
@@ -82,6 +82,7 @@ export default function Agentes({ valor, onGuardar, soloLectura = false }) {
         <p>En los impresos, la exigencia del Curador fija el detalle mínimo y el rigor de Calidad determina la resolución mínima. Un agente apagado, una alerta o una instrucción escrita requieren revisión humana.</p>
         <p>En el <strong>afiche</strong>, el Curador compara cómo encaja cada foto y cuánto detalle conserva en los seis espacios, incluido el corazón. En las <strong>postales</strong>, compara ambos encuadres para equilibrar la pareja. Respeta las fotos que asignes a mano.</p>
         <p>Orbit ajusta la luz, el color y la nitidez. Si el rostro no cabe completo, intenta centrar los ojos o la zona con más detalle y te pide revisar el recorte.</p>
+        <p>Para el <strong>pin Esperanza</strong>, Orbit conserva la foto elegida para el pin y busca espacio para el nombre sin tapar los ojos ni el hocico.</p>
         <p>Para el <strong>Memopet</strong>, Orbit comprueba el encuadre y la distancia al corte. Si hace falta, ajusta el brillo y la nitidez de la copia de impresión y conserva la foto original.</p>
         <p>En el <strong>photobook</strong>, el Curador usa el nivel y las instrucciones para analizar las 29 fotos.</p>
       </div>

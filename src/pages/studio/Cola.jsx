@@ -11,6 +11,7 @@ import { RevisarMemopet, LoteMemopets } from './Memopet'
 import { RevisarImpreso, LotePostales, esImpreso } from './Impresos'
 import { tituloPrueba } from './estadoPrueba.js'
 import { HojaPostales } from './HojaPostales'
+import { HojaPines } from './HojaPines'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Etiqueta } from './ui'
@@ -173,7 +174,7 @@ function BotonPrueba({ pieza, dato, abrir, soloLectura }) {
   return (
     <button type="button" onClick={abrir} disabled={!dato || dato.estado === 'SIN_FOTO'}
       className="min-h-11 cursor-pointer rounded-lg bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:cursor-default disabled:bg-gray-100 disabled:text-gray-600">
-      {dato?.estado === 'SIN_FOTO' && esImpreso(pieza)
+      {dato?.estado === 'SIN_FOTO' && esImpreso(pieza) && pieza!=='pin'
         ? `${dato.recibidas} de ${dato.esperadas} fotos` : tituloPrueba(pieza, dato?.estado, soloLectura)}
     </button>
   )
@@ -213,8 +214,8 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
   const id = individual && !actual ? null : revision?.id
   const altares = usePruebas('/studio/altares', visible('altar'), revision?.pieza === 'altar', cargando)
   const memopets = usePruebas('/studio/memopets', visible('memopet'), revision?.pieza === 'memopet', cargando)
-  const impresos = usePruebas('/studio/impresos', visible('postales') || visible('afiche'), !!id && esImpreso(revision?.pieza), cargando)
-  const talleres = { altar: altares, memopet: memopets, postales: impresos, afiche: impresos }
+  const impresos = usePruebas('/studio/impresos', visible('postales') || visible('afiche') || visible('pin'), !!id && esImpreso(revision?.pieza), cargando)
+  const talleres = { altar: altares, memopet: memopets, postales: impresos, afiche: impresos, pin: impresos }
   const aprobadas = Object.values(impresos.porId).filter(p=>p.pieza==='postales' && p.estado==='APROBADO')
 
   const [trabajos, setTrabajos] = useState({ disponible: false, porItem: {} })
@@ -297,6 +298,7 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
               : individual ? 'El estado actual puede haber cambiado desde el cierre del turno.'
               : soloLectura ? 'Consulta el estado de los pedidos, las pruebas de diseño y los avisos de los agentes.'
               : filtro === 'memopet' ? 'El turno automático va de 10 p. m. a 6 a. m. de Bogotá. Para adelantar un pedido, ábrelo y elige «Generar ahora».'
+              : filtro === 'pin' ? 'Con el piloto activo, Studio encuadra la foto elegida por la familia en cuanto la recibe y añade el nombre de la mascota.'
               : filtro === 'photobook' ? 'Orbit genera los tres diseños de 29 fotos entre las 10 p. m. y las 6 a. m. de Bogotá. Elige uno para descargar el PDF de dos páginas con guías de corte.'
               : 'Revisa las pruebas y descarga los PDF aprobados. En Producción puedes actualizar el estado de cada pedido.'}
           </p>
@@ -311,7 +313,7 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
 
       {altares.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Altares · {altares.error}</p>}
       {memopets.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Memopets · {memopets.error}</p>}
-      {impresos.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Postales y afiches · {impresos.error}</p>}
+      {impresos.error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Impresos · {impresos.error}</p>}
       {esImpreso(revision?.pieza) && impresos.porId[id]?.pieza===revision.pieza && impresos.porId[id].estado!=='SIN_FOTO' && <RevisarImpreso {...permisos}
         key={id+'-'+impresos.porId[id].version} pieza={impresos.porId[id]} fila={cola.find(f=>f.id===id)}
         actualizar={impresos.actualizar} cerrar={() => setRevision(null)} />}
@@ -361,6 +363,9 @@ export default function Cola({ cola, inicial, pedido = null, abrirImpreso = fals
       )}
 
       {!individual && filtro === 'altar' && !altares.error && <IndicadoresAltar altares={altares.porId} />}
+      {puedeImprimir && !individual && filtro==='pin' && !impresos.error &&
+        <HojaPines pedidos={filas.map(f=>impresos.porId[f.id]).filter(p=>p?.pieza==='pin')}
+          actualizar={impresos.actualizar} />}
       {puedeImprimir && (filtro==='postales' || filtro==='todas') && <HojaPostales puedeRevisar={!soloLectura} abrir={abrirHoja} />}
       {puedeImprimir && !individual && filtro==='postales' && aprobadas.length>=2 && aprobadas.some(p=>p.cantidad>1) &&
         <details className="rounded-xl border border-slate-200 bg-white">

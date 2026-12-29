@@ -5,6 +5,8 @@ import { ArrowRight, BookOpen, Check, Printer, Ruler, SlidersHorizontal } from '
 import { ESTILOS, FORMATOS, PALETAS, TIPOGRAFIAS } from '@/lib/studio'
 import { ArtePieza, Huella, Interruptor, MuestraAfiche } from './ui'
 import { ALTO, ANCHO } from '../../../orbit-backend/src/memopet-geometria.js'
+import { PIN } from '../../../orbit-backend/src/impresos/pin.js'
+import ejemploPin from './pin-esperanza.jpg'
 import { postales } from '../../../orbit-backend/pdf/impresos/plantillas.json'
 import dorado from '../../../orbit-backend/pdf/impresos/dorado.jpg'
 import marmol from '../../../orbit-backend/pdf/impresos/marmol.jpg'
@@ -64,6 +66,23 @@ function DisenoMemopet({ abrirCola, sucio }) {
       </div>
     </section>
   )
+}
+
+function DisenoPin({abrirCola,sucio}) {
+  const diametro = (PIN.marco.w*25.4/72).toLocaleString('es-CO',{maximumFractionDigits:1})
+  return <section className="studio-card grid items-center gap-6 p-5 md:grid-cols-[minmax(220px,1fr)_2fr]">
+    <figure className="rounded-2xl bg-[#F0FAFC] p-5">
+      <img src={ejemploPin} alt="Ejemplo del pin de Max con el nombre sobre la foto" width="224" height="224"
+        className="mx-auto aspect-square w-full max-w-56 rounded-full shadow-md"/>
+      <figcaption className="mt-4 text-center text-sm text-slate-700">Diámetro · {diametro} mm</figcaption>
+    </figure>
+    <div className="max-w-xl space-y-3 text-sm leading-6 text-slate-700">
+      <h2 className="font-serif text-2xl text-[#0B1D4F]">Pin Esperanza</h2>
+      <p>Studio encuadra la foto que la familia eligió para el pin y coloca el nombre de la ficha donde haya espacio libre. Si hace falta, puedes mover el nombre o ajustar la foto en la prueba.</p>
+      <p>Elige varios pedidos aprobados y sus copias para imprimir hasta {PIN.hoja.porHoja} pines por hoja A4. Imprime en vertical al 100 %, sin ajustar a la página.</p>
+      <Button className="min-h-11" disabled={sucio} onClick={abrirCola}>Ver pines en la cola <ArrowRight size={16}/></Button>
+    </div>
+  </section>
 }
 
 function MuestraPostales() {
@@ -190,6 +209,7 @@ export default function Disenos({ valor, piezas, onGuardar, pieza, irA, soloLect
         </div>
       )}
       {['postales','afiche'].includes(seleccion) ? <DisenoImpreso pieza={seleccion} abrirCola={() => irA('cola', seleccion)} sucio={sucio} /> :
+      seleccion === 'pin' ? <DisenoPin abrirCola={() => irA('cola','pin')} sucio={sucio} /> :
       seleccion === 'memopet' ? <DisenoMemopet abrirCola={() => irA('cola', 'memopet')} sucio={sucio} /> :
       seleccion === 'altar' ? <DisenoAltar estilo={borrador.altar.estilo} soloLectura={soloLectura}
         cambiar={estilo => setBorrador(b => ({...b,altar:{...b.altar,estilo}}))}

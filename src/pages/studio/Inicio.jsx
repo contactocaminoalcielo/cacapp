@@ -11,6 +11,7 @@ const COLOR_PIEZA = {
   photobook:     ['#1A5CD8', '#DBEAFE', '#F1F6FF'],
   altar:         ['#7C4DDB', '#E5DBFB', '#F7F3FF'],
   memopet:       ['#BE455B', '#F9D1D7', '#FFF3F4'],
+  pin:           ['#285B75', '#B9E3EC', '#F0FAFC'],
   postales:      ['#995A12', '#FDE9C4', '#FFF9EE'],
   afiche:        ['#166860', '#BFE8E3', '#EFFAF8'],
   portarretrato: ['#059669', '#CDEFE0', '#F1FBF6'],
@@ -63,14 +64,14 @@ function Equipo({ agentes, irA, soloLectura }) {
       <p className="flex items-start gap-2">
         <Clock3 size={16} aria-hidden className="mt-0.5 shrink-0 text-blue-700"/>
         <span>{general.autopiloto
-          ? <><strong>Piloto activo.</strong> Postales, afiches y altares al recibir las fotos. Memopets y photobooks de 10 p. m. a 6 a. m. de Bogotá.</>
+          ? <><strong>Piloto activo.</strong> Pines Esperanza, postales, afiches y altares al recibir las fotos. Memopets y photobooks de 10 p. m. a 6 a. m. de Bogotá.</>
           : <><strong>Piloto en pausa.</strong> {soloLectura ? 'Quienes gestionan Studio pueden solicitar diseños desde la cola.' : 'Puedes solicitar los diseños desde la cola.'}</>}</span>
       </p>
       <p className="flex items-start gap-2">
         <ShieldCheck size={17} aria-hidden className="mt-0.5 shrink-0 text-blue-700"/>
         <span>{general.aprobacion_humana
           ? <><strong>Aprobación humana.</strong> El equipo revisa la prueba antes de descargar el PDF de imprenta.</>
-          : <><strong>Aprobación automática</strong> de altares, Memopets, postales y afiches sin alertas ni ajustes manuales. El equipo elige el photobook.</>}</span>
+          : <><strong>Aprobación automática</strong> de altares, Memopets, pines, postales y afiches sin alertas ni ajustes manuales. El equipo elige el photobook.</>}</span>
       </p>
     </div>
   </section>

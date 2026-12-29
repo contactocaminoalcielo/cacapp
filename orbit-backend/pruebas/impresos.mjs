@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import express from 'express'
 import sharp from 'sharp'
@@ -11,6 +12,7 @@ import { PDFDocument, PrintScaling } from 'pdf-lib'
 import { requireRol } from '../src/auth.js'
 import { procesarImpresos, rutasImpresos } from '../src/studio-impresos.js'
 import { elaborarImpreso } from '../src/impresos/motor.js'
+import { PIN } from '../src/impresos/pin.js'
 
 const port = Number(process.env.ORBIT_IMPRESOS_TEST_PORT)
 const leer = ruta => readFileSync(new URL(ruta, import.meta.url))
@@ -330,6 +332,127 @@ test('La hoja de cuatro mascotas separa la revisión de la impresión y respeta 
   assert.equal((await hoja(cuatro,true)).status,409)
   assert.equal((await hoja(cuatro,false)).status,409)
   assert.ok(!(await disponibles('ADMIN')).some(p=>p.id===a.id))
+})
+
+test('El lote de pines Esperanza conserva la foto elegida, la aprobación, el orden y las copias de cada pedido', {
+  skip: !port, timeout: 180000,
+}, async t => {
+  const {db,motor}=await baseLocal(t)
+  const [pin,adicional,postal,otro,oferta]=Array.from({length:5},()=>randomUUID())
+  await db.query("INSERT INTO recordatorios VALUES ($1,'Pin esperanza',NULL,true,false,1),"+
+    "($2,'Recuerdo','PINES DE LA ESPERANZA',true,false,1),($3,'Postales',NULL,true,false,2),"+
+    "($4,'Pin de otro diseño',NULL,true,false,1)",[pin,adicional,postal,otro])
+  async function pedido(nombre,tipo,venta=null) {
+    const mascota=randomUUID(), servicio=randomUUID(), id=randomUUID()
+    const url=foto(servicio,venta ? 'oferta-'+venta : id,0)
+    await db.query('INSERT INTO mascotas VALUES($1,NULL,$2,NULL)',[mascota,nombre])
+    await db.query("INSERT INTO servicios VALUES($1,$2,'EN_PRODUCCION','2026-12-01',$3)",
+      [servicio,mascota,venta ? '2026-12-04' : '2026-12-03'])
+    await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'EN_PROCESO',$4,20,NULL,NULL)",
+      [id,servicio,tipo,venta ? 'ADICIONAL' : 'PLAN'])
+    if (venta) await db.query('INSERT INTO oferta_respuestas VALUES($1,$2,$3)',[venta,servicio,id])
+    return {id,mascota,servicio,url,recibir:(urls=[url])=>db.query(
+      'UPDATE servicio_recordatorios SET imagen_cliente_url=$1,imagenes_cliente_urls=$2 WHERE id=$3',[urls[0],urls,id])}
+  }
+  const a=await pedido('Lulú',pin), b=await pedido('Sol',adicional,oferta)
+  const omitido=await pedido('Nube',otro)
+  await omitido.recibir()
+  const tarjeta=randomUUID(), alternativa=foto(a.servicio,tarjeta,0)
+  await db.query("INSERT INTO servicio_recordatorios VALUES($1,$2,$3,'LISTO','PLAN',2,$4,$5)",
+    [tarjeta,a.servicio,postal,alternativa,[alternativa,foto(a.servicio,tarjeta,1)]])
+  const color=background=>sharp({create:{width:900,height:900,channels:3,background}}).jpeg().toBuffer()
+  const [roja,azul]=await Promise.all([color('#D04B38'),color('#275AC8')])
+  const descargar=t.mock.fn(async url=>url===a.url ? roja : azul)
+  // Aunque falte parte de la cara, el pin no debe buscar alternativas en las postales.
+  const detectar=async()=>({x0:0,y0:0,x1:1,y1:1,detalle:180,cabeza:{
+    x:.09,y:.33,fin:.56,tocaBorde:true,rasgos:[[.01,.33],[.17,.33],[.09,.46]]}})
+  const procesar=()=>procesarImpresos(motor,(r,reglas)=>elaborarImpreso(r,reglas,{descargar,detectar}))
+  const api=await abrirApi(t,motor,{descargar})
+  const ver=async ({id})=>(await api('/'+id)).json()
+  const aprobar=({id,version},rol='ADMIN')=>api('/'+id+'/aprobar',rol,{version})
+  const hoja=(items,rol='PRODUCTOR')=>api('/pines/hoja',rol,{items})
+  const item=({id,version},copias=1)=>({id,version,copias})
+  assert.deepEqual((await (await api()).json()).map(p=>[p.id,p.pieza,p.estado]),
+    [[a.id,'pin','SIN_FOTO'],[b.id,'pin','SIN_FOTO']])
+  assert.equal(await procesar(),0)
+  await a.recibir([a.url,a.url])
+  assert.equal(await procesar(),1)
+  const primera=await ver(a)
+  assert.equal(primera.estado,'REVISION')
+  assert.equal(primera.recibidas,1)
+  assert.equal(primera.nombre,'Lulú')
+  assert.equal(primera.encuadres[0].sustitucion,undefined)
+  assert.deepEqual(descargar.mock.calls.map(c=>c.arguments[0]),[a.url])
+  assert.equal((await hoja([item(primera)])).status,409)
+  assert.equal((await aprobar(primera,'PRODUCTOR')).status,403)
+  const ajuste={modo:'manual',x:50,y:50,zoom:1,auto:false,brillo:0,color:0,nitidez:0,posicion:'arriba'}
+  const editar=f=>api('/'+a.id+'/generar','COORDINADOR',{version:primera.version,ajustes:{fotos:[f]}})
+  for (const cambio of [{posicion:'centro'},{indice:1},{url:alternativa}])
+    assert.equal((await editar({...ajuste,...cambio})).status,400)
+  assert.equal((await editar(ajuste)).status,202)
+  assert.equal(await procesar(),1)
+  const uno=await ver(a)
+  assert.equal(uno.encuadres[0].posicion,'arriba')
+  assert.equal((await aprobar(primera)).status,409)
+  assert.equal((await aprobar(uno)).status,200)
+  await b.recibir()
+  assert.equal(await procesar(),1)
+  const dos=await ver(b)
+  assert.equal(descargar.mock.calls.at(-1).arguments[0],b.url)
+  const seleccion=[item(dos,8),item(uno,2)]
+  assert.equal((await hoja(seleccion,'ADMIN')).status,409)
+  assert.equal((await aprobar(dos,'COORDINADOR')).status,200)
+  for (const rol of ['OPERARIO','COMERCIAL','TECNICO']) assert.equal((await hoja(seleccion,rol)).status,403)
+  for (const invalido of [[],[item(uno),item(uno)],[item(uno,21)],[item(uno,0)],[item(dos,1.5)],
+    [item(uno,20),item(dos,20),{id:randomUUID(),version:randomUUID(),copias:1}]])
+    assert.equal((await hoja(invalido)).status,400)
+  assert.equal((await api('/pines/hoja','ADMIN',{items:seleccion,prueba:true})).status,400)
+  assert.deepEqual(await (await api('/postales/disponibles')).json(),[])
+  await db.query("UPDATE servicio_recordatorios SET estado='EN_PROCESO' WHERE id=$1",[tarjeta])
+  assert.equal(await procesar(),1)
+  const par=await ver({id:tarjeta})
+  assert.equal((await aprobar(par)).status,200)
+  assert.equal((await hoja([item(uno),item(par)])).status,409)
+  const respuesta=await hoja(seleccion)
+  assert.equal(respuesta.status,200)
+  assert.equal(respuesta.headers.get('cache-control'),'private, no-store')
+  assert.equal(respuesta.headers.get('content-type'),'application/pdf')
+  const bytes=Buffer.from(await respuesta.arrayBuffer())
+  const pdf=await PDFDocument.load(bytes)
+  assert.equal(pdf.getPageCount(),2)
+  assert.equal(pdf.catalog.getOrCreateViewerPreferences().getPrintScaling(),PrintScaling.None)
+  assert.deepEqual([pdf.getPage(0).getWidth(),pdf.getPage(0).getHeight()].map(pt=>Math.round(pt*25.4/72)),[210,297])
+  // Orden inverso al de la cola. Ocho azules y un rojo, luego el rojo restante.
+  for (const [pagina,esperado] of [[1,'AAAAAAAAR'],[2,'R--------']]) {
+    const png=execFileSync(process.env.STUDIO_PDFTOPPM || 'pdftoppm',
+      ['-f',String(pagina),'-singlefile','-scale-to','1188','-png','-'],{input:bytes,windowsHide:true,timeout:30000})
+    const {data,info}=await sharp(png).removeAlpha().raw().toBuffer({resolveWithObject:true})
+    const colores=Array.from({length:9},(_,i)=>{
+      const p=PIN.hoja.puesto(i)
+      const x=Math.round((p.x+p.ancho/2)*info.width/PIN.hoja.ancho)
+      const y=Math.round((p.y+p.alto/2)*info.height/PIN.hoja.alto)
+      const k=3*(y*info.width+x)
+      return data[k]-data[k+2]>50 ? 'R' : data[k+2]-data[k]>50 ? 'A' : '-'
+    })
+    assert.equal(colores.join(''),esperado)
+  }
+  assert.equal((await PDFDocument.load(await (await hoja([item(uno,20),item(dos,20)])).arrayBuffer())).getPageCount(),5)
+  await db.query("UPDATE mascotas SET nombre='Luna' WHERE id_mascota=$1",[a.mascota])
+  assert.equal((await hoja(seleccion)).status,409)
+  assert.equal((await ver(a)).estado,'PENDIENTE')
+  await a.recibir([foto(a.servicio,a.id,1)])
+  assert.equal((await ver(a)).ajustes,null)
+  assert.equal(await procesar(),1)
+  assert.equal((await ver(a)).nombre,'Luna')
+  descargar.mock.resetCalls()
+  for (const urls of [[a.url,foto(a.servicio,a.id,1)],[b.url]]) {
+    await a.recibir(urls)
+    assert.equal(await procesar(),1)
+    assert.equal((await ver(a)).estado,'BLOQUEADO')
+  }
+  assert.equal(descargar.mock.callCount(),0)
+  await db.query("UPDATE servicio_recordatorios SET estado='NA' WHERE id=$1",[b.id])
+  assert.equal((await hoja([item(dos)])).status,409)
 })
 
 test('Un corte puede resolverse con una carga posterior de la mascota. El editor conserva el origen y permite restaurarlo', {

@@ -5,6 +5,7 @@ const productos = {
   photobook: ['photobook', 'photobooks'],
   postales: ['pedido de postales', 'pedidos de postales'],
   afiche: ['afiche', 'afiches'],
+  pin: ['pedido de pines Esperanza', 'pedidos de pines Esperanza'],
 }
 const tipos = Object.keys(productos)
 const campos = ['generados', 'revision', 'aprobados', 'errores', 'bloqueados']
@@ -109,7 +110,8 @@ function narrar(t, presentes, detalle) {
     const p = detalle.activos[0]
     const razon = ['un error','un bloqueo','una alerta de revisión','una revisión'][prioridad(p)]
     tareas.push(n === 1 ? 'Un pedido sigue pendiente.' : n+' pedidos siguen pendientes.')
-    tareas.push('Empieza por '+razon+' en la cola de '+(p.clave === 'postales' ? 'postales' : productos[p.clave][0])+'.')
+    const cola = productos[p.clave][0].replace(/^pedido de /, '')
+    tareas.push('Empieza por '+razon+' en la cola de '+cola+'.')
   }
   // La voz del dispositivo solo recibe cantidades y nombres de productos.
   const postales = presentes.find(p => p.clave === 'postales')?.datos.copias

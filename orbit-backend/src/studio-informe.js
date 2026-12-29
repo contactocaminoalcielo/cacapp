@@ -1,3 +1,5 @@
+import { SQL_PIN } from './impresos/tipo-pin.js'
+
 // Un único corte de Bogotá, con la situación actual aparte. Una aprobación
 // posterior a las seis no cambia lo que el taller dejó para revisar.
 const CONSULTA = `
@@ -14,7 +16,9 @@ const CONSULTA = `
     SELECT 'altar', item, numero, generado_en, estado, aprobado_en, duracion_ms, informe, motivo, NULL
       FROM public.studio_altares WHERE actualizado >= (SELECT desde FROM turno)
     UNION ALL
-    SELECT CASE WHEN concat_ws(' ',r.nombre,r.nombre_cliente) ~* '\\mpostal(es)?\\M' THEN 'postales' ELSE 'afiche' END,
+    SELECT CASE WHEN ${SQL_PIN} THEN 'pin'
+                WHEN concat_ws(' ',r.nombre,r.nombre_cliente) ~* '\\mpostal(es)?\\M' THEN 'postales'
+                ELSE 'afiche' END,
            i.item, i.numero, i.actualizado, i.estado, i.aprobado_en, i.duracion_ms, i.informe, i.motivo, NULL
       FROM public.studio_impresos i
       JOIN public.servicio_recordatorios sr ON sr.id=i.item
@@ -89,7 +93,7 @@ function avisosDe(fila) {
 export async function informeNoche(db, ahora = null) {
   const {rows} = await db.query(CONSULTA,[ahora])
   const {desde,hasta} = rows[0]
-  const piezas = ['altar','memopet','photobook','postales','afiche'].map(clave=>({
+  const piezas = ['altar','memopet','photobook','postales','afiche','pin'].map(clave=>({
     clave, generados:0, revision:0, aprobados:0, errores:0, bloqueados:0,
     copias:0, medidos:0, tiempoMs:0, promedioMs:null, conAvisos:0, recuperados:0,
   }))

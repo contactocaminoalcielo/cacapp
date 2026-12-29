@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, ArrowRight, BookOpen, ChevronDown, ChevronRight, Frame, Heart, Mail, MoonStar, PanelTop, RefreshCw, Square, Volume2 } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BookOpen, ChevronDown, ChevronRight, Frame, Heart, Mail, MoonStar, PanelTop, PawPrint, RefreshCw, Square, Volume2 } from 'lucide-react'
 import { orbitApi } from '@/lib/orbitApi'
 import { compartirLectura, sondearVisible } from '@/lib/sondeos'
 import { PIEZAS } from '@/lib/studio'
@@ -7,7 +7,7 @@ import clara from './Clara.svg'
 import { demoraCierre, duracionInforme, prepararInforme } from './informeNocturno.mjs'
 
 const fecha = new Intl.DateTimeFormat('es-CO', { timeZone:'America/Bogota', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', hourCycle:'h23' })
-const iconos = { altar:Frame, memopet:Heart, photobook:BookOpen, postales:Mail, afiche:PanelTop }
+const iconos = { altar:Frame, memopet:Heart, photobook:BookOpen, postales:Mail, afiche:PanelTop, pin:PawPrint }
 
 // Leer solo el resumen agregado, con una voz local y por solicitud del usuario.
 function Escuchar({ texto }) {

@@ -6,19 +6,23 @@ import { tituloPrueba } from './estadoPrueba.js'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { afiche, postales } from '../../../orbit-backend/pdf/impresos/plantillas.json'
+import { PIN } from '../../../orbit-backend/src/impresos/pin.js'
 
 const base = '/studio/impresos/'
-export const esImpreso = clave => clave==='postales' || clave==='afiche'
+export const esImpreso = clave => clave==='postales' || clave==='afiche' || clave==='pin'
 const posiciones = {
+  pin:['Retrato'],
   afiche:['Centro','Arriba izquierda','Arriba derecha','Lado izquierdo','Lado derecho','Corazón'],
   postales:['Postal izquierda','Postal derecha'],
 }
 const instrucciones = {
+  pin:'A4 vertical, al 100 %, sin ajustar a la página.',
   afiche:'Papel de 29,7 × 43 cm, una cara. Imprime al 100 %.',
   postales:'A3 a doble cara, al 100 %. Voltea por el borde largo.',
 }
+const posicionesNombre = {auto:'Automática', abajo:'Abajo', arriba:'Arriba', izquierda:'Izquierda', derecha:'Derecha'}
 const archivo = (p,tipo) => base+p.id+'/'+tipo+'?version='+p.version
-const titulo = p => p.pieza==='postales' ? 'Postales' : 'Afiche'
+const titulo = p => ({pin:'Pin Esperanza',postales:'Postales',afiche:'Afiche'})[p.pieza]
 const cantidad = n => n===1 ? '1 pareja' : n+' parejas'
 function nombreFoto(indice,sustitucion) {
   if (!sustitucion) return 'Foto '+(indice+1)
@@ -252,14 +256,16 @@ function Editor({pieza,urls,guardar,cancelar,ocupado,actualizar}) {
       cambiar(inicial(destino))
     }
   }
-  const marco = fondo ? postales.plantillas[fondo==='marmol' ? 1 : 0] : afiche.fotos[pos]
+  const pin = pieza.pieza==='pin'
+  const marco = pin ? PIN.marco : fondo ? postales.plantillas[fondo==='marmol' ? 1 : 0] : afiche.fotos[pos]
   return <fieldset disabled={ocupado} className="grid min-w-0 gap-4 md:grid-cols-[1.2fr_1fr]">
     <div className="min-w-0 space-y-3">
+      {pin ? <p className="font-bold text-[#0B1D4F]">Foto elegida por la familia</p> :
       <div className="flex flex-wrap gap-2" role="group" aria-label="Posición en la plantilla">
         {nombres.map((nombre,i)=><button key={nombre} type="button" aria-pressed={pos===i}
           className="min-h-11 cursor-pointer rounded-xl bg-slate-100 px-3 text-xs font-bold text-slate-700 aria-pressed:bg-[#0B1D4F] aria-pressed:text-white"
           onClick={()=>elegir(i)}>{nombre} · {etiqueta(fotos[i].indice)}</button>)}
-      </div>
+      </div>}
       <figure className="rounded-xl bg-slate-100 p-4">
         {sustitucion && !usarOriginal
           ? <Reemplazo key={actual.indice} pieza={pieza} marco={marco} ajuste={actual} actualizar={actualizar}/>
@@ -275,7 +281,7 @@ function Editor({pieza,urls,guardar,cancelar,ocupado,actualizar}) {
           Usar la foto original {actual.indice+1}{fotos.filter(f=>f.indice===actual.indice).length>1 && ' en todas sus posiciones'}
         </label>
       </div>}
-      <div className={fondo ? 'grid gap-2 sm:grid-cols-2' : 'grid gap-2'}>
+      {!pin && <div className={fondo ? 'grid gap-2 sm:grid-cols-2' : 'grid gap-2'}>
         <label>Imagen de origen
           <select className={select} value={'foto-'+actual.indice} onChange={e=>elegirFoto(e.target.value)}>
             <option value={'foto-'+actual.indice}>{etiqueta(actual.indice)}</option>
@@ -295,9 +301,14 @@ function Editor({pieza,urls,guardar,cancelar,ocupado,actualizar}) {
             <option value="dorado">Dorado</option><option value="marmol">Mármol</option>
           </select>
         </label>}
-      </div>
+      </div>}
     </div>
     <div className="min-w-0 space-y-2">
+      {pin && <label className="block font-bold text-[#0B1D4F]">Posición del nombre
+        <select className={select+' mt-1 font-normal'} value={actual.posicion || 'auto'} onChange={e=>cambiar({posicion:e.target.value})}>
+          {Object.entries(posicionesNombre).map(([k,nombre])=><option key={k} value={k}>{nombre}</option>)}
+        </select>
+      </label>}
       <label className="block font-bold text-[#0B1D4F]">Encuadre
         <select className={select+' mt-1 font-normal'} value={actual.modo} onChange={e=>cambiar({modo:e.target.value})}>
           <option value="auto">Automático</option><option value="completa">Foto completa</option><option value="manual">Manual</option>
@@ -346,6 +357,8 @@ function Informe({pieza}) {
 
 export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,puedeImprimir=!soloLectura}) {
   const {id,version,estado,nombre} = pieza
+  const pin = pieza.pieza==='pin'
+  const ajustar = pin ? 'Ajustar foto' : 'Ajustar fotos'
   const [error,setError] = useState('')
   const [ocupado,setOcupado] = useState(false)
   const [edicionActiva,setEditar] = useState(false)
@@ -358,7 +371,8 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,p
   const {opciones,revisionEncuadre=0} = pieza.informe?.find(a=>a.clave==='curador') || {}
   const puedeReencuadrar = estado==='REVISION' && !pieza.ajustes
   const conReemplazos = pieza.encuadres?.some(e=>e.sustitucion)
-  const urls = fila?.imagenes_cliente_urls?.filter(Boolean) || []
+  const listaFotos = fila?.imagenes_cliente_urls?.filter(Boolean) || []
+  const urls = pin ? [...new Set(listaFotos)] : listaFotos
   if (!urls.length && fila?.imagen_cliente_url) urls.push(fila.imagen_cliente_url)
   useEffect(()=>{
     if (!lista) return
@@ -387,13 +401,13 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,p
     } finally { setOcupado(false) }
   }
   return <Modal open maxWidth="max-w-5xl" onClose={cerrar}
-    title={<span className="break-words">{titulo(pieza)} de {nombre || 'la mascota'} · {editar ? 'Ajustar fotos' : tituloPrueba(pieza.pieza, estado, soloLectura)}</span>}>
+    title={<span className="break-words">{titulo(pieza)} de {nombre || 'la mascota'} · {editar ? ajustar : tituloPrueba(pieza.pieza, estado, soloLectura)}</span>}>
     <div className="space-y-4 text-sm text-slate-700">
       {pieza.motivo && <p role="alert" className="text-amber-900">{pieza.motivo}</p>}
       {['EN_COLA','PENDIENTE','GENERANDO'].includes(estado) &&
         <p role="status">Orbit está preparando las fotos y el PDF. Puedes cerrar esta ventana y volver a la cola.</p>}
       {!soloLectura && ['ERROR','BLOQUEADO','PAUSADO'].includes(estado) && <Button type="button" className="min-h-11" disabled={ocupado} onClick={()=>accion('generar')}>
-        <RefreshCw size={16}/>{version ? 'Volver a generar' : 'Generar PDF'}
+        <RefreshCw size={16}/>{pin && estado==='BLOQUEADO' && pieza.ajustes ? 'Restablecer y volver a generar' : version ? 'Volver a generar' : 'Generar PDF'}
       </Button>}
       {lista && (editar ? <Editor pieza={pieza} urls={urls} guardar={a=>accion('generar',a)} cancelar={()=>setEditar(false)} ocupado={ocupado} actualizar={actualizar}/> :
         <div className="grid items-start gap-5 md:grid-cols-[1.35fr_1fr]">
@@ -411,9 +425,12 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,p
             </button> : <p role="status">Cargando prueba…</p>}
           </div>
           <div className="min-w-0 space-y-3">
-            <h3 className="text-base font-bold text-[#0B1D4F]">{pieza.fondo
+            <h3 className="text-base font-bold text-[#0B1D4F]">{pin
+              ? pieza.cantidad+(pieza.cantidad===1 ? ' pin' : ' pines')+' · Foto elegida por la familia'
+              : pieza.fondo
               ? cantidad(pieza.cantidad)+' · '+(pieza.fondo==='marmol' ? 'Mármol' : 'Dorado')+' · Frente y reverso'
               : pieza.cantidad+(pieza.cantidad===1 ? ' afiche' : ' afiches')+' · 29,7 × 43 cm'}</h3>
+            {pin && <p>Posición del nombre · <strong>{posicionesNombre[pieza.encuadres[0].posicion]}</strong></p>}
             {opciones>1 && <p className="text-sm text-slate-700">
               El equipo comparó {opciones} distribuciones para elegir la posición de cada foto.
             </p>}
@@ -447,14 +464,14 @@ export function RevisarImpreso({pieza,fila,actualizar,cerrar,soloLectura=false,p
             </div>
             {puedeImprimir && estado==='APROBADO' && <Descargar pieza={pieza} actualizar={actualizar}/>}
             {!soloLectura && estado==='REVISION' && <>
-              <p>Comprueba el nombre, el rostro y las orejas en cada foto antes de aprobar.</p>
+              <p>{pin ? 'Comprueba el nombre y que el rostro y las orejas queden dentro del marco.' : 'Comprueba el nombre, el rostro y las orejas en cada foto antes de aprobar.'}</p>
               {puedeReencuadrar && <Button type="button" className="h-auto min-h-11 w-full whitespace-normal"
                 disabled={ocupado} variant="secondary" onClick={()=>accion('generar')}>
                 <RefreshCw size={16}/>{revisionEncuadre<4 ? 'Reencuadrar con los agentes' : 'Generar otra prueba con los agentes'}
               </Button>}
               <div className="flex flex-wrap gap-2">
                 <Button type="button" disabled={ocupado || !imagen || urls.length!==pieza.recibidas} onClick={()=>setEditar(true)}
-                  variant="secondary" className="min-h-11 grow"><SlidersHorizontal size={16}/>Ajustar fotos</Button>
+                  variant="secondary" className="min-h-11 grow"><SlidersHorizontal size={16}/>{ajustar}</Button>
                 <Button type="button" disabled={ocupado || !imagen} onClick={()=>accion('aprobar')} className="min-h-11 grow">
                   <CheckCircle2 size={16}/>Aprobar para imprimir
                 </Button>
