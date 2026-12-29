@@ -33,11 +33,14 @@ def process(folder,usadas):
     for i,digest in enumerate(p['hashes']):
         f=inspect_image(folder/f'{i}.img')
         if f['hash']!=digest:raise ValueError('Cambió un original.')
-        if min(f['width'],f['height'])<600:p['warnings'].append(f'Foto {i+1} de resolución baja.')
         if any(x['hash']==digest for x in p['photos']):p['warnings'].append(f'La familia repitió la foto {i+1}.')
         p['photos'].append(f)
     p['seleccionarYoutube']=RETRATO not in usadas
     prepare(folder,p)
+    usadas_album={i for i, in p['albumSeguro']} if p.get('albumSeguro') else set(range(1,len(p['photos'])+1))
+    for i,f in enumerate(p['photos'],1):
+        if i in usadas_album and min(f['width'],f['height'])<600:
+            p['warnings'].append(f'Foto {i} de resolución baja.')
     p['team'].extend(equipo(usadas))
     if RETRATO in usadas:
         p.update(character='paisaje',privateOnly=True)

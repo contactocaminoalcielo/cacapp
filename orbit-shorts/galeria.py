@@ -15,10 +15,15 @@ if [hashlib.sha256(f.read_bytes()).hexdigest() for f in paths]!=D['hashes']:rais
 plan=None
 if '--seleccion' in sys.argv and not D.get('rescateAnterior'):
  sys.path.insert(0,str(R.parent/'estudio_video'))
- from vision_local import inspect
- from montaje_youtube import seleccion_youtube
- # El indicador de persona no depende de la especie. Calidad valida la especie registrada.
- plan=seleccion_youtube('SHORT',[inspect(f,None) for f in paths])
+ from vision_local import inspect,SPECIES
+ from montaje_youtube import seleccion_youtube,evaluar_foto,toma_retrato
+ especie=SPECIES.get((D.get('species') or '').strip().lower())
+ lecturas=[inspect(f,especie) for f in paths]
+ if especie is not None:
+  lecturas=[evaluar_foto(f,especie,r,'SHORT') for f,r in zip(paths,lecturas)]
+ plan=seleccion_youtube('SHORT',lecturas,retrato_unico=especie is not None and D.get('retratoUnico') is True)
+unico=bool(plan and len({p for cuadro in plan for p in cuadro})==1)
+if D.get('retratoUnico') and not unico:raise ValueError('Revisar autorización y selección del retrato')
 
 def retrato(path):
  with Image.open(path) as img:
@@ -44,7 +49,9 @@ def diptico(a,b):
   fondo[y:y+alto,x:x+ancho]=cv.resize(im,(ancho,alto),interpolation=cv.INTER_AREA if k<1 else cv.INTER_CUBIC)
  return fondo
 
-if plan:
+if unico:
+ photos=[retrato(paths[plan[0][0]-1])]*3
+elif plan:
  photos=[retrato(paths[i-1]) for i, in plan[:2]]
  photos.append(diptico(*photos))
 else:photos=[retrato(path) for path in paths]
@@ -147,10 +154,39 @@ def picture(img,i):
  return [tile,cv.resize(tile,None,fx=.5,fy=.5,interpolation=cv.INTER_AREA),cv.resize(tile,None,fx=.25,fy=.25,interpolation=cv.INTER_AREA)],ww/720,hh/720,w,h
 art=[picture(img,i) for i,img in enumerate(photos)]
 cap=cv.VideoCapture(str(R/'sala.mp4'),cv.CAP_FFMPEG,[cv.CAP_PROP_N_THREADS,2])
+class Recorrido:
+ def __init__(self):
+  self.i=-1
+  self.previa=self.actual=self.cierre=None
+  self.obra=0
+ def fondo(self,tiempo):
+  # Avanzar sin reiniciar el decodificador. Interpolar solo la sala sin fotos.
+  pos=round((tiempo+6)*F,7)
+  while self.i<min(575,int(pos)+1):
+   self.previa=self.actual
+   ok,self.actual=cap.read()
+   if not ok:raise RuntimeError('Escenario incompleto')
+   self.i+=1
+  mezcla=self.i-pos
+  return cv.addWeighted(self.previa,mezcla,self.actual,1-mezcla,0)
+ def unir(self,im,indice,t):
+  if indice!=self.obra:self.obra=indice
+  inicio=(-6,5.3,9.5)[indice]
+  if indice and t-inicio<.28 and self.cierre is not None:
+   a=smooth((t-inicio)/.28)
+   return cv.addWeighted(self.cierre,1-a,im,a,0)
+  self.cierre=im
+  return im
+recorrido=Recorrido()
 def frame(t):
- ok,im=cap.read()
- if not ok:raise RuntimeError('Escenario incompleto')
- x,y,z,tx,ty=pose(t)
+ if unico:
+  indice,instante=toma_retrato(t)
+  im=recorrido.fondo(instante)
+ else:
+  instante=t
+  ok,im=cap.read()
+  if not ok:raise RuntimeError('Escenario incompleto')
+ x,y,z,tx,ty=pose(instante)
  eye=np.array([x,y,z])
  f=np.array([tx,ty,0.])-eye;f/=np.linalg.norm(f)
  right=np.cross(f,[0,1,0]);right/=np.linalg.norm(right)
@@ -160,6 +196,7 @@ def frame(t):
   view=(np.array(pts)-eye)@mat
   return view[:,:2]*(H*.935/view[:,2:])+[W/2,H/2]
  for i,(pyramid,w,h,pw,ph) in enumerate(art):
+  if unico and i!=indice:continue
   if z>4.4 and abs(tx-3*i)>1.5:continue
   a,b=3*i-w,3*i+w
   top,bot=1.96+h,1.96-h-300/720
@@ -192,17 +229,17 @@ def frame(t):
   if t<4:
    text(im,'La pequeña galería',704,83,'GARAIT',alpha=a)
    fit(im,'de '+name,907,184,'GARA',alpha=a)
-   text(im,'D O S   R E T R A T O S' if plan else 'T R E S   R E T R A T O S',1120,31,'arial',alpha=a)
+   text(im,'U N   R E T R A T O' if unico else 'D O S   R E T R A T O S' if plan else 'T R E S   R E T R A T O S',1120,31,'arial',alpha=a)
   else:
    fit(im,final_text[0],789,99,'GARAIT',alpha=a)
    fit(im,final_text[1],939,135,'GARAIT',alpha=a)
    logo(im,1258,252,alpha=a)
- return im
+ return recorrido.unir(im,indice,t) if unico else im
 
 if '--muestra' in sys.argv:
  shots=[]
  for i in [48,144,268,343,446,540]:
-  cap.set(cv.CAP_PROP_POS_FRAMES,i)
+  if not unico:cap.set(cv.CAP_PROP_POS_FRAMES,i)
   shots.append(cv.resize(frame(i/F-6),(225,400),interpolation=cv.INTER_AREA))
  cv.imwrite(str(job/'muestra2.jpg'),np.hstack(shots))
  sys.exit()

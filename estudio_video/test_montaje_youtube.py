@@ -2,7 +2,7 @@ import itertools,sys,unittest,tempfile
 from pathlib import Path
 from unittest.mock import patch
 from PIL import Image
-from montaje_youtube import seleccion_youtube,sello_montaje
+from montaje_youtube import seleccion_youtube,sello_montaje,evaluar_foto,problema_imagen,toma_retrato
 from vision_local import profile
 from direccion import plan,verify,imagen_album,retrato_album
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'orbit-backend'/'calidad'))
@@ -35,7 +35,8 @@ class MontajeYoutube(unittest.TestCase):
         fotos=lecturas(True,True,False,False,False)
         fotos[0].update(rgb=[245]*3)
         fotos[1].update(match=False)
-        with patch('vision_local.inspect',side_effect=fotos):profile(Path('.'),p)
+        with patch('vision_local.inspect',side_effect=fotos),patch('montaje_youtube.problema_imagen',return_value=None):
+            profile(Path('.'),p)
         return p
 
     def test_album_conserva_paginas_y_dedicatorias(self):
@@ -79,6 +80,60 @@ class MontajeYoutube(unittest.TestCase):
             self.assertNotIn('albumSeguro',p)
             self.assertTrue(p['privateOnly'])
 
+    def test_separar_fotos_sin_aportar_rasgos(self):
+        datos=lecturas(False,False,True,False,False)
+        datos[0].update(match=False,animals=2,rgb=[200,200,200])
+        p=dict(photos=[{}]*5,warnings=[],species='perro',automatic=True,seleccionarYoutube=True,team=[])
+        with patch('vision_local.inspect',side_effect=datos),patch('montaje_youtube.problema_imagen',return_value=None):
+            profile(Path('.'),p)
+        self.assertEqual(p['albumSeguro'],[[2],[4],[5],[4],[2]])
+        for i in (0,2):
+            self.assertNotIn('rgb',p['direction']['evidence'][i])
+            self.assertNotIn('box',p['direction']['evidence'][i])
+        self.assertEqual(p['direction']['matches'],3)
+
+    def test_un_retrato_solo_en_short_autorizado(self):
+        for pos in range(3):
+            fotos=lecturas(*(i!=pos for i in range(3)))
+            self.assertIsNone(seleccion_youtube('SHORT',fotos))
+            self.assertIsNone(seleccion_youtube('SHORT',fotos,retrato_unico='true'))
+            self.assertEqual(seleccion_youtube('SHORT',fotos,retrato_unico=True),[[pos+1]]*3)
+        self.assertIsNone(seleccion_youtube('VIDEO',lecturas(False,False,True,True,True),retrato_unico=True))
+        self.assertIsNone(seleccion_youtube('SHORT',lecturas(True,True,True),retrato_unico=True))
+        camara=[toma_retrato(i/24-6) for i in range(576)]
+        self.assertEqual({i for i,t in camara},{0,1,2})
+        self.assertTrue(all(-6<=t<18 for _,t in camara))
+        self.assertTrue(all(b[1]>a[1] for a,b in zip(camara,camara[1:])))
+
+    def test_controles_compartidos_y_minimos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            foto=Path(tmp)/'foto.png'
+            Image.new('RGB',(660,660),'gray').save(foto)
+            self.assertIn('nitidez',problema_imagen(foto))
+            regs=lecturas(False,False,False)
+            regs[0]=evaluar_foto(foto,16,regs[0],'SHORT')
+            self.assertEqual(seleccion_youtube('SHORT',regs),[[2],[3],[2,3]])
+            regs[2]=evaluar_foto(foto,16,dict(regs[2],portrait=True),'SHORT')
+            self.assertIsNone(seleccion_youtube('SHORT',regs))
+            Image.effect_noise((520,520),64).convert('RGB').save(foto)
+            self.assertIsNone(problema_imagen(foto))
+            self.assertIn('Resolución',problema_imagen(foto,600))
+
+    def test_calidad_detecta_si_el_montaje_omite_la_foto_equivocada(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fotos=[Path(tmp)/f'{i}.png' for i in range(3)]
+            for f in fotos:Image.effect_noise((610,610),60).convert('RGB').save(f)
+            Image.new('RGB',(610,610),'white').save(fotos[1])
+            def evaluar(plan):
+                datos=dict(kind='SHORT',species='perro',file='video',photos=[str(f) for f in fotos],
+                           montaje=sello_montaje('SHORT',plan,['x','y','z'],'mp4'),hashes=['x','y','z'],digest='mp4')
+                with patch('control.media',return_value=None),patch('control.inspect',side_effect=lecturas(False,False,False)):
+                    return control.check(datos)
+            self.assertIsNone(evaluar([[1],[3],[1,3]]))
+            self.assertTrue(evaluar([[1],[2],[1,2]]))
+            Image.new('RGB',(610,610),'gray').save(fotos[0])
+            self.assertTrue(evaluar([[1],[3],[1,3]]))
+
     def test_calidad_recalcula_y_no_acepta_un_mapa_distinto(self):
         with tempfile.TemporaryDirectory() as tmp:
             ruta=Path(tmp)/'prueba.png'
@@ -102,6 +157,11 @@ class MontajeYoutube(unittest.TestCase):
             self.assertIn('especie',revisar(None,sin_mascota,personas=True))
             self.assertTrue(revisar(s,lecturas(False,True,False)))
             self.assertTrue(revisar(s,lecturas(True,True,False)))
+            uno=sello_montaje('SHORT',[[3],[3],[3]],hashes,'mp4')
+            self.assertTrue(revisar(uno,lecturas(True,True,False)))
+            self.assertIsNone(revisar(uno,lecturas(True,True,False),retratoUnico=True))
+            self.assertTrue(revisar(uno,lecturas(True,False,True),retratoUnico=True))
+            self.assertTrue(revisar(uno,lecturas(True,True,True),retratoUnico=True))
             self.assertTrue(revisar(s,digest='otro'))
             self.assertTrue(revisar(s,hashes=hashes[::-1]))
             self.assertTrue(revisar(s,kind='MEMORIAL'))

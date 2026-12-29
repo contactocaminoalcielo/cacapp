@@ -4,10 +4,8 @@ from pathlib import Path
 sys.path.insert(0,'/app/estudio_video')
 from vision_local import inspect, SPECIES, segunda_lectura
 from motor import photo
-from montaje_youtube import seleccion_youtube,sello_montaje
-from PIL import Image,ImageOps
+from montaje_youtube import seleccion_youtube,sello_montaje,evaluar_foto,problema_imagen
 import numpy as np
-import cv2 as cv
 
 def media(file,kind):
     streams=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',file],timeout=30))['streams']
@@ -36,23 +34,20 @@ def check(data):
     if montaje is not None:
         if data['kind'] not in ('VIDEO','SHORT'):return 'Montaje no permitido'
         # La evidencia se recalcula sobre TODOS los originales descargados y verificados.
-        lectura=[inspect(Path(file),expected) for file in data['photos']]
-        plan=seleccion_youtube(data['kind'],lectura)
+        lectura=[evaluar_foto(Path(file),expected,inspect(Path(file),expected),data['kind']) for file in data['photos']]
+        plan=seleccion_youtube(data['kind'],lectura,retrato_unico=data.get('retratoUnico') is True)
         if not plan or montaje!=sello_montaje(data['kind'],plan,data['hashes'],data['digest']):
             return 'La selección de fotos no corresponde al corte'
         usadas={pos for cuadro in plan for pos in cuadro}
     for i,file in enumerate(data['photos']):
         if lectura is not None and i+1 not in usadas:continue
-        with Image.open(file) as im:
-            if im.width*im.height>65000000 or min(im.size)<420:return 'Resolución del original fuera de rango'
-            img=np.array(ImageOps.exif_transpose(im).convert('L').copy())
-            img=cv.resize(img,(512,512),interpolation=cv.INTER_AREA)
-            if cv.Laplacian(img,cv.CV_64F).var()<16 or img.std()<12:return 'Comprobar nitidez y exposición'
-            if cv.QRCodeDetector().detect(img)[0]:return 'Posible código visible en la imagen'
+        if lectura is None:
+            problema=problema_imagen(file)
+            if problema:return problema
         r=lectura[i] if lectura is not None else inspect(Path(file),expected)
-        if not r['people'] and not r['portrait'] and r.get('confidence',0)<.70:
+        if lectura is None and not r['people'] and not r['portrait'] and r.get('confidence',0)<.70:
             r=segunda_lectura(photo(Path(file)),expected,r)
-            if r.get('second'):data['segundas']=data.get('segundas',0)+1
+        if r.get('second'):data['segundas']=data.get('segundas',0)+1
         if r['people'] and data.get('personas') is not True:return 'Posible persona en la foto '+str(i+1)
         if r['portrait'] or not r['match'] or r.get('confidence',0)<.70:return 'Revisar especie, encuadre o número de mascotas en la foto '+str(i+1)
     return None

@@ -101,7 +101,15 @@ async function control(d,o){
       photos.push(name);bytes.push(data)
     }
     if(!originalesValidos(bytes,hashes))return motivos.fuente
-    const check=await analizar({file,kind:d.tipo,photos,species:d.especie||'',montaje:r.montaje,hashes,digest:r.digest,
+    // La excepción de un retrato se concede por corte, separada del permiso familiar.
+    let retratoUnico=false
+    if(d.tipo==='SHORT' && r.montaje && new Set(r.montaje.plan.flat()).size===1){
+      const alcance=await read('/shorts/'+sel.id+'/retrato-autorizado.json')
+      if(!d.permiso||d.visibilidad!=='public'||alcance?.permiso!==d.permiso||
+          alcance.item!==d.item||alcance.digest!==r.digest||alcance.id!==sel.id)return motivos.calidad
+      retratoUnico=true
+    }
+    const check=await analizar({file,kind:d.tipo,photos,species:d.especie||'',montaje:r.montaje,hashes,digest:r.digest,retratoUnico,
       // Instagram sigue sin personas: es lo que acepta la familia para el memorial.
       personas:d.tipo!=='MEMORIAL'&&d.personas===true})
     o.segundas=check.segundas||0
@@ -143,7 +151,8 @@ async function guardar(d,o,url,uploadStarted){
         publicado_auto=true,aprobado_en=now(),publicado_en=now(),updated_at=now(),control_auto=excluded.control_auto
        WHERE p.estado='PENDIENTE' AND p.url_publica IS NULL`,[d.servicio_id,d.tipo,d.mascota,url,evidencia])
       if(!r.rowCount)throw Error('ocupado')
-      const nota=o.r.montaje?' Montaje con '+new Set(o.r.montaje.plan.flat()).size+' fotos sin alerta de personas.':''
+      const n=o.r.montaje?new Set(o.r.montaje.plan.flat()).size:0
+      const nota=n===1?' Retrato único verificado sin alerta de personas.':n?' Montaje con '+n+' fotos sin alerta de personas.':''
       await estado(d,o.corte,'PUBLICADO','YouTube '+(d.visibilidad==='public'?'público':'oculto')+' verificado.'+nota+' Entrega pendiente de confirmación.',db)
     }else{
       const r=await db.query(`UPDATE public.piezas_digitales SET estado='APROBADO',aprobado_en=now(),aprobado_por=NULL,

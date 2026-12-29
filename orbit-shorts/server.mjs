@@ -59,7 +59,12 @@ async function create(p,manual=false,rescate=false){
   }
   const current=(await rows()).find(x=>x.id===p.id&&x.ok)
   if(!current)throw Error('cambio')
-  await fs.writeFile(d+'entrada.tmp',JSON.stringify({id:p.id,lote:sha(p.service),fecha:+new Date(p.received),name:p.name,qualities:p.qualities,hashes,version,rescateAnterior:rescate}))
+  // Obtener la especie al encolar sin alterar los identificadores de cortes anteriores.
+  const {rows:[pet]}=await pool.query(`SELECT esp.nombre species FROM public.servicios s
+    JOIN public.mascotas m ON m.id_mascota=s.mascota_id
+    LEFT JOIN public.especies esp ON esp.id=m.especie_id WHERE s.id=$1`,[current.service])
+  if(!pet)throw Error('cambio')
+  await fs.writeFile(d+'entrada.tmp',JSON.stringify({id:p.id,lote:sha(p.service),fecha:+new Date(p.received),name:p.name,species:pet.species,qualities:p.qualities,hashes,version,rescateAnterior:rescate}))
   for(const f of ['cancelar','resultado.json'])await fs.rm(d+f,{force:true})
   await fs.rename(d+'entrada.tmp',d+'entrada.json')
   problems.delete(p.id)

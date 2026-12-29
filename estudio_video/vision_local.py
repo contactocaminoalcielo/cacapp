@@ -2,7 +2,7 @@
 from functools import lru_cache
 from pelicula import RUNTIME, np, cv
 from motor import photo, sha
-from montaje_youtube import seleccion_youtube
+from montaje_youtube import seleccion_youtube, evaluar_foto
 
 MODEL='c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063'
 SPECIES={'perro':16,'canino':16,'gato':15,'felino':15}
@@ -101,14 +101,19 @@ def profile(folder,p):
     evidence=[inspect(folder/f'{i}.img',species) for i in range(len(p['photos']))]
     p.pop('albumSeguro',None)
     activado=p.get('seleccionarYoutube') and p.get('automatic') and not p.get('privateOnly') and not p.get('rescateAnterior')
-    plan=seleccion_youtube('VIDEO',evidence) if activado else None
+    plan=None
+    if activado and species is not None:
+        medidas=[evaluar_foto(folder/f'{i}.img',species,r,'VIDEO') for i,r in enumerate(evidence)]
+        plan=seleccion_youtube('VIDEO',medidas)
     visibles=evidence
     if plan:
         p['albumSeguro']=plan
         # Mantener índices originales. Las omitidas no aportan color, rostro ni geometría.
-        evidence=[dict(people=True,portrait=r['portrait'],match=False,animals=-1) if r['people'] else r for r in evidence]
-        visibles=[e for e in evidence if not e['people']]
-        p['team'].append(dict(role='Montaje',decision='Páginas sin posibles personas · '+' / '.join(str(i) for i, in plan)))
+        indices={i-1 for i, in plan}
+        evidence=[r if i in indices else dict(people=r['people'],portrait=r['portrait'],match=False,animals=-1)
+                  for i,r in enumerate(medidas)]
+        visibles=[evidence[i] for i in sorted(indices)]
+        p['team'].append(dict(role='Montaje',decision='Páginas con fotos aptas · '+' / '.join(str(i) for i, in plan)))
     samples=[f['rgb'] for f in visibles if 'rgb' in f]
     matched=sum(f['match'] for f in visibles)
     # Una persona no retiene el corte. Calidad decide según lo que aceptó la familia.
