@@ -62,9 +62,12 @@ CREATE TABLE solicitud_imagenes_cadena(solicitud_id uuid);
 CREATE TABLE personal(id uuid primary key default gen_random_uuid(), rol_principal_id int, activo boolean);
 CREATE TABLE roles_personal(id int, nombre text);
 CREATE TABLE notificaciones(para_personal_id uuid, tipo text, titulo text, mensaje text, datos jsonb);
-CREATE TABLE _habil(v boolean); INSERT INTO _habil VALUES (true);
-CREATE FUNCTION fn_hoy_bogota() RETURNS date LANGUAGE sql AS $$ SELECT '2026-12-22'::date $$;
-CREATE FUNCTION fn_es_dia_habil(d date) RETURNS boolean LANGUAGE sql AS $$ SELECT v FROM _habil $$;
+CREATE TABLE _hoy(d date); INSERT INTO _hoy VALUES ('2026-12-22');
+CREATE FUNCTION fn_hoy_bogota() RETURNS date LANGUAGE sql AS $$ SELECT d FROM _hoy $$;
+CREATE TABLE festivos(fecha date primary key, nombre text, ausencia_id uuid);
+INSERT INTO festivos VALUES ('2026-12-24','Cierre cargado a mano',NULL);
+INSERT INTO festivos SELECT d::date, 'Ausencia: Vacaciones', gen_random_uuid()
+  FROM generate_series('2026-12-30'::date,'2027-01-11','1 day') d;
 CREATE FUNCTION fn_gen_codigo_fotos() RETURNS text LANGUAGE sql AS $$ SELECT 'abc123' $$;
 INSERT INTO roles_personal VALUES (1,'ADMIN'); INSERT INTO personal(rol_principal_id,activo) VALUES (1,true);
 INSERT INTO planes VALUES (1,'BASICO');
@@ -78,6 +81,8 @@ await pg.exec(fs.readFileSync(new URL('migrations/263_contacto1_imagenes_automat
 const { jobContacto1Imagenes: job } = await import(new URL('orbit-backend/src/jobs/contacto1-imagenes.js', RAIZ))
 const { enviarSolicitud } = await import(new URL('orbit-backend/src/imagenes.js', RAIZ))
 
+const { festivosColombia } = await import(new URL('orbit-backend/src/festivos-colombia.js', RAIZ))
+const hoy = d => q('UPDATE _hoy SET d=$1', [d])
 const cfg = (k, v) => q(`UPDATE config_operativa SET valor=$2::jsonb WHERE modulo='IMAGENES_CONTACTO_1' AND clave=$1`, [k, JSON.stringify(v)])
 const envejecer = tiempo => q(`UPDATE solicitud_imagenes_contactos SET updated_at = now() - $1::interval`, [tiempo])
 const nueva = async ({ fecha = '2026-12-22', estado = 'EN_CUARTO_FRIO', fotos = null, mascota = 1, sol = 'POR_VALIDAR' } = {}) => {
@@ -88,7 +93,7 @@ const nueva = async ({ fecha = '2026-12-22', estado = 'EN_CUARTO_FRIO', fotos = 
 const ver = async id => (await q(`SELECT sol.estado, sol.ultimo_error, sol.intentos, c.estado AS c1, c.automatico
   FROM solicitudes_imagenes sol LEFT JOIN solicitud_imagenes_contactos c ON c.solicitud_id=sol.id AND c.numero=1 WHERE sol.id=$1`, [id])).rows[0]
 const prueba = async (nombre, f) => {
-  t.envios = []; t.modo = 'ok'; t.hora = 10
+  t.envios = []; t.modo = 'ok'; t.hora = 10; await hoy('2026-12-22')
   await pg.exec('TRUNCATE solicitudes_imagenes, solicitud_imagenes_contactos, servicios, notificaciones, solicitud_imagenes_cadena')
   await f(); console.log('ok  ', nombre)
 }
@@ -115,9 +120,25 @@ await prueba('no toca viejas, canceladas, con fotos ni entregadas', async () => 
 await prueba('fuera de horario y en festivo no envía', async () => {
   await nueva()
   for (const h of [8, 18]) { t.hora = h; assert.equal((await job()).motivo, 'fuera_de_horario') }
-  t.hora = 10; await q('UPDATE _habil SET v=false')
-  assert.equal((await job()).motivo, 'no_es_dia_habil'); await q('UPDATE _habil SET v=true')
+  t.hora = 10
+  // A mano, domingo, Navidad; y Año Nuevo y Reyes, que solo figuran como ausencia.
+  for (const d of ['2026-12-24', '2026-12-27', '2026-12-25', '2027-01-01', '2027-01-11']) {
+    await hoy(d); assert.equal((await job()).motivo, 'no_es_dia_habil', d)
+  }
   assert.equal(t.envios.length, 0)
+})
+await prueba('en vacaciones sí envía, de lunes a viernes', async () => {
+  for (const d of ['2026-12-30', '2026-12-31', '2027-01-04', '2027-01-08']) {
+    await nueva(); await hoy(d); assert.equal((await job()).enviados, 1, d)
+  }
+  await nueva(); await hoy('2027-01-02'); assert.equal((await job()).motivo, 'no_es_dia_habil')
+  assert.equal(t.envios.length, 4)
+})
+await prueba('los festivos calculados coinciden con los de la migr. 006', async () => {
+  const sql = fs.readFileSync(new URL('migrations/006_fase5_reportes_grupales.sql', RAIZ), 'utf8')
+  const oficiales = [...sql.matchAll(/^ \('(2026-\d\d-\d\d)'/gm)].map(m => m[1])
+  assert.equal(oficiales.length, 18)
+  assert.deepEqual([...festivosColombia(2026)].sort(), oficiales.sort())
 })
 await prueba('rechazo de Meta: ERROR a la vista, avisa, y para a los 3 intentos', async () => {
   const id = await nueva(); t.modo = 'rechazo'

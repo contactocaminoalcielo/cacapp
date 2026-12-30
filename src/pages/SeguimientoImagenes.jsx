@@ -345,7 +345,7 @@ export default function SeguimientoImagenes() {
             <div className="flex-1 text-[13px] leading-snug" style={{ color: auto.activo ? '#166534' : '#4B5563' }}>
               <strong>Envío automático {auto.activo ? 'encendido' : 'apagado'}.</strong>{' '}
               {auto.activo
-                ? `El enlace sale solo desde las ${horaTexto(auto.hora)} en días hábiles. Si alguno no debe salir, cancélalo antes de esa hora.`
+                ? `El enlace sale solo desde las ${horaTexto(auto.hora)} de lunes a viernes, sin festivos (también en vacaciones). Si alguno no debe salir, cancélalo antes de esa hora.`
                 : 'Los enlaces solo salen cuando alguien los envía desde aquí.'}
               {viejasPorEnviar > 0 && (
                 <div className="mt-1 font-semibold" style={{ color: '#9A5500' }}>

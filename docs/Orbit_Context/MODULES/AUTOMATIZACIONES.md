@@ -33,7 +33,9 @@ persona. Se reintenta solo (3 veces en total, con 1 h de por medio) lo que Meta 
 rechazaba; nunca un corte de red. Vive en su propio módulo de config porque
 `SOLICITUDES_IMAGENES.arranque_desde` ya es el del 2º y 3er contacto. El acuse real se ve en
 `/imagenes` («Le llegó», «No le llegó»). `?dry=1` cuenta lo que saldría sin enviar, aunque esté
-apagado. Prueba: `tests/integracion/contacto1-imagenes/prueba.mjs`.
+apagado. Durante una ausencia (migr. 254) sigue saliendo de lunes a viernes, salvo festivos de ley
+(`festivos-colombia.js`); el 2º y el 3er contacto sí se pausan.
+Prueba: `tests/integracion/contacto1-imagenes/prueba.mjs`.
 
 `aviso_tiempos` (REPORTE ORBIT 2026-11-20) también usa `arranqueAlEncender`. Lo dispara
 `cuarto_frio.fecha_ingreso_real` (NUNCA `fecha_ingreso`, que es la creación del servicio):

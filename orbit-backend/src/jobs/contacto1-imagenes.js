@@ -12,9 +12,15 @@
 // solicitud vuelve a POR_VALIDAR y saldría otra vez a los 10 minutos. Por eso aquí
 // se RESERVA antes el contacto 1 (fila ENVIANDO). Lo que quede reservado pasa a
 // ERROR y solo lo repite una persona.
+//
+// Durante una ausencia (vacaciones, migr. 254) SÍ sale: el portal sigue recibiendo
+// fotos y sin este enlace la familia nueva no tiene cómo mandarlas (David, 30-dic-2026).
+// Por eso no usa fn_es_dia_habil, que cuenta las vacaciones como festivo. El 2º y el
+// 3er contacto sí se callan en vacaciones.
 import { pool, log } from '../db.js'
 import { cargarConfigImagenes } from '../reglas-imagenes.js'
 import { enviarSolicitud } from '../imagenes.js'
+import { esFestivoColombia } from '../festivos-colombia.js'
 
 const MODULO = 'IMAGENES_CONTACTO_1'
 const TAG = '[contacto1-imagenes/job]'
@@ -115,7 +121,10 @@ export async function jobContacto1Imagenes({ dryRun = false } = {}) {
 
     const { rows: [ahora] } = await pool.query(
       `SELECT public.fn_hoy_bogota()::text AS hoy,
-              public.fn_es_dia_habil(public.fn_hoy_bogota()) AS habil,
+              extract(isodow FROM public.fn_hoy_bogota()) < 6
+                AND NOT EXISTS (SELECT 1 FROM public.festivos f
+                                 WHERE f.fecha = public.fn_hoy_bogota()
+                                   AND f.ausencia_id IS NULL) AS habil,
               extract(hour FROM now() AT TIME ZONE 'America/Bogota')::int AS hora`)
     // Apagado no tiene arranque: el ensayo muestra lo que saldría si se enciende hoy.
     const arranque = r.arranque || (dryRun ? ahora.hoy : null)
@@ -137,7 +146,7 @@ export async function jobContacto1Imagenes({ dryRun = false } = {}) {
       for (const c of colgadas) await dejarEnError(c.solicitud_id, INTERRUMPIDO)
       res.interrumpidos = colgadas.length
 
-      const motivo = !ahora.habil ? 'no_es_dia_habil'
+      const motivo = !ahora.habil || esFestivoColombia(ahora.hoy) ? 'no_es_dia_habil'
         : (ahora.hora < r.hora || ahora.hora >= HORA_HASTA) ? 'fuera_de_horario'
         // Es un problema de configuración, no de cada familia: no se marca nada en error.
         : !(config.usar_plantilla === true || config.usar_plantilla === 'true') ? 'sin_plantilla'
