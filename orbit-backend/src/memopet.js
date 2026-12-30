@@ -12,7 +12,7 @@ import { corregirIluminacion, informeIluminacion } from './memopet-iluminacion.j
 import { imprimirMemopet } from './pdf-plantillas/memopet.js'
 
 export { reglasRetrato as reglasMemopet } from './studio-retrato.js'
-export { imprimirLoteMemopets } from './pdf-plantillas/memopet.js'
+export { conMargenDeCorte, imprimirLoteMemopets } from './pdf-plantillas/memopet.js'
 
 export function fuenteMemopet(r, {equipo, humana}, encuadre = 'encuadre-auto-v4') {
   return createHash('sha256').update(JSON.stringify([
@@ -164,7 +164,7 @@ export async function elaborarMemopet(r, {equipo, humana}, deps = {}) {
     (size<10 ? ' Comprueba el tamaño del texto.' : ''),ppp<minimo || size<10)
   const hojas = Math.ceil(r.cantidad/8)
   const copias = r.cantidad === 1 ? '1 copia' : r.cantidad+' copias'
-  evaluar('preprensa',copias+' en '+(hojas === 1 ? '1 hoja' : hojas+' hojas')+' A4. Guía de 70,49 × 57,31 mm. Imprime al 100 %.')
+  evaluar('preprensa',copias+' en '+(hojas === 1 ? '1 hoja' : hojas+' hojas')+' A4. Corte con 2 mm de apoyo alrededor de la abertura de 70,49 × 57,31 mm. Imprime al 100 %.')
   const revision = humana || informe.some(a => a.revisar)
   const original=encuadre.extension ? await sharp(referencia).resize(1152,1152,{fit:'inside',withoutEnlargement:true})
     .jpeg({quality:91}).toBuffer() : preparada.original

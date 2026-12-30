@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
-import { PDFDocument, PDFName, PrintScaling, decodePDFRawStream } from 'pdf-lib'
+import { PDFDocument, PDFName, PrintScaling, decodePDFRawStream, drawSvgPath } from 'pdf-lib'
 import { imprimirMemopet } from '../src/pdf-plantillas/memopet.js'
 import {
-  ajustesMemopetValidos, elaborarMemopet, fuenteMemopet, imprimirLoteMemopets,
+  ajustesMemopetValidos, conMargenDeCorte, elaborarMemopet, fuenteMemopet, imprimirLoteMemopets,
   reglasMemopet, validarMemopet,
 } from '../src/memopet.js'
 import {
-  CORAZON, cabezaEnMarco, colocarFoto, completaMemopet, dentroDeAbertura, encuadrarMemopet,
+  CORAZON, CORTE, MARGEN_CORTE, cabezaEnMarco, colocarFoto, completaMemopet, dentroDeAbertura, encuadrarMemopet,
   ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, limitarEncuadre, limitesEncuadre,
 } from '../src/memopet-geometria.js'
 import { medirRetrato, revisarBrillo } from '../src/memopet-calidad.js'
@@ -34,15 +34,19 @@ const deps = {descargar:()=>patron(), detectar:async()=>sujeto}
 const control = (r,clave) => r.informe.find(a=>a.clave===clave)
 
 // Muestreo independiente de los cúbicos impresos para comprobar la abertura.
-const puntos = []
-const valores = CORAZON.match(/-?\d+\.\d+/g).map(Number)
-for (let i=0;i+7<valores.length;i+=6) {
-  for (let j=0;j<200;j++) {
-    const t = j/200
-    const eje = k => [1,3,3,1].reduce((s,b,n)=>s+b*(1-t)**(3-n)*t**n*valores[k+2*n],0)
-    puntos.push([eje(i),eje(i+1)])
+function muestrear(trazo) {
+  const puntos = []
+  const valores = trazo.match(/-?\d+\.\d+/g).map(Number)
+  for (let i=0;i+7<valores.length;i+=6) {
+    for (let j=0;j<200;j++) {
+      const t = j/200
+      const eje = k => [1,3,3,1].reduce((s,b,n)=>s+b*(1-t)**(3-n)*t**n*valores[k+2*n],0)
+      puntos.push([eje(i),eje(i+1)])
+    }
   }
+  return puntos
 }
+const puntos = muestrear(CORAZON)
 function dentro(x,y) {
   let adentro = false
   for (let i=0;i<puntos.length;i++) {
@@ -287,4 +291,40 @@ test('A4 al 100 %, 8 guías por hoja, rótulos legibles y lote que conserva las 
   assert.deepEqual(lote.getPages().map(p=>contenido(p).match(/ Do/g).length),[8,8,2])
   await assert.rejects(imprimirLoteMemopets([]))
   await assert.rejects(imprimirLoteMemopets([await lote.save()]))
+})
+
+test('el corte deja 2 mm de apoyo alrededor de toda la abertura sin salirse de la foto', () => {
+  const corte = muestrear(CORTE)
+  assert.equal(corte.length,puntos.length)
+  for (const [x,y] of corte) {
+    assert.ok(!dentro(x,y))
+    const apoyo = Math.min(...puntos.map(([a,b]) => Math.hypot(a-x,b-y)))
+    assert.ok(Math.abs(apoyo-MARGEN_CORTE)<.1,`Apoyo de ${apoyo} mm en (${x}, ${y})`)
+    assert.ok(Math.abs(x-ANCHO/2)<FOTO_ANCHO/2-.3 && Math.abs(y-ALTO/2)<FOTO_ALTO/2-.3)
+  }
+})
+
+test('una pieza aprobada con la guía exacta se descarga y se arma con el nuevo corte',async()=>{
+  const ops = d => drawSvgPath(d,{x:0,y:0}).map(String).filter(o=>/ [mc]$/.test(o) && !o.endsWith(' cm')).join('\n')
+  const veces = (texto,d) => texto.split(ops(d)).length-1
+  const {pdf} = await elaborarMemopet({...pedido,cantidad:9},libre,deps)
+  assert.equal(await conMargenDeCorte(pdf),pdf)
+  // Reproducir un PDF anterior: el mismo documento con la guía en la abertura.
+  const doc = await PDFDocument.load(pdf)
+  for (const p of doc.getPages()) {
+    const previo = contenido(p).replaceAll(ops(CORTE),ops(CORAZON))
+    p.node.set(PDFName.of('Contents'),doc.context.obj([doc.context.register(doc.context.flateStream(Buffer.from(previo,'latin1')))]))
+  }
+  const anterior = Buffer.from(await doc.save())
+  const paginas = (await PDFDocument.load(anterior)).getPages().map(contenido)
+  assert.deepEqual(paginas.map(t=>[veces(t,CORAZON),veces(t,CORTE)]),[[16,0],[2,0]])
+  const nuevas = (await PDFDocument.load(await conMargenDeCorte(anterior))).getPages().map(contenido)
+  assert.deepEqual(nuevas,paginas.map(t=>t.replaceAll(ops(CORAZON),ops(CORTE))))
+  const lote = await PDFDocument.load(await imprimirLoteMemopets([anterior],[1]))
+  const formas = lote.context.enumerateIndirectObjects().map(([,o])=>o)
+    .filter(o=>o.dict?.get(PDFName.of('Subtype'))===PDFName.of('Form'))
+    .map(o=>Buffer.from(decodePDFRawStream(o).decode()).toString('latin1'))
+  assert.equal(formas.length,1)
+  assert.equal(veces(formas[0],CORAZON),0)
+  assert.equal(veces(formas[0],CORTE),16)
 })

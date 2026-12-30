@@ -1,8 +1,9 @@
 import {
   PDFDocument, PDFName, PDFNumber, PrintScaling, StandardFonts, rgb,
   pushGraphicsState, popGraphicsState, rectangle, clip, endPath,
+  PDFRawStream, decodePDFRawStream,
 } from 'pdf-lib'
-import { ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, CORAZON, VERSION_MOLDE, colocarFoto } from '../memopet-geometria.js'
+import { ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, CORAZON, CORTE, VERSION_MOLDE, colocarFoto } from '../memopet-geometria.js'
 import { ANCHO_A4, ALTO_A4, POR_HOJA, MAX_COPIAS, TOPE_FOTO, BASE_ROTULO, puestoEnHoja } from '../memopet-hoja.js'
 
 const MM = 72 / 25.4
@@ -41,8 +42,8 @@ async function retrato(doc, imagen, encuadre) {
     pagina.pushOperators(popGraphicsState())
     // Doble trazo concéntrico para distinguir el corte en pelo claro y oscuro.
     const guia = {x:cx-ANCHO*MM/2, y:top-(FOTO_ALTO-ALTO)*MM/2, scale:MM}
-    pagina.drawSvgPath(CORAZON, {...guia, borderWidth:.26, borderColor:blanco})
-    pagina.drawSvgPath(CORAZON, {...guia, borderWidth:.11, borderColor:negro})
+    pagina.drawSvgPath(CORTE, {...guia, borderWidth:.26, borderColor:blanco})
+    pagina.drawSvgPath(CORTE, {...guia, borderWidth:.11, borderColor:negro})
   }
   return {pintar,ppp}
 }
@@ -69,6 +70,34 @@ export async function imprimirMemopet({nombre, contacto, cantidad}, imagen, encu
   return {pdf:Buffer.from(await doc.save()),ppp,size}
 }
 
+// Las pruebas aprobadas antes del margen llevan la guía sobre la abertura
+// exacta. Cambiar solo ese trazo conserva la foto, el rótulo y la aprobación.
+const trazo = d => Array.from(d.matchAll(/([MC])([^MCZ]+)/g),([,op,n]) =>
+  n.trim().split(/\s+/).map(Number).join(' ')+' '+op.toLowerCase()).join('\n')
+const GUIA_EXACTA = trazo(CORAZON)
+const GUIA_CORTE = trazo(CORTE)
+function ampliarGuia(doc) {
+  let cambio = false
+  for (const pagina of doc.getPages()) {
+    const contenidos = pagina.node.Contents()
+    for (let i=0; i<(contenidos?.size?.() ?? 0); i++) {
+      const flujo = contenidos.lookup(i)
+      if (!(flujo instanceof PDFRawStream)) continue
+      const ops = Buffer.from(decodePDFRawStream(flujo).decode()).toString('latin1')
+      if (!ops.includes(GUIA_EXACTA)) continue
+      doc.context.assign(contenidos.get(i),
+        doc.context.flateStream(Buffer.from(ops.replaceAll(GUIA_EXACTA,GUIA_CORTE),'latin1')))
+      cambio = true
+    }
+  }
+  return cambio
+}
+
+export async function conMargenDeCorte(pdf) {
+  const doc = await PDFDocument.load(pdf,{updateMetadata:false})
+  return ampliarGuia(doc) ? Buffer.from(await doc.save()) : pdf
+}
+
 // Cada pedido contiene copias idénticas. Reusar el primer puesto aprobado
 // conserva las curvas, la fuente y los píxeles incluso al cambiar de página.
 export async function imprimirLoteMemopets(pdfs, copias = []) {
@@ -85,6 +114,7 @@ export async function imprimirLoteMemopets(pdfs, copias = []) {
         !Number.isInteger(cantidad) || cantidad<1 || cantidad>aprobadas || n+cantidad>MAX_COPIAS ||
         Math.ceil(aprobadas/POR_HOJA)!==original.getPageCount() || primera.getRotation().angle!==0 ||
         Math.abs(primera.getWidth()-A4[0])>.01 || Math.abs(primera.getHeight()-A4[1])>.01) throw Error('FORMATO_MEMOPET')
+    ampliarGuia(original)
     const pieza = await doc.embedPage(primera, {left,bottom,right:left+width,top:bottom+height})
     for (let i=0; i<cantidad; i++,n++) {
       if (n%POR_HOJA===0) pagina = doc.addPage(A4)

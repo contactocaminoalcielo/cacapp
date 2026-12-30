@@ -9,7 +9,7 @@ import { GESTION_STUDIO, IMPRESION_STUDIO, LECTURA_STUDIO } from './studio-permi
 import { VERSION_MOLDE, colocarFoto, ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO } from './memopet-geometria.js'
 import { MAX_COPIAS } from './memopet-hoja.js'
 import {
-  ajustesMemopetValidos, elaborarMemopet, fuenteMemopet, imprimirLoteMemopets, reglasMemopet,
+  ajustesMemopetValidos, conMargenDeCorte, elaborarMemopet, fuenteMemopet, imprimirLoteMemopets, reglasMemopet,
 } from './memopet.js'
 
 const uuid = s => typeof s === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(s)
@@ -281,11 +281,11 @@ export function rutasMemopets(app, auth, rol, db = pool) {
     if (!p.r.binario) return res.status(409).json({error:'La prueba aún no está lista.'})
     return res.type('image/jpeg').send(await fotoPrueba(p.r))
   }))
-  app.get(base+'/:id/pdf', auth, produccion, ruta('pdf',(p,_req,res) => {
+  app.get(base+'/:id/pdf', auth, produccion, ruta('pdf',async (p,_req,res) => {
     if (p.estado !== 'APROBADO' || !p.r.binario)
       return res.status(409).json({error:'El Memopet aún no está aprobado para imprimir.'})
     res.set('Content-Disposition',`attachment; filename="memopet-${p.r.id}.pdf"`)
-    return res.type('application/pdf').send(p.r.binario)
+    return res.type('application/pdf').send(await conMargenDeCorte(p.r.binario))
   }))
 
   let componiendo = false

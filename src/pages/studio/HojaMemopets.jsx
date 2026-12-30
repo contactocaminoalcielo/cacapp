@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Download, Search } from 'lucide-react'
 import { orbitApiBlob } from '@/lib/orbitApi'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { ANCHO, ALTO, CORAZON, FOTO_ANCHO, FOTO_ALTO } from '../../../orbit-backend/src/memopet-geometria.js'
+import { ANCHO, ALTO, CORTE, FOTO_ANCHO, FOTO_ALTO } from '../../../orbit-backend/src/memopet-geometria.js'
 import { ANCHO_A4, ALTO_A4, POR_HOJA, MAX_COPIAS, TOPE_FOTO, BASE_ROTULO, puestoEnHoja } from '../../../orbit-backend/src/memopet-hoja.js'
 
 const contar = (n, uno, varios) => n+' '+(n===1 ? uno : varios)
@@ -27,8 +27,8 @@ const memopets = {
   },
   Guia({x,y}) {
     return <g transform={'translate('+(x+(FOTO_ANCHO-ANCHO)/2)+' '+(y+(FOTO_ALTO-ALTO)/2)+')'} fill="none">
-      <path d={CORAZON} stroke="white" strokeWidth=".48"/>
-      <path d={CORAZON} stroke="black" strokeWidth=".2"/>
+      <path d={CORTE} stroke="white" strokeWidth=".48"/>
+      <path d={CORTE} stroke="black" strokeWidth=".2"/>
     </g>
   },
 }

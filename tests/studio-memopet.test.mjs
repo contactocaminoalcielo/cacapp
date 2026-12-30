@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { transformWithOxc } from 'vite'
-import { ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, CORAZON } from '../orbit-backend/src/memopet-geometria.js'
+import { ANCHO, ALTO, FOTO_ANCHO, FOTO_ALTO, CORAZON, CORTE } from '../orbit-backend/src/memopet-geometria.js'
 
 // Ejecutar la lógica real de Studio sin inicializar Supabase ni exigir una sesión.
 const editor = new URL('../src/pages/studio/Memopet.jsx', import.meta.url)
@@ -143,6 +143,7 @@ test('El marco y la guía muestran una sola foto proporcionada, sin relleno ni h
         assert.equal(svg.match(/<image /g)?.length, 1)
         assert.doesNotMatch(svg, /<filter|feGaussianBlur|NaN|Infinity/)
         assert.ok(svg.includes(CORAZON))
+        assert.equal(svg.split(CORTE).length-1, svg === guia ? 2 : 0)
         assert.ok(svg.includes(`viewBox="${izquierda} ${arriba} ${FOTO_ANCHO} ${FOTO_ALTO}"`))
         const imagen = svg.match(/<image [^>]+>/)[0]
         const { x, y, width, height } = Object.fromEntries(

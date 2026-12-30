@@ -5,7 +5,7 @@ import { orbitApi, orbitApiBlob } from '@/lib/orbitApi'
 import { Modal } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import {
-  ANCHO, ALTO, CORAZON, FOTO_ANCHO, FOTO_ALTO, colocarFoto,
+  ANCHO, ALTO, CORAZON, CORTE, MARGEN_CORTE, FOTO_ANCHO, FOTO_ALTO, colocarFoto,
   limitarEncuadre, limitesEncuadre, ZOOM_MIN, ZOOM_MAX,
 } from '../../../orbit-backend/src/memopet-geometria.js'
 import HojaMemopets from './HojaMemopets'
@@ -191,8 +191,8 @@ export function Marco({ original, nombre, encuadre, mover, guia }) {
     <image href={original} x={x} y={y} width={ancho} height={alto} preserveAspectRatio="xMidYMid slice"
       clipPath={guia ? undefined : 'url(#'+uid+'-corazon)'} pointerEvents="none"/>
     {guia && <>
-      <path d={CORAZON} fill="none" stroke="white" strokeWidth=".26"/>
-      <path d={CORAZON} fill="none" stroke="black" strokeWidth=".11"/>
+      <path d={CORTE} fill="none" stroke="white" strokeWidth=".26"/>
+      <path d={CORTE} fill="none" stroke="black" strokeWidth=".11"/>
     </>}
   </svg>
 }
@@ -330,7 +330,7 @@ function Prueba({ memopet, original, corregida, accion, ocupado, actualizar, sol
           mover={editando && !ocupado && (horizontal || vertical) ? manual : null}/>
         <p className="mt-3 flex items-center justify-center gap-2 text-xs leading-5 text-[#17365c]">
           {editando ? <><Move size={15} aria-hidden className="shrink-0"/>{instruccion}</>
-            : guia ? 'El nombre y el teléfono quedan fuera del corte.'
+            : guia ? `Corte ${MARGEN_CORTE} mm por fuera de la abertura. El nombre y el teléfono quedan fuera.`
             : 'Abertura del corazón · '+[ANCHO,ALTO].map(n => n.toFixed(2).replace('.',',')).join(' × ')+' mm'}
         </p>
         {conAjustes && <p className="mt-1 text-xs leading-5 text-slate-700">
